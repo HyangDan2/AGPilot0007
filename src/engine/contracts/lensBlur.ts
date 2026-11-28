@@ -16,6 +16,18 @@ export interface LensBlurState {
   highlightBoost: number;
   /** Flat mask stack from the frozen masks.ts contract; null = procedural depth. */
   depthMask: MaskData[] | null;
+  /**
+   * Subject-focus stack (WO-P1-CORRECTIVE): the selected subject stays sharp and
+   * the background blurs. When set it is the subject guide; `depthMask` and the
+   * procedural radial model stay readable for pre-corrective recipes.
+   */
+  subjectMask?: MaskData[] | null;
+  /** Subject boundary feather, 0..1. */
+  edgeFeather?: number;
+  /** Halo suppression at the subject/background boundary, 0..1 (1 = CP4 guard). */
+  haloSuppression?: number;
+  /** Background blur multiplier on the aperture-derived CoC, 0..2 (1 = unchanged). */
+  blurAmount?: number;
 }
 
 export interface LensBlurCapability {
@@ -72,9 +84,12 @@ export const LENS_BLUR_LIMITS = Object.freeze({
   bladeCount: Object.freeze({ min: 5, max: 9 }),
   rotationDeg: Object.freeze({ min: -180, max: 180 }),
   highlightBoost: Object.freeze({ min: 0, max: 2 }),
+  edgeFeather: Object.freeze({ min: 0, max: 1 }),
+  haloSuppression: Object.freeze({ min: 0, max: 1 }),
+  blurAmount: Object.freeze({ min: 0, max: 2 }),
 });
 
-export const LENS_BLUR_DEFAULTS: LensBlurState = Object.freeze({
+export const LENS_BLUR_DEFAULTS: Required<LensBlurState> = Object.freeze({
   enabled: false,
   focusPlane: 0.5,
   focusRange: 0.2,
@@ -84,6 +99,10 @@ export const LENS_BLUR_DEFAULTS: LensBlurState = Object.freeze({
   quality: 'preview',
   highlightBoost: 0,
   depthMask: null,
+  subjectMask: null,
+  edgeFeather: 0.5,
+  haloSuppression: 1,
+  blurAmount: 1,
 });
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
@@ -97,6 +116,7 @@ function normalized(value: unknown, fallback: number, min: number, max: number):
 export function normalizeLensBlur(state: Partial<LensBlurState>): LensBlurState {
   const source = state ?? {};
   const depthMask = Array.isArray(source.depthMask) ? normalizeMasks(source.depthMask) : null;
+  const subjectMask = Array.isArray(source.subjectMask) ? normalizeMasks(source.subjectMask) : null;
   return {
     enabled: source.enabled === true,
     focusPlane: normalized(source.focusPlane, LENS_BLUR_DEFAULTS.focusPlane, LENS_BLUR_LIMITS.focusPlane.min, LENS_BLUR_LIMITS.focusPlane.max),
@@ -109,6 +129,15 @@ export function normalizeLensBlur(state: Partial<LensBlurState>): LensBlurState 
     quality: source.quality === 'export' ? 'export' : 'preview',
     highlightBoost: normalized(source.highlightBoost, LENS_BLUR_DEFAULTS.highlightBoost, LENS_BLUR_LIMITS.highlightBoost.min, LENS_BLUR_LIMITS.highlightBoost.max),
     depthMask: depthMask && depthMask.length > 0 ? depthMask : null,
+    subjectMask: subjectMask && subjectMask.length > 0 ? subjectMask : null,
+    edgeFeather: normalized(source.edgeFeather, LENS_BLUR_DEFAULTS.edgeFeather, LENS_BLUR_LIMITS.edgeFeather.min, LENS_BLUR_LIMITS.edgeFeather.max),
+    haloSuppression: normalized(
+      source.haloSuppression,
+      LENS_BLUR_DEFAULTS.haloSuppression,
+      LENS_BLUR_LIMITS.haloSuppression.min,
+      LENS_BLUR_LIMITS.haloSuppression.max,
+    ),
+    blurAmount: normalized(source.blurAmount, LENS_BLUR_DEFAULTS.blurAmount, LENS_BLUR_LIMITS.blurAmount.min, LENS_BLUR_LIMITS.blurAmount.max),
   };
 }
 
@@ -130,7 +159,11 @@ export function validateLensBlur(value: unknown): asserts value is LensBlurState
       key !== 'rotationDeg' &&
       key !== 'quality' &&
       key !== 'highlightBoost' &&
-      key !== 'depthMask'
+      key !== 'depthMask' &&
+      key !== 'subjectMask' &&
+      key !== 'edgeFeather' &&
+      key !== 'haloSuppression' &&
+      key !== 'blurAmount'
     ) {
       throw new Error(`Unknown lens blur field: ${key}`);
     }
@@ -158,5 +191,18 @@ export function validateLensBlur(value: unknown): asserts value is LensBlurState
   if (blur.depthMask !== null && blur.depthMask !== undefined) {
     if (!Array.isArray(blur.depthMask)) throw new Error('Invalid lens blur depth mask');
     validateMasks(blur.depthMask);
+  }
+  if (blur.subjectMask !== null && blur.subjectMask !== undefined) {
+    if (!Array.isArray(blur.subjectMask)) throw new Error('Invalid lens blur subject mask');
+    validateMasks(blur.subjectMask);
+  }
+  if (blur.edgeFeather !== undefined) {
+    checkRange('edgeFeather', LENS_BLUR_LIMITS.edgeFeather.min, LENS_BLUR_LIMITS.edgeFeather.max);
+  }
+  if (blur.haloSuppression !== undefined) {
+    checkRange('haloSuppression', LENS_BLUR_LIMITS.haloSuppression.min, LENS_BLUR_LIMITS.haloSuppression.max);
+  }
+  if (blur.blurAmount !== undefined) {
+    checkRange('blurAmount', LENS_BLUR_LIMITS.blurAmount.min, LENS_BLUR_LIMITS.blurAmount.max);
   }
 }
