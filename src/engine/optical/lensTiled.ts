@@ -5,6 +5,7 @@ import {
   type LensBlurPlan,
   type LensBlurState,
 } from '../contracts/lensBlur';
+import type { MaskData } from '../contracts/masks';
 import {
   DEPTH_GUARD_BAND,
   DEPTH_GUARD_STRENGTH,
@@ -15,8 +16,12 @@ import {
   lensBlurMaxCoc,
   psfTextureData,
   rasterizeDepthMaskRegion,
+  rasterizeSubjectDepthRegion,
+  subjectBlurMapping,
+  subjectMasksOf,
   suggestTaps,
   type PsfTap,
+  type SubjectBlurMapping,
 } from './lensBlur';
 
 /** Preferred lens tile core edge; halo grows the rendered crop around it. */
@@ -62,6 +67,10 @@ export interface LensTileTemplate {
   halo: number;
   /** False when the single-pass plan would run the unguarded procedural field. */
   paintedDepth: boolean;
+  /** Enabled subject stack when the frame uses the subject-focus model. */
+  subjectMask: MaskData[] | null;
+  guardBand: number;
+  guardStrength: number;
 }
 
 function assertDimension(value: number, label: string): void {
@@ -127,10 +136,14 @@ export function createLensTileTemplate(
   if (!(maxTextureSize > 0)) throw new Error('Invalid lens blur capability');
   const normalized = normalizeLensBlur({ ...state, quality: 'export' });
   if (isNeutralLensBlur(normalized)) return null;
+  const subjectMask = subjectMasksOf(normalized);
+  const subject: SubjectBlurMapping | null = subjectMask ? subjectBlurMapping(normalized) : null;
   const aperture = apertureFromState(normalized);
-  const maxCocShortSide = lensBlurMaxCoc(normalized.aperture);
-  const maxDepthDelta = Math.max(normalized.focusPlane, 1 - normalized.focusPlane) - normalized.focusRange / 2;
-  if (maxDepthDelta <= 0) return null;
+  const maxCocShortSide = subject ? subject.maxCocShortSide : lensBlurMaxCoc(normalized.aperture);
+  if (!subject) {
+    const maxDepthDelta = Math.max(normalized.focusPlane, 1 - normalized.focusPlane) - normalized.focusRange / 2;
+    if (maxDepthDelta <= 0) return null;
+  }
   const shortSidePx = Math.min(width, height);
   let budget = suggestTaps(maxCocShortSide, shortSidePx, 'export');
   if (capability.maxTaps !== undefined) {
@@ -142,19 +155,24 @@ export function createLensTileTemplate(
   let maxTapRadius = 0;
   for (const tap of taps) maxTapRadius = Math.max(maxTapRadius, Math.hypot(tap.offset.x, tap.offset.y));
   const maxCocPx = maxCocShortSide * shortSidePx;
-  const paintedDepth = !!normalized.depthMask && normalized.depthMask.some((mask) => mask.enabled);
+  const paintedDepth = subject
+    ? true
+    : !!normalized.depthMask && normalized.depthMask.some((mask) => mask.enabled);
   return {
     state: normalized,
     aperture: normalized.aperture,
-    focusPlane: normalized.focusPlane,
-    focusRange: normalized.focusRange,
-    falloff: focusFalloff(normalized.focusRange),
+    focusPlane: subject ? subject.focusPlane : normalized.focusPlane,
+    focusRange: subject ? subject.focusRange : normalized.focusRange,
+    falloff: subject ? subject.falloff : focusFalloff(normalized.focusRange),
     maxCocShortSide,
     maxCocPx,
     taps,
     psf: psfTextureData(taps),
     halo: Math.ceil(maxCocPx * maxTapRadius) + 2,
     paintedDepth,
+    subjectMask,
+    guardBand: subject ? subject.guardBand : DEPTH_GUARD_BAND,
+    guardStrength: subject ? subject.guardStrength : DEPTH_GUARD_STRENGTH,
   };
 }
 
@@ -170,13 +188,10 @@ export function planLensTileStage(
 ): LensBlurPlan {
   const { width, height } = crop;
   const count = width * height;
-  const depth = rasterizeDepthMaskRegion(
-    template.state.depthMask,
-    frameSize.width,
-    frameSize.height,
-    crop,
-    depthOut && depthOut.length >= count ? depthOut.subarray(0, count) : undefined,
-  );
+  const out = depthOut && depthOut.length >= count ? depthOut.subarray(0, count) : undefined;
+  const depth = template.subjectMask
+    ? rasterizeSubjectDepthRegion(template.subjectMask, frameSize.width, frameSize.height, crop, out)
+    : rasterizeDepthMaskRegion(template.state.depthMask, frameSize.width, frameSize.height, crop, out);
   return {
     quality: 'export',
     outputWidth: frameSize.width,
@@ -194,8 +209,8 @@ export function planLensTileStage(
     tapCount: template.taps.length,
     psf: template.psf,
     depth,
-    guardBand: DEPTH_GUARD_BAND,
-    guardStrength: template.paintedDepth ? DEPTH_GUARD_STRENGTH : 0,
+    guardBand: template.guardBand,
+    guardStrength: template.paintedDepth ? template.guardStrength : 0,
     highlightBoost: template.state.highlightBoost,
   };
 }
