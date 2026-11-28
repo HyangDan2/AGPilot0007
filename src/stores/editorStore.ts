@@ -144,6 +144,7 @@ export interface EditorSnapshot {
   geometry: GeometryTransform;
   optical: OpticalTransform | null;
   localAdjustments: LocalAdjustmentState;
+  lensBlur: LensBlurState;
 }
 
 interface SnapshotSource {
@@ -157,6 +158,7 @@ interface SnapshotSource {
   geometry: GeometryTransform;
   optical: OpticalTransform | null;
   localAdjustments: LocalAdjustmentState;
+  lensBlur: LensBlurState;
 }
 
 function snapshotOf(state: SnapshotSource, overrides: Partial<EditorSnapshot> = {}): EditorSnapshot {
@@ -171,6 +173,7 @@ function snapshotOf(state: SnapshotSource, overrides: Partial<EditorSnapshot> = 
     geometry: normalizeGeometry(state.geometry),
     optical: state.optical ? normalizeOpticalTransform(state.optical) : null,
     localAdjustments: normalizeLocalAdjustments(state.localAdjustments),
+    lensBlur: normalizeLensBlur(state.lensBlur),
     ...overrides,
   };
 }
@@ -185,7 +188,7 @@ function pushSnapshot(
 
 function sameSnapshot(a:EditorSnapshot,b:EditorSnapshot|undefined){
   if(!b)return false;
-  const values=(s:EditorSnapshot)=>[s.sharpening,s.colorMixer,s.curves,s.camera,s.adjustments,s.activeFilmId,s.activePresetId,s.geometry,s.optical,s.localAdjustments];
+  const values=(s:EditorSnapshot)=>[s.sharpening,s.colorMixer,s.curves,s.camera,s.adjustments,s.activeFilmId,s.activePresetId,s.geometry,s.optical,s.localAdjustments,s.lensBlur];
   return JSON.stringify(values(a))===JSON.stringify(values(b));
 }
 
@@ -259,7 +262,7 @@ interface EditorState extends MixerUI {
   /** Waits for the pending RAW re-develop so preview/export read the latest state. */
   flushDevelop: () => Promise<void>;
   lensBlur: LensBlurState;
-  setLensBlur: (patch: Partial<LensBlurState>) => void;
+  setLensBlur: (patch: Partial<LensBlurState>, commit?: boolean) => void;
   isLensBlurDepthEditing: boolean;
   setLensBlurDepthEditing: (value: boolean) => void;
   activeFilmId: FilmId;
@@ -385,7 +388,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   isMargarineOpen: false,
   history: [snapshotOf({
     sharpening:{...DEFAULT_SHARPENING}, colorMixer:defaultColorMixer(), curves: defaultCurves(), camera: normalizeCamera(), adjustments: { ...DEFAULT_ADJUSTMENTS }, activeFilmId: 'FS-001', activePresetId: null,
-    geometry: IDENTITY_GEOMETRY, optical: null, localAdjustments: normalizeLocalAdjustments(undefined),
+    geometry: IDENTITY_GEOMETRY, optical: null, localAdjustments: normalizeLocalAdjustments(undefined), lensBlur: normalizeLensBlur({}),
   })],
   historyIndex: 0,
   canUndo: false,
@@ -479,7 +482,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       // The runner reports decode failures through onError.
     }
   },
-  setLensBlur: (patch) => set({ lensBlur: normalizeLensBlur({ ...get().lensBlur, ...patch }) }),
+  setLensBlur: (patch, commit = true) => {
+    const state = get();
+    const lensBlur = normalizeLensBlur({ ...state.lensBlur, ...patch });
+    if (!commit) { set({ lensBlur }); return; }
+    const history = pushSnapshot(state, snapshotOf(state, { lensBlur }));
+    if (!history) return;
+    set({ lensBlur, history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false });
+  },
   setLensBlurDepthEditing: (value) => set({ isLensBlurDepthEditing: value }),
   applyParameterGroups: (patch) => {
     const state=get();
@@ -520,7 +530,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const geometry = IDENTITY_GEOMETRY;
     const optical: OpticalTransform | null = null;
     const localAdjustments = normalizeLocalAdjustments(undefined);
-    const snapshot = snapshotOf(state,{camera,geometry,optical,localAdjustments});
+    const snapshot = snapshotOf(state,{camera,geometry,optical,localAdjustments,lensBlur:normalizeLensBlur({})});
     set({
       isCameraEffectsOpen: false, mixerTool:'none', mixerVisualize:false,
       camera, geometry, optical, localAdjustments,
@@ -741,6 +751,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       geometry,
       optical,
       localAdjustments,
+      lensBlur,
     });
     const history = [...state.history.slice(0, state.historyIndex + 1), snapshot].slice(-50);
     set({ sharpening:snapshot.sharpening,sharpeningMask:false,isSharpeningDragging:false,detailZoomReturn:null,colorMixer:snapshot.colorMixer,mixerPointId:null,mixerTool:'none',mixerVisualize:false, curves: snapshot.curves, camera: snapshot.camera, isCameraEffectsOpen: false, ...(recipe.baseFilmId === 'FS-010' ? { hasOldSchoolSettings: true } : {}), history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false,

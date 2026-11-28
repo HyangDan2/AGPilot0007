@@ -9,6 +9,7 @@ import {defaultColorMixer} from '../types/colorMixer';
 import {DEFAULT_SHARPENING} from '../types/sharpening';
 import {IDENTITY_GEOMETRY} from '../engine/contracts/geometry';
 import {normalizeLocalAdjustments} from '../engine/contracts/localAdjustments';
+import {normalizeLensBlur} from '../engine/contracts/lensBlur';
 import {clampSelection,clickSelection,createSelection,type ClickModifiers,type SelectionState} from '../poc/q04/selection';
 import {createEditState} from '../poc/q04/editState';
 import type {EditState} from '../poc/q04/types';
@@ -36,7 +37,7 @@ export const useWorkspaceStore=create<WorkspaceState>((set,get)=>({entries:[],na
  selectAllPhotos:()=>{const ids=get().entries.filter(entry=>entry.kind!=='video').map(entry=>entry.id);if(!ids.length)return;set({selection:createSelection(ids)});},
  clearSelection:()=>{if(!get().selection.ids.length)return;set({selection:createSelection([])});},
  savedEditState:id=>{const saved=sessions.get(id);return saved?createEditState(saved):null;},
- updateSession:(id,edit)=>{if(get().entries.find(entry=>entry.id===id)?.kind==='video')return;const saved=sessions.get(id);sessions.set(id,saved?{...saved,...edit}:{...edit,history:[{sharpening:edit.sharpening,colorMixer:edit.colorMixer,curves:edit.curves,camera:edit.camera,adjustments:edit.adjustments,activeFilmId:edit.activeFilmId,activePresetId:edit.activePresetId,geometry:edit.geometry,optical:edit.optical,localAdjustments:edit.localAdjustments}],historyIndex:0,canUndo:false,canRedo:false,zoom:1,pan:{x:0,y:0}});},
+ updateSession:(id,edit)=>{if(get().entries.find(entry=>entry.id===id)?.kind==='video')return;const saved=sessions.get(id);sessions.set(id,saved?{...saved,...edit}:{...edit,history:[{sharpening:edit.sharpening,colorMixer:edit.colorMixer,curves:edit.curves,camera:edit.camera,adjustments:edit.adjustments,activeFilmId:edit.activeFilmId,activePresetId:edit.activePresetId,geometry:edit.geometry,optical:edit.optical,localAdjustments:edit.localAdjustments,lensBlur:normalizeLensBlur({})}],historyIndex:0,canUndo:false,canRedo:false,zoom:1,pan:{x:0,y:0}});},
  close:()=>{generation++;decoding?.abort();sessions.clear();historyKeys=[];clearThumbnails();set({entries:[],name:'',activeId:null,activeVideoId:null,loading:false,scanning:false,error:'',selection:createSelection([])});}
 }));
 useEditorStore.subscribe((state,previous)=>{if(state.image!==previous.image&&!state.image?.workspaceKey)useWorkspaceStore.getState().close();});
