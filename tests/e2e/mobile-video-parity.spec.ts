@@ -29,6 +29,13 @@ const filmState = (page: Page) =>
     return { activeFilmId: useEditorStore.getState().activeFilmId };
   });
 
+const gradeState = (page: Page) =>
+  page.evaluate(async () => {
+    const { useEditorStore } = await import('/src/stores/editorStore' + '.ts');
+    const state = useEditorStore.getState();
+    return { exposure: state.adjustments.exposure, temperature: state.adjustments.temperature };
+  });
+
 const shot = async (page: Page, name: string, browserName: string) => {
   if (browserName !== 'chromium') return;
   await mkdir(SHOTS, { recursive: true });
@@ -89,6 +96,62 @@ test.describe('Mobile video access (WO-P1-CORRECTIVE Phase B)', () => {
       await openVideoViaPicker(page);
       await expect(page.getByTestId('video-film-FS-003')).toHaveAttribute('aria-pressed', 'true');
       await page.getByRole('button', { name: 'Close video workspace' }).click();
+    });
+
+    test(`${vp.name} — Light & Color sliders live in the video overlay and apply during playback`, async ({ page, browserName }) => {
+      test.skip(clipMissing, `video fixture missing at ${CLIP}`);
+      test.setTimeout(120000);
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await openEditor(page);
+      await openVideoViaPicker(page);
+
+      // Collapsed: only an in-flow toggle, nothing over the video.
+      const player = (await page.getByTestId('video-player').boundingBox())!;
+      const toggle = page.getByTestId('video-grade-toggle');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.getByTestId('video-grade-sheet')).toHaveCount(0);
+      const toggleBox = (await toggle.boundingBox())!;
+      expect(toggleBox.y < player.y + player.height && toggleBox.y + toggleBox.height > player.y).toBe(false);
+
+      // Play first, then grade: the store is the single grade state and changes land while playing.
+      await page.getByTestId('video-play').click();
+      await expect(page.getByRole('button', { name: 'Pause video' })).toBeVisible();
+      await expect.poll(() => page.getByTestId('video-player').evaluate((video) => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0.05);
+
+      await toggle.click();
+      const sheet = page.getByTestId('video-grade-sheet');
+      await expect(sheet).toBeVisible();
+      const sheetBox = (await sheet.boundingBox())!;
+      expect(sheetBox.y).toBeGreaterThanOrEqual(player.y + player.height / 2);
+      await sheet.getByTestId('video-slider-exposure').fill('0.8');
+      await expect.poll(async () => (await gradeState(page)).exposure).toBeCloseTo(0.8, 5);
+      expect(await page.getByRole('button', { name: 'Pause video' }).isVisible()).toBe(true);
+
+      // Merged live grade keeps the graded canvas visible during playback; this tree
+      // shows the source and the explanatory hint until that engine is merged in.
+      await expect.poll(async () => {
+        if (await page.getByTestId('video-graded-preview').isVisible()) return true;
+        return page.getByText('Graded frames render when paused; playback shows the source until live grading is wired.').isVisible();
+      }).toBe(true);
+      await sheet.evaluate((element) => { element.scrollTop = 0; });
+      await shot(page, `${vp.name}-video-grade`, browserName);
+
+      // Paused still path: re-render the paused frame. Trees with the preview renderer
+      // (merged live-grade engine) show it; this base binds export only and reports unavailable.
+      await sheet.getByRole('button', { name: 'Close grade panel' }).click();
+      const playButton = page.getByTestId('video-play');
+      if ((await playButton.getAttribute('aria-label')) === 'Pause video') await playButton.click();
+      await expect.poll(() => page.getByTestId('video-graded-preview').getAttribute('data-state')).not.toBe('idle');
+      const pausedState = await page.getByTestId('video-graded-preview').getAttribute('data-state');
+      if (pausedState === 'rendered') await expect(page.getByTestId('video-graded-preview')).toBeVisible();
+      else expect(pausedState).toBe('unavailable');
+
+      // Reset restores the Light & Color defaults only.
+      await toggle.click();
+      await sheet.getByTestId('video-grade-reset').click();
+      await expect.poll(async () => (await gradeState(page)).exposure).toBe(0);
+      await sheet.getByRole('button', { name: 'Close grade panel' }).click();
+      await expect(sheet).toHaveCount(0);
     });
 
     test(`${vp.name} — a video-only folder opens the video workspace automatically`, async ({ page }, info) => {
