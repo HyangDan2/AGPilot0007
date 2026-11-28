@@ -34,7 +34,9 @@ concurrently; a queued run waits.
    `assemble-pages.mjs --production .production-root/site --beta dist-beta
    --output .pages-site`. This is why deploying beta does not remove or change
    production. The snapshot itself is also retained as artifact
-   `production-root` (90 days).
+   `production-root` (90 days). The snapshot is matched by main SHA; when main
+   advanced with docs-only commits, a snapshot whose build inputs are identical
+   to main is accepted as the same production build (see `HARNESS_GUIDE.md`).
 7. Upload Pages artifact, then job `deploy` publishes with
    `actions/deploy-pages@v4` to the `github-pages` environment.
 

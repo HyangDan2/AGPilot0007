@@ -12,6 +12,20 @@ if(!runs.length)throw new Error('No approved successful main deployment');
 const main=runs[0];
 const artifacts=api(`actions/runs/${main.id}/artifacts`).artifacts;
 const pages=artifacts.find(a=>a.name==='github-pages'&&!a.expired);
+// A docs-only advance of main keeps the same production build; such a snapshot stays valid.
+const buildInputs=['src','public','index.html','vite.config.ts','package.json','package-lock.json','tsconfig.json','tsconfig.node.json'];
+const ensureCommit=sha=>{
+ try{execFileSync('git',['cat-file','-e',`${sha}^{commit}`],{stdio:'ignore'});return true;}
+ catch{
+  try{execFileSync('git',['fetch','--quiet','--depth=1','origin',sha],{stdio:'ignore'});return true;}
+  catch{return false;}
+ }
+};
+const sameBuildInputs=(a,b)=>{
+ if(a===b)return true;
+ if(!ensureCommit(a)||!ensureCommit(b))return false;
+ try{execFileSync('git',['diff','--quiet',a,b,'--',...buildInputs],{stdio:'ignore'});return true;}catch{return false;}
+};
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),'film-studio-production-'));
 try{
  fs.rmSync(output,{recursive:true,force:true});fs.mkdirSync(output,{recursive:true});
@@ -32,8 +46,10 @@ try{
    const dest=path.join(temp,String(snapshot.id));
    gh('run','download',String(snapshot.workflow_run.id),'--repo',repo,'--name','production-root','--dir',dest);
    const metadata=JSON.parse(fs.readFileSync(path.join(dest,'metadata.json'),'utf8'));
-   if(metadata.mainSha!==main.head_sha)continue;
-   fs.cpSync(dest,output,{recursive:true});found=true;break;
+   if(metadata.mainSha!==main.head_sha&&!sameBuildInputs(metadata.mainSha,main.head_sha))continue;
+   fs.cpSync(dest,output,{recursive:true});found=true;
+   if(metadata.mainSha!==main.head_sha)console.log(`Snapshot main ${metadata.mainSha} accepted for ${main.head_sha} (build inputs identical)`);
+   break;
   }
   if(!found)throw new Error('Approved production artifact expired and no matching snapshot exists; no deployment performed');
  }
