@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 // Local-only RAW fixtures (git-ignored); skip when neither copy exists.
 const CANDIDATES = [
   { file: '.private/raw-samples/R0000357.DNG', url: '/.private/raw-samples/R0000357.DNG' },
+  { file: '.private/raw-fixtures/R0000357.DNG', url: '/.private/raw-fixtures/R0000357.DNG' },
   { file: 'poc/q03-imaging/testdata/dng/R0000357.DNG', url: '/poc/q03-imaging/testdata/dng/R0000357.DNG' },
 ];
 const fixture = CANDIDATES.find((candidate) => existsSync(resolve(process.cwd(), candidate.file)));
@@ -20,7 +21,11 @@ test.describe('CP4-07 develop wiring through the editor', () => {
   const openFixture = async (page: import('@playwright/test').Page) => {
     await page.goto('/');
     await page.locator('input[type=file]').first().setInputFiles(FIXTURE);
-    await expect(page.getByTestId('develop-panel')).toBeVisible({ timeout: 120_000 });
+    if (page.viewportSize()!.width < 768) {
+      await page.getByRole('button', { name: /Adjustments \(/ }).click();
+      await page.getByTestId('mobile-tab-tools').click();
+    }
+    await expect(page.getByTestId('develop-panel').filter({ visible: true })).toBeVisible({ timeout: 120_000 });
     await page.waitForTimeout(1500);
   };
 
