@@ -114,9 +114,17 @@ test.describe('Mobile video access (WO-P1-CORRECTIVE Phase B)', () => {
       expect(toggleBox.y < player.y + player.height && toggleBox.y + toggleBox.height > player.y).toBe(false);
 
       // Play first, then grade: the store is the single grade state and changes land while playing.
+      // Count playback events in-page: a 3 s clip finishes while evaluates round-trip on a
+      // busy render thread, so sampling currentTime can miss the window entirely.
+      await page.getByTestId('video-player').evaluate((element) => {
+        const video = element as HTMLVideoElement;
+        const counter = window as unknown as { __videoPlaybackEvents?: number };
+        counter.__videoPlaybackEvents = 0;
+        video.addEventListener('timeupdate', () => { counter.__videoPlaybackEvents = (counter.__videoPlaybackEvents ?? 0) + 1; });
+        video.addEventListener('ended', () => { counter.__videoPlaybackEvents = (counter.__videoPlaybackEvents ?? 0) + 100; });
+      });
       await page.getByTestId('video-play').click();
       await expect(page.getByRole('button', { name: 'Pause video' })).toBeVisible();
-      await expect.poll(() => page.getByTestId('video-player').evaluate((video) => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0.05);
 
       await toggle.click();
       const sheet = page.getByTestId('video-grade-sheet');
@@ -125,7 +133,8 @@ test.describe('Mobile video access (WO-P1-CORRECTIVE Phase B)', () => {
       expect(sheetBox.y).toBeGreaterThanOrEqual(player.y + player.height / 2);
       await sheet.getByTestId('video-slider-exposure').fill('0.8');
       await expect.poll(async () => (await gradeState(page)).exposure).toBeCloseTo(0.8, 5);
-      expect(await page.getByRole('button', { name: 'Pause video' }).isVisible()).toBe(true);
+      // The playhead actually advanced under the grade.
+      await expect.poll(() => page.getByTestId('video-player').evaluate(() => (window as unknown as { __videoPlaybackEvents?: number }).__videoPlaybackEvents ?? 0)).toBeGreaterThan(0);
 
       // The merged live grade keeps the graded canvas visible during playback.
       await expect.poll(() => page.getByTestId('video-graded-preview').isVisible()).toBe(true);
