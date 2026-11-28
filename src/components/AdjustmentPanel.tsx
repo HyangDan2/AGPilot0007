@@ -118,19 +118,11 @@ export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => 
             <div className="flex items-center gap-1.5 border-b border-[color:var(--ui-border-1b212c)] pb-1 text-xs font-semibold uppercase tracking-wider text-[color:var(--ui-text-amber-400)]/90">
               <Aperture className="w-3.5 h-3.5" />
               <span className="flex-1">Lens blur</span>
-              <button
-                type="button"
-                data-testid="lens-depth-toggle"
-                aria-pressed={isLensBlurDepthEditing}
-                disabled={!lensBlur.enabled}
-                onClick={() => setLensBlurDepthEditing(!isLensBlurDepthEditing)}
-                className={`rounded border px-2 py-0.5 text-[10px] normal-case tracking-normal transition-colors disabled:opacity-40 ${isLensBlurDepthEditing ? 'border-[color:var(--ui-accent)] text-[color:var(--ui-accent)]' : 'border-[color:var(--ui-border-1e2430)] text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]'}`}
-              >
-                Paint subject
-              </button>
             </div>
             <LensBlurPanel
               state={lensBlur}
+              painting={isLensBlurDepthEditing}
+              onPaintingChange={setLensBlurDepthEditing}
               onChange={(patch) => {
                 setLensBlur(patch, false);
                 if (patch.enabled === false) setLensBlurDepthEditing(false);
