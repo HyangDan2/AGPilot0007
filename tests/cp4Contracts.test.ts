@@ -177,6 +177,34 @@ describe('CP4 lens blur contract', () => {
     expect(normalizeLensBlur({ enabled: true, depthMask: [{ bogus: true }] as never }).depthMask).toBeNull();
   });
 
+  it('normalizes the subject-focus fields additively (WO-P1-CORRECTIVE)', () => {
+    const subjectMask = [
+      {
+        id: 'subject-1',
+        name: 'Subject',
+        enabled: true,
+        blend: 'add' as const,
+        opacity: 1,
+        inverted: false,
+        kind: 'brush' as const,
+        strokes: [{ points: [{ x: 0.4, y: 0.4 }, { x: 0.5, y: 0.5 }], radius: 0.1, hardness: 0.5, flow: 1 }],
+      },
+    ];
+    const blur = normalizeLensBlur({ enabled: true, subjectMask, edgeFeather: 9, haloSuppression: -2, blurAmount: 5 });
+    expect(blur.subjectMask).toEqual(subjectMask);
+    expect(blur.edgeFeather).toBe(1);
+    expect(blur.haloSuppression).toBe(0);
+    expect(blur.blurAmount).toBe(2);
+    expect(normalizeLensBlur({ enabled: true, subjectMask: [] }).subjectMask).toBeNull();
+    // Pre-corrective recipes carry none of the new keys; they still normalize/validate.
+    const legacy = normalizeLensBlur({ enabled: true });
+    expect(legacy.subjectMask).toBeNull();
+    expect(() => validateLensBlur(legacy)).not.toThrow();
+    expect(() => validateLensBlur({ ...legacy, edgeFeather: 2 })).toThrow(/edgeFeather/);
+    expect(() => validateLensBlur({ ...legacy, blurAmount: -1 })).toThrow(/blurAmount/);
+    expect(() => validateLensBlur({ ...legacy, subjectMask: [{ id: 'x' }] })).toThrow(/mask/i);
+  });
+
   it('rejects malformed lens blur payloads at the recipe boundary', () => {
     const valid = normalizeLensBlur({ enabled: true });
     expect(() => validateLensBlur(null)).toThrow(/Invalid lens blur/);

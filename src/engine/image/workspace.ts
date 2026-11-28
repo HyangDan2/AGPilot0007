@@ -9,6 +9,8 @@ export interface WorkspaceEntry { id:string; name:string; path:string; kind?:Wor
 export const isWorkspacePhoto=(name:string)=>/\.(jpe?g|png|webp|cr2|cr3|nef|arw|raf|orf|dng|rw2|pef|srw|x3f)$/i.test(name);
 /** Video containers the CP4 workspace lists; playback support is probed later in the UI. */
 export const isWorkspaceVideo=(name:string)=>/\.(mp4|mov|webm|m4v)$/i.test(name);
+/** File-picker accept list for the containers above (with MIME hints for mobile pickers). */
+export const VIDEO_FILE_ACCEPT='.mp4,.webm,.mov,.m4v,video/mp4,video/webm,video/quicktime,video/x-m4v';
 export const isWorkspaceMedia=(name:string)=>isWorkspacePhoto(name)||isWorkspaceVideo(name);
 const videoPlaceholder=():WorkspaceVideoMeta=>({durationSec:null,width:null,height:null});
 function mediaEntry(id:string,name:string,path:string,getFile:()=>Promise<File>):WorkspaceEntry{

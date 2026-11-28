@@ -102,11 +102,18 @@ function countDroppedOnImport(value: unknown): { masks: number; strokes: number;
   return totals;
 }
 
+export type LensPaintMode = 'subject' | 'defocus' | 'erase';
+
 export interface MaskUiStore {
   local: LocalAdjustmentState;
   selectedGroupId: string | null;
   selectedMaskId: string | null;
   notice: string | null;
+  /** Lens blur subject-focus brush shared by the panel and the viewport overlay. */
+  lensPaintMode: LensPaintMode;
+  lensBrushRadius: number;
+  setLensPaintMode: (mode: LensPaintMode) => void;
+  setLensBrushRadius: (radius: number) => void;
   setLocal: (local: LocalAdjustmentState) => void;
   setEnabled: (enabled: boolean) => void;
   importLocal: (value: unknown) => void;
@@ -145,6 +152,11 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
     selectedGroupId: null,
     selectedMaskId: null,
     notice: null,
+    lensPaintMode: 'subject',
+    lensBrushRadius: 0.12,
+    setLensPaintMode: (mode) => set({ lensPaintMode: mode }),
+    setLensBrushRadius: (radius) =>
+      set({ lensBrushRadius: Math.min(0.4, Math.max(0.02, radius)) }),
 
     setLocal: (local) =>
       set((store) => {
