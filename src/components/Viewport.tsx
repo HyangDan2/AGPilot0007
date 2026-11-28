@@ -16,7 +16,9 @@ import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/dev
 import { geometryOutputSize } from '../engine/optical/geometry';
 import { GeometryOverlay } from './geometry/GeometryOverlay';
 import { MaskEditingOverlay } from './masks/MasksWorkspace';
-import { LensBlurOverlay } from './optical/LensBlurOverlay';
+import { LensBlurOverlay, type LensBlurOverlayProps } from './optical/LensBlurOverlay';
+import type { MaskData } from '../engine/contracts/masks';
+import { useMaskUiStore, type MaskUiStore } from '../stores/maskUiStore';
 import { createQ02RenderRegistry } from '../engine/optical/modules';
 import { planLensBlur } from '../engine/optical/lensBlur';
 import type { LensBlurPlan } from '../engine/contracts/lensBlur';
@@ -24,6 +26,21 @@ import { loadCubeLut, ParsedLut3D } from '../engine/color/lutLoader';
 import { FILM_PROFILES } from '../films/registry';
 import { Columns, Eye, ZoomIn, ZoomOut, Maximize2, Sparkles, AlertCircle } from 'lucide-react';
 import { ImageDropzone } from './ImageDropzone';
+
+export type LensPaintMode = 'subject' | 'defocus' | 'erase';
+
+/**
+ * Q02 extends LensBlurOverlay with the subject-paint props in parallel on this
+ * branch; the cast keeps this host wiring compiling until that commit lands
+ * (remove it during integration).
+ */
+const SubjectLensBlurOverlay = LensBlurOverlay as React.FC<
+  LensBlurOverlayProps & {
+    subjectMask?: MaskData[] | null;
+    onSubjectMaskChange?: (next: MaskData[] | null) => void;
+    mode?: LensPaintMode;
+  }
+>;
 
 // Clamp pan based on viewport geometry and zoom level
 function clampPan(
@@ -87,6 +104,15 @@ export const Viewport: React.FC = () => {
     setZoomAndPan,
     resetZoomPan,
   } = useEditorStore();
+
+  // Q02 adds lensPaintMode/lensBrushRadius to the mask store with the subject
+  // overlay; read defensively with the current defaults until that commit lands.
+  const lensPaintMode = useMaskUiStore(
+    (s) => (s as MaskUiStore & { lensPaintMode?: LensPaintMode }).lensPaintMode ?? 'subject',
+  );
+  const lensBrushRadius = useMaskUiStore(
+    (s) => (s as MaskUiStore & { lensBrushRadius?: number }).lensBrushRadius ?? 0.12,
+  );
 
   // Crop editing shows the uncropped corrected frame so the overlay and canvas
   // share one coordinate space; the committed render applies the crop again.
@@ -800,11 +826,21 @@ export const Viewport: React.FC = () => {
                 />
               )}
               {image && isLensBlurDepthEditing && (
-                <LensBlurOverlay
+                <SubjectLensBlurOverlay
                   className="z-10"
                   depthMask={lensBlur.depthMask}
                   hidden={isPressHolding || compareMode === 'original'}
-                  onDepthMaskChange={(depthMask) => useEditorStore.getState().setLensBlur({ depthMask })}
+                  brushRadius={lensBrushRadius}
+                  mode={lensPaintMode}
+                  subjectMask={lensBlur.subjectMask ?? null}
+                  onSubjectMaskChange={(subjectMask) =>
+                    useEditorStore.getState().setLensBlur({ subjectMask }, false)
+                  }
+                  onDepthMaskChange={(depthMask) =>
+                    useEditorStore.getState().setLensBlur({ depthMask }, false)
+                  }
+                  onDragStart={() => useEditorStore.getState().setLensBlur({}, false)}
+                  onDragEnd={() => useEditorStore.getState().setLensBlur({}, true)}
                 />
               )}
 

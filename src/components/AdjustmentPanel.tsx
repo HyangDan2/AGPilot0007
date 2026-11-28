@@ -126,15 +126,17 @@ export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => 
                 onClick={() => setLensBlurDepthEditing(!isLensBlurDepthEditing)}
                 className={`rounded border px-2 py-0.5 text-[10px] normal-case tracking-normal transition-colors disabled:opacity-40 ${isLensBlurDepthEditing ? 'border-[color:var(--ui-accent)] text-[color:var(--ui-accent)]' : 'border-[color:var(--ui-border-1e2430)] text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]'}`}
               >
-                Paint depth
+                Paint subject
               </button>
             </div>
             <LensBlurPanel
               state={lensBlur}
               onChange={(patch) => {
-                setLensBlur(patch);
+                setLensBlur(patch, false);
                 if (patch.enabled === false) setLensBlurDepthEditing(false);
               }}
+              onCommitStart={() => setLensBlur({}, false)}
+              onCommitEnd={() => setLensBlur({}, true)}
             />
           </section>
         )}
