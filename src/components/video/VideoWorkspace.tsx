@@ -4,7 +4,9 @@ import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useEditorStore } from '../../stores/editorStore';
 import { triggerSafeDownload } from '../../engine/export/imageExporter';
 import { getVideoEngine, type VideoAudioMode, type VideoCapabilities, type VideoContainer, type VideoCodec, type VideoExportHandle, type VideoExportProgress, type VideoExportSettings, type VideoResolution } from './engine';
-import { bindQ03VideoEngine } from './q03Engine';
+import { bindQ03VideoEngine, startQ03LivePreview } from './q03Engine';
+import type { VideoPreviewPlayer } from '../../engine/video/playback';
+import type { VideoTrim } from '../../engine/contracts/video';
 import { isMobileProfile, memoryGuard, probeVideoCapabilities, resolutionPixels } from './capabilities';
 import { clampTrim, formatTime, frameStep, loopTime, trimFraction } from './timeline';
 
@@ -50,6 +52,8 @@ export function VideoWorkspace() {
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const gradeCanvasRef = useRef<HTMLCanvasElement>(null);
+  const playerRef = useRef<VideoPreviewPlayer | null>(null);
+  const trimRef = useRef<VideoTrim | null>(null);
   const handleRef = useRef<VideoExportHandle | null>(null);
   const cancelRequested = useRef(false);
   const touchedTrim = useRef(false);
@@ -86,6 +90,8 @@ export function VideoWorkspace() {
     sessionRef.current += 1;
     handleRef.current?.cancel();
     handleRef.current = null;
+    playerRef.current?.dispose();
+    playerRef.current = null;
     cancelRequested.current = false;
     fileRef.current = null;
     touchedTrim.current = false;
@@ -139,6 +145,8 @@ export function VideoWorkspace() {
   useEffect(() => () => {
     handleRef.current?.cancel();
     handleRef.current = null;
+    playerRef.current?.dispose();
+    playerRef.current = null;
   }, []);
 
   useEffect(() => {
@@ -150,6 +158,7 @@ export function VideoWorkspace() {
   }, [audioMode, capabilities]);
 
   const trim = clampTrim(trimIn, trimOut, duration, fps);
+  trimRef.current = trim;
 
   const seekTo = useCallback((time: number) => {
     const video = videoRef.current;
@@ -279,6 +288,49 @@ export function VideoWorkspace() {
     cancelRequested.current = true;
     handleRef.current?.cancel();
   }, []);
+
+  // Live graded playback: one player per clip session. Grades come from the
+  // same EditorStore slice as photos (q03Engine reads it per presented frame).
+  useEffect(() => {
+    if (!playing) {
+      playerRef.current?.stop();
+      return;
+    }
+    const video = videoRef.current;
+    const canvas = gradeCanvasRef.current;
+    const file = fileRef.current;
+    if (!video || !canvas || !file) return;
+    const existing = playerRef.current;
+    if (existing) {
+      existing.start();
+      return;
+    }
+    const session = sessionRef.current;
+    let cancelled = false;
+    void startQ03LivePreview({
+      file,
+      video,
+      canvas,
+      getTrim: () => trimRef.current,
+      profile: mobile ? 'mobile' : 'desktop',
+      onStatus: (status) => {
+        if (sessionRef.current !== session) return;
+        if (status.kind === 'started' || status.kind === 'resolution') setGradeState('rendered');
+      },
+    }).then((player) => {
+      if (cancelled || sessionRef.current !== session) {
+        player.dispose();
+        return;
+      }
+      playerRef.current = player;
+      player.start();
+    }).catch(() => {
+      // Grading is additive: ungraded playback keeps working if the engine fails.
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [playing, mobile]);
 
   useEffect(() => {
     if (playing) return;
