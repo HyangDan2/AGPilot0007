@@ -116,12 +116,15 @@ export const MobileControls: React.FC = () => {
   const [isOpen, setIsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<MobileTab>('light');
 
-  const categories: AdjustmentCategory[] = ['film', 'light', 'color', 'texture'];
-  const toolsTab: { id: MobileTab; label: string; icon: React.ReactNode }[] = [
+  // User-purpose labels: Film strength, Light, Color, Detail (texture tools), Tools.
+  const tabs: { id: MobileTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'film', label: 'Film', icon: CATEGORY_ICONS.film },
+    { id: 'light', label: 'Light', icon: CATEGORY_ICONS.light },
+    { id: 'color', label: 'Color', icon: CATEGORY_ICONS.color },
+    { id: 'texture', label: 'Detail', icon: CATEGORY_ICONS.texture },
     { id: 'tools', label: 'Tools', icon: <Wrench className="w-3.5 h-3.5" /> },
   ];
-  const tabs = [...categories.map((cat) => ({ id: cat as MobileTab, label: cat, icon: CATEGORY_ICONS[cat] })), ...toolsTab];
-  const activeItems = activeTab !== 'tools' && activeTab !== 'film'
+  const activeItems = activeTab !== 'tools'
     ? ADJUSTMENT_DEFINITIONS.filter((d) => d.category === activeTab && d.key !== 'sharpness')
     : [];
   const currentProfile = getMargarinePreset(activePresetId) || FILM_PROFILES[activeFilmId];

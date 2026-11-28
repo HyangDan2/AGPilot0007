@@ -16,6 +16,8 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { decodeEditorImage, useEditorStore } from '../stores/editorStore';
+import { isWorkspaceVideo, VIDEO_FILE_ACCEPT } from '../engine/image/workspace';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 import { decodeImageFile } from '../engine/image/decoder';
 import { getAssetUrl } from '../utils/assets';
 
@@ -46,6 +48,12 @@ export const Header: React.FC<HeaderProps> = ({ onOpenRecipes, onOpenExport }) =
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value='';
+    if (isWorkspaceVideo(file.name)) {
+      useWorkspaceStore.getState().openVideoFile(file);
+      setView('editor');
+      setIsMenuOpen(false);
+      return;
+    }
     try {
       const { image: decoded, rawSource } = await decodeEditorImage(file);
       setImage(decoded, rawSource);
@@ -187,8 +195,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenRecipes, onOpenExport }) =
         <input
           type="file"
           ref={fileInputRef}
+          data-testid="header-file-input"
           onChange={handleFileUpload}
-          accept="image/jpeg,image/png,image/webp,.cr2,.cr3,.nef,.arw,.raf,.orf,.dng,.rw2,.pef,.srw,.x3f"
+          accept={`image/jpeg,image/png,image/webp,.cr2,.cr3,.nef,.arw,.raf,.orf,.dng,.rw2,.pef,.srw,.x3f,${VIDEO_FILE_ACCEPT}`}
           className="hidden"
         />
 
