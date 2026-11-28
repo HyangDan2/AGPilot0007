@@ -3,6 +3,15 @@
  * controller live under Q03's `src/engine/video/**`; the UI lives under Q04's
  * `src/components/video/**`.
  */
+import type { AdjustmentSettings, FilmId } from '../../types/film';
+import type { ToneCurves } from '../../types/curves';
+import type { ColorMixerSettings } from '../../types/colorMixer';
+import type { SharpeningSettings } from '../../types/sharpening';
+import type { CameraSettings } from '../../types/camera';
+import type { GeometryTransform } from './geometry';
+import type { OpticalTransform } from './optical';
+import type { LocalAdjustmentState } from './localAdjustments';
+
 export interface VideoAssetMeta {
   durationSec: number;
   width: number;
@@ -61,4 +70,41 @@ export interface VideoExportHandle {
   promise: Promise<VideoExportResult>;
   cancel(): void;
   onProgress(callback: (progress: VideoExportProgress) => void): () => void;
+}
+
+/** Grade payload for frame rendering; mirrors the shared RenderSettings groups. */
+export interface VideoGradeSettings {
+  filmId: FilmId;
+  adjustments: AdjustmentSettings;
+  curves: ToneCurves;
+  camera: CameraSettings;
+  colorMixer: ColorMixerSettings;
+  sharpening: SharpeningSettings;
+  geometry: GeometryTransform;
+  optical?: OpticalTransform;
+  localAdjustments: LocalAdjustmentState;
+}
+
+/**
+ * Live graded playback session (WO-P1-CORRECTIVE). Additive: engines without
+ * `createPreview` keep the still-frame `renderFrame?` path.
+ */
+export interface VideoPreviewRequest {
+  file: File;
+  /**
+   * Read once per rendered frame, not once per session, so grade changes apply
+   * during playback without restarting the session.
+   */
+  grade: () => VideoGradeSettings;
+  /**
+   * Long-edge cap for the preview raster. Implementations downscale explicitly
+   * at session start and never decode or grade full resolution per frame.
+   */
+  maxDimension: number;
+}
+
+export interface VideoPreviewSession {
+  /** Graded frame at `timeSec` (seconds), bounded by the request's `maxDimension`. */
+  renderFrameAt(timeSec: number): Promise<CanvasImageSource | null>;
+  dispose(): void;
 }
