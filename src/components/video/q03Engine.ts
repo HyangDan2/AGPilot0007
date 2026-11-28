@@ -1,5 +1,11 @@
-import { getVideoEngine, registerVideoEngine, type VideoEngine } from './engine';
+import { getVideoEngine, registerVideoEngine, type VideoEngine, type VideoGradeSettings } from './engine';
 import type { VideoContainer } from './engine';
+import { isMobileProfile } from './capabilities';
+import { useEditorStore } from '../../stores/editorStore';
+import { createVideoPreviewSession, type VideoPreviewSession, type VideoPreviewStatus } from '../../engine/video/preview';
+import type { RenderSettings } from '../../engine/pipeline/renderSettings';
+import type { VideoFrameRenderer } from '../../engine/renderer/frameRenderer';
+import type { VideoTrim } from '../../engine/contracts/video';
 
 type EngineVideoModule = typeof import('../../engine/video');
 type FrameRendererModule = typeof import('../../engine/renderer/frameRenderer');
@@ -29,15 +35,91 @@ export function videoExportFilename(name: string, container: VideoContainer): st
   return `${base}_HD2Lab_FilmStudio.${container}`;
 }
 
+/** The CURRENT store grade, read per presented frame so slider edits land immediately. */
+function currentGradeSettings(): RenderSettings {
+  const editor = useEditorStore.getState();
+  return {
+    filmId: editor.activeFilmId,
+    adjustments: editor.adjustments,
+    curves: editor.curves,
+    camera: editor.camera,
+    colorMixer: editor.colorMixer,
+    sharpening: editor.sharpening,
+    geometry: editor.geometry,
+    optical: editor.optical ?? undefined,
+    localAdjustments: editor.localAdjustments,
+  };
+}
+
+/** Q01's graded renderer types frames as VideoFrame | ImageBitmap; the session feeds a 2D canvas. */
+function toPreviewRenderer(renderer: VideoFrameRenderer) {
+  return {
+    renderFrame: (frame: CanvasImageSource) => renderer.renderFrame(frame as ImageBitmap),
+    resize: (width: number, height: number) => renderer.resize(width, height),
+    dispose: () => renderer.dispose(),
+  };
+}
+
+export interface Q03VideoPreviewRequest {
+  video: HTMLVideoElement;
+  canvas: HTMLCanvasElement;
+  /** Trim window; playback loops to start when the playhead reaches end. */
+  getTrim?: () => VideoTrim | null;
+  /** Override the grade source (defaults to the live editor store). */
+  getSettings?: () => RenderSettings;
+  onStatus?: (status: VideoPreviewStatus) => void;
+  maxLongSide?: number;
+  frameBudgetMs?: number;
+  codec?: string | null;
+}
+
+/**
+ * Integration hook for the video workspace: create once per clip/session,
+ * `start()` on play, `stop()` on pause/seek, `dispose()` on close or clip
+ * switch. The session renders the live graded preview at a capped resolution
+ * and streams status (resolution steps, drops, decode failures) to the UI.
+ */
+export async function createQ03VideoPreview(request: Q03VideoPreviewRequest): Promise<VideoPreviewSession> {
+  const { createVideoFrameRenderer } = await loadFrameRenderer();
+  return createVideoPreviewSession({
+    video: request.video,
+    canvas: request.canvas,
+    getTrim: request.getTrim,
+    getSettings: request.getSettings ?? currentGradeSettings,
+    profile: isMobileProfile() ? 'mobile' : 'desktop',
+    maxLongSide: request.maxLongSide,
+    frameBudgetMs: request.frameBudgetMs,
+    codec: request.codec,
+    onStatus: request.onStatus,
+    createRenderer: (target, settings) => toPreviewRenderer(createVideoFrameRenderer(target, settings)),
+  });
+}
+
+export interface Q03VideoEngine extends VideoEngine {
+  /** Single graded frame at the playhead (paused path). */
+  renderFrame?(request: { file: File; timeSec: number; grade: VideoGradeSettings }): Promise<HTMLCanvasElement | null>;
+  createPreview?(request: Omit<Q03VideoPreviewRequest, 'getSettings' | 'codec'>): Promise<VideoPreviewSession>;
+}
+
 /**
  * Q03 controller binding: `startVideoExport` already satisfies the contract
  * handle; this adapter lifts the produced blob/filename and injects Q01's
  * per-frame graded renderer so the export matches the photo pipeline.
  */
-const q03Engine: VideoEngine = {
+const q03Engine: Q03VideoEngine = {
   async probe() {
     const engine = await loadEngineVideo();
     return engine.probeVideoCapabilities();
+  },
+  async renderFrame({ file, timeSec, grade }) {
+    const [engine, { createVideoFrameRenderer }] = await Promise.all([loadEngineVideo(), loadFrameRenderer()]);
+    return engine.renderVideoFrame(file, timeSec, {
+      settings: grade,
+      createRenderer: (target, settings) => toPreviewRenderer(createVideoFrameRenderer(target, settings)),
+    });
+  },
+  async createPreview(request) {
+    return createQ03VideoPreview(request);
   },
   async exportVideo({ file, settings, grade }) {
     const [engine, { createVideoFrameRenderer }] = await Promise.all([loadEngineVideo(), loadFrameRenderer()]);
