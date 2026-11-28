@@ -87,6 +87,7 @@ test.describe('Mobile UI feature parity (WO-P1-HOTFIX-01)', () => {
       await expect.poll(async () => (await state(page)).lensEnabled).toBe(true);
       await expect.poll(async () => (await state(page)).depthEditing).toBe(true);
       await expect(panel.getByTestId('lens-subject-paint')).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('lens-blur-overlay')).toBeVisible();
       await shot(page, `${vp.name}-tools-lens`, browserName);
       await panel.getByTestId('lens-blur-enabled').uncheck();
       await expect.poll(async () => (await state(page)).depthEditing).toBe(false);
