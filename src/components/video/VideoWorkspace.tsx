@@ -353,10 +353,12 @@ export function VideoWorkspace() {
     if (playing) return;
     const engine = getVideoEngine();
     const file = fileRef.current;
-    if (!engine?.renderFrame || !file) {
+    if (!engine?.renderFrame) {
       setGradeState('unavailable');
       return;
     }
+    // The clip is still loading; the effect re-runs when `url` arrives.
+    if (!file) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       const editor = useEditorStore.getState();
@@ -390,7 +392,7 @@ export function VideoWorkspace() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [activeFilmId, activePresetId, currentTime, playing]);
+  }, [activeFilmId, activePresetId, currentTime, playing, url]);
 
   if (!activeId || !entry) return null;
 
