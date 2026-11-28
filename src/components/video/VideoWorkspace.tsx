@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { X, SlidersHorizontal } from 'lucide-react';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useEditorStore } from '../../stores/editorStore';
+import { VideoGradeSliders } from './VideoGradeSliders';
 import { FILM_LIST } from '../../films/registry';
 import { getAssetUrl } from '../../utils/assets';
 import { triggerSafeDownload } from '../../engine/export/imageExporter';
@@ -55,6 +56,8 @@ export function VideoWorkspace() {
   const activeFilmId = useEditorStore((state) => state.activeFilmId);
   const activePresetId = useEditorStore((state) => state.activePresetId);
   const setFilm = useEditorStore((state) => state.setFilm);
+  // Subscribed so the paused graded frame re-renders when a grade slider moves.
+  const adjustments = useEditorStore((state) => state.adjustments);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const gradeCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -87,6 +90,7 @@ export function VideoWorkspace() {
   const [gradeState, setGradeState] = useState<'idle' | 'rendered' | 'unavailable'>('idle');
   const [compareMode, setCompareMode] = useState<'graded' | 'original'>('graded');
   const [playbackError, setPlaybackError] = useState(false);
+  const [gradeOpen, setGradeOpen] = useState(false);
   const mobile = useMemo(() => isMobileProfile(), []);
 
   const entryId = entry?.id;
@@ -116,6 +120,7 @@ export function VideoWorkspace() {
     setGradeState('idle');
     setCompareMode('graded');
     setPlaybackError(false);
+    setGradeOpen(false);
     if (!entryId || !getFile) return;
     let cancelled = false;
     let objectUrl: string | null = null;
@@ -392,7 +397,7 @@ export function VideoWorkspace() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [activeFilmId, activePresetId, currentTime, playing, url]);
+  }, [activeFilmId, activePresetId, currentTime, playing, url, adjustments]);
 
   if (!activeId || !entry) return null;
 
@@ -484,6 +489,9 @@ export function VideoWorkspace() {
             <button type="button" aria-label="Previous frame" onClick={() => seekTo(frameStep(currentTime, fps, -1, duration))} className="rounded border border-[color:var(--ui-border-slate600)] px-2 py-1">−1f</button>
             <button type="button" aria-label="Next frame" onClick={() => seekTo(frameStep(currentTime, fps, 1, duration))} className="rounded border border-[color:var(--ui-border-slate600)] px-2 py-1">+1f</button>
             <span data-testid="video-time" className="tabular-nums text-[color:var(--ui-text-slate300)]">{formatTime(currentTime)} / {formatTime(duration)}</span>
+            <button type="button" data-testid="video-grade-toggle" aria-expanded={gradeOpen} aria-controls="video-grade-sheet" onClick={() => setGradeOpen((open) => !open)} className="flex items-center gap-1 rounded border border-[color:var(--ui-border-slate600)] px-2 py-1 font-semibold hover:border-amber-400 lg:hidden">
+              <SlidersHorizontal className="h-3.5 w-3.5" /> Light &amp; Color
+            </button>
             <div data-testid="video-compare" role="group" aria-label="Preview compare" className="ml-auto flex items-center gap-0.5 rounded border border-[color:var(--ui-border-slate600)] p-0.5">
               <button
                 type="button"
@@ -561,6 +569,10 @@ export function VideoWorkspace() {
         </div>
 
         <aside className="flex shrink-0 flex-col gap-3 text-xs">
+          <details open data-testid="video-grade-section" className="hidden rounded border border-[color:var(--ui-border-slate700)] p-2 lg:block">
+            <summary className="cursor-pointer text-xs font-semibold text-[color:var(--ui-text-slate200)]">Light &amp; Color</summary>
+            <div className="pt-2"><VideoGradeSliders /></div>
+          </details>
           <div>
             <p className="mb-1 font-semibold">Device support</p>
             <div data-testid="video-capabilities" className="flex flex-wrap gap-1">
@@ -648,6 +660,16 @@ export function VideoWorkspace() {
           {done && !error && <p data-testid="video-done" className="text-emerald-300">Export saved to downloads.</p>}
         </aside>
       </div>
+
+      {gradeOpen && (
+        <div id="video-grade-sheet" data-testid="video-grade-sheet" className="fixed inset-x-0 bottom-0 z-10 max-h-[55vh] overflow-y-auto rounded-t-2xl border-t border-[color:var(--ui-border-303641)] bg-[var(--ui-bg-11141c)] p-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] shadow-2xl lg:hidden">
+          <div className="mb-2 flex items-center justify-between">
+            <span className="text-xs font-semibold text-[color:var(--ui-text-slate200)]">Light &amp; Color</span>
+            <button type="button" aria-label="Close grade panel" onClick={() => setGradeOpen(false)}><X className="h-4 w-4" /></button>
+          </div>
+          <VideoGradeSliders />
+        </div>
+      )}
     </div>
   );
 }
