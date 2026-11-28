@@ -1,6 +1,7 @@
 import {
   isNeutralLensBlur,
   normalizeLensBlur,
+  LENS_BLUR_DEFAULTS,
   LENS_BLUR_LIMITS,
   type LensBlurCapability,
   type LensBlurPlan,
@@ -159,6 +160,88 @@ function isGeometricMask(mask: MaskData): boolean {
 }
 
 /**
+ * Enabled subject masks, or null when the state still uses the pre-corrective
+ * depth model. Subject coverage is painted as 1 = subject (in focus).
+ */
+export function subjectMasksOf(state: LensBlurState): MaskData[] | null {
+  const masks = Array.isArray(state.subjectMask) ? state.subjectMask : null;
+  if (!masks || !masks.some((mask) => mask.enabled)) return null;
+  for (const mask of masks) {
+    if (mask.enabled && !isGeometricMask(mask)) {
+      throw new Error('Depth masks support brush, linear and radial masks only');
+    }
+  }
+  return masks;
+}
+
+export interface SubjectBlurMapping {
+  /** Subject depth is 0; background depth is 1. */
+  focusPlane: number;
+  focusRange: number;
+  falloff: number;
+  maxCocShortSide: number;
+  guardBand: number;
+  guardStrength: number;
+}
+
+/**
+ * Subject-focus mapping onto the frozen thin-lens model. Coverage c becomes
+ * depth 1-c, the focus plane sits at the subject, and edgeFeather widens the
+ * transition band (0 = crisp cut, 1 = soft). blurAmount scales the CoC but is
+ * clamped to the frozen f/1 ceiling; haloSuppression scales the CP4 guard
+ * strength (1 = CP4 behavior, 0 = guard off).
+ */
+export function subjectBlurMapping(state: LensBlurState): SubjectBlurMapping {
+  const edgeFeather = finite(state.edgeFeather, LENS_BLUR_DEFAULTS.edgeFeather ?? 0.5);
+  const haloSuppression = finite(state.haloSuppression, LENS_BLUR_DEFAULTS.haloSuppression ?? 1);
+  const blurAmount = finite(state.blurAmount, LENS_BLUR_DEFAULTS.blurAmount ?? 1);
+  const focusRange = 1 - clamp(edgeFeather, LENS_BLUR_LIMITS.edgeFeather.min, LENS_BLUR_LIMITS.edgeFeather.max);
+  const maxCocShortSide = clamp(
+    lensBlurMaxCoc(state.aperture) * clamp(blurAmount, 0, 2),
+    0,
+    MAX_COC_AT_F1,
+  );
+  return {
+    focusPlane: 0,
+    focusRange,
+    falloff: focusFalloff(focusRange),
+    maxCocShortSide,
+    guardBand: DEPTH_GUARD_BAND,
+    guardStrength: clamp(haloSuppression, LENS_BLUR_LIMITS.haloSuppression.min, LENS_BLUR_LIMITS.haloSuppression.max),
+  };
+}
+
+/** Subject coverage (1 = in focus) inverted into the shader's depth field. */
+export function rasterizeSubjectDepth(
+  masks: readonly MaskData[] | null,
+  width: number,
+  height: number,
+): Float32Array | null {
+  if (!masks || !masks.some((mask) => mask.enabled)) return null;
+  for (const mask of masks) {
+    if (mask.enabled && !isGeometricMask(mask)) {
+      throw new Error('Depth masks support brush, linear and radial masks only');
+    }
+  }
+  const coverage = composeMaskStack(masks, width, height);
+  for (let i = 0; i < coverage.length; i++) coverage[i] = 1 - coverage[i];
+  return coverage;
+}
+
+/** Region slice of the subject depth field, evaluated in full-frame coordinates. */
+export function rasterizeSubjectDepthRegion(
+  masks: readonly MaskData[],
+  frameWidth: number,
+  frameHeight: number,
+  region: MaskRegion,
+  out?: Float32Array,
+): Float32Array {
+  const coverage = composeMaskStackRegion(masks, frameWidth, frameHeight, region, out);
+  for (let i = 0; i < coverage.length; i++) coverage[i] = 1 - coverage[i];
+  return coverage;
+}
+
+/**
  * Depth mask coverage is the depth field itself (0 near, 1 far). The frozen
  * flat stack composes with per-mask blend/opacity/invert. Luminance/color masks
  * need corrected pixels and are rejected here; depth masks use geometric masks.
@@ -263,10 +346,17 @@ export function planLensBlur(
   if (isNeutralLensBlur(state)) return null;
 
   const normalized = normalizeLensBlur(state);
+  const subjectMask = subjectMasksOf(normalized);
+  const subject = subjectMask ? subjectBlurMapping(normalized) : null;
   const aperture = apertureFromState(normalized);
-  const maxCocShortSide = lensBlurMaxCoc(normalized.aperture);
-  const maxDepthDelta = Math.max(normalized.focusPlane, 1 - normalized.focusPlane) - normalized.focusRange / 2;
-  if (maxDepthDelta <= 0) return null;
+  const maxCocShortSide = subject ? subject.maxCocShortSide : lensBlurMaxCoc(normalized.aperture);
+  const focusPlane = subject ? subject.focusPlane : normalized.focusPlane;
+  const focusRange = subject ? subject.focusRange : normalized.focusRange;
+  const falloff = subject ? subject.falloff : focusFalloff(normalized.focusRange);
+  if (!subject) {
+    const maxDepthDelta = Math.max(normalized.focusPlane, 1 - normalized.focusPlane) - normalized.focusRange / 2;
+    if (maxDepthDelta <= 0) return null;
+  }
   const halfRes = normalized.quality === 'preview';
   const { width, height } = renderSize(outputWidth, outputHeight, halfRes, maxTextureSize);
   const shortSidePx = Math.min(width, height);
@@ -289,17 +379,19 @@ export function planLensBlur(
     height,
     halfRes,
     aperture: normalized.aperture,
-    focusPlane: normalized.focusPlane,
-    focusRange: normalized.focusRange,
-    falloff: focusFalloff(normalized.focusRange),
+    focusPlane,
+    focusRange,
+    falloff,
     maxCocShortSide,
     maxCocPx,
     taps: taps.length,
     tapCount: taps.length,
     psf: psfTextureData(taps),
-    depth: rasterizeDepthMask(normalized.depthMask, width, height),
-    guardBand: DEPTH_GUARD_BAND,
-    guardStrength: DEPTH_GUARD_STRENGTH,
+    depth: subjectMask
+      ? rasterizeSubjectDepth(subjectMask, width, height)
+      : rasterizeDepthMask(normalized.depthMask, width, height),
+    guardBand: subject ? subject.guardBand : DEPTH_GUARD_BAND,
+    guardStrength: subject ? subject.guardStrength : DEPTH_GUARD_STRENGTH,
     highlightBoost: normalized.highlightBoost,
   };
 }
