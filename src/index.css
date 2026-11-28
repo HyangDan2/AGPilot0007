@@ -72,6 +72,29 @@ input[type="range"]::-webkit-slider-thumb:active {
 .adjustment-sheet { animation: sheet-enter 180ms ease-out; }
 @media (prefers-reduced-motion: reduce) { .adjustment-sheet { animation: none; } }
 
+/* Mobile tools sheet: finger-sized targets, scoped so desktop UI is untouched. */
+@media (max-width: 767px) {
+  #mobile-adjustment-sheet [data-testid="mobile-tools-panel"] button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  #mobile-adjustment-sheet [data-testid="mobile-tools-panel"] input[type="range"] {
+    height: 24px;
+  }
+  #mobile-adjustment-sheet [data-testid="mobile-tools-panel"] input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+  #mobile-adjustment-sheet [data-testid="mobile-tools-panel"] {
+    overscroll-behavior: contain;
+  }
+  /* The workspace strip is desktop-only; keep the floating tools above the
+     mobile control bar instead of the strip height. */
+  [data-testid="batch-export-open"] { bottom: 8rem !important; }
+  [data-testid="exif-open"] { bottom: 11rem !important; }
+  [data-testid="recommend-open"] { bottom: 14rem !important; }
+}
+
 /* UI theme tokens only: image pixels, RGB swatches and shader math are unchanged. */
 :root {
   --ui-bg-07090c: #0B1020;
