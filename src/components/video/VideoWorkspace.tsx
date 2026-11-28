@@ -309,7 +309,7 @@ export function VideoWorkspace() {
   // Live graded playback: one player per clip session. Grades come from the
   // same EditorStore slice as photos (q03Engine reads it per presented frame).
   useEffect(() => {
-    if (!playing) {
+    if (!playing || compareMode === 'original') {
       playerRef.current?.stop();
       return;
     }
@@ -347,7 +347,7 @@ export function VideoWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [playing, mobile]);
+  }, [playing, mobile, compareMode]);
 
   useEffect(() => {
     if (playing) return;
@@ -474,7 +474,7 @@ export function VideoWorkspace() {
             ) : (
               <p className="text-xs text-[color:var(--ui-text-slate400)]">Loading video…</p>
             )}
-            <canvas ref={gradeCanvasRef} data-testid="video-graded-preview" data-state={gradeState} className={gradeState === 'rendered' && compareMode === 'graded' && !playing ? 'absolute inset-0 m-auto max-h-[60vh] w-full object-contain' : 'hidden'} />
+            <canvas ref={gradeCanvasRef} data-testid="video-graded-preview" data-state={gradeState} className={gradeState === 'rendered' && compareMode === 'graded' ? 'absolute inset-0 m-auto max-h-[60vh] w-full object-contain' : 'hidden'} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -504,7 +504,6 @@ export function VideoWorkspace() {
                 Original
               </button>
             </div>
-            <span className="w-full text-[10px] text-[color:var(--ui-text-slate500)] sm:w-auto">Graded frames render when paused; playback shows the source until live grading is wired.</span>
           </div>
 
           <input
