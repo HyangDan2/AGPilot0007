@@ -93,6 +93,12 @@ input[type="range"]::-webkit-slider-thumb:active {
   [data-testid="batch-export-open"] { bottom: 8rem !important; }
   [data-testid="exif-open"] { bottom: 11rem !important; }
   [data-testid="recommend-open"] { bottom: 14rem !important; }
+  /* Video workspace: finger-sized transport/trim targets and film strip. */
+  [data-testid="video-workspace"] button { min-height: 44px; }
+  [data-testid="video-workspace"] input[type="range"] { height: 24px; }
+  [data-testid="video-workspace"] select,
+  [data-testid="video-workspace"] input[type="number"] { min-height: 44px; }
+  [data-testid="video-workspace"] { overscroll-behavior: contain; }
 }
 
 /* UI theme tokens only: image pixels, RGB swatches and shader math are unchanged. */

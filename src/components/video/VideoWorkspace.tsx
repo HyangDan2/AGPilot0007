@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useEditorStore } from '../../stores/editorStore';
+import { FILM_LIST } from '../../films/registry';
+import { getAssetUrl } from '../../utils/assets';
 import { triggerSafeDownload } from '../../engine/export/imageExporter';
 import { getVideoEngine, type VideoAudioMode, type VideoCapabilities, type VideoContainer, type VideoCodec, type VideoExportHandle, type VideoExportProgress, type VideoExportSettings, type VideoResolution } from './engine';
 import { bindQ03VideoEngine } from './q03Engine';
@@ -44,9 +46,13 @@ function CapabilityBadge({ label, supported }: { label: string; supported: boole
  */
 export function VideoWorkspace() {
   const activeId = useWorkspaceStore((state) => state.activeVideoId);
-  const entry = useWorkspaceStore((state) => state.entries.find((item) => item.id === state.activeVideoId));
+  const entry = useWorkspaceStore((state) => state.entries.find((item) => item.id === state.activeVideoId)
+    ?? (state.standaloneVideo?.id === state.activeVideoId ? state.standaloneVideo : undefined));
   const closeVideo = useWorkspaceStore((state) => state.closeVideo);
   const setVideoMeta = useWorkspaceStore((state) => state.setVideoMeta);
+  const activeFilmId = useEditorStore((state) => state.activeFilmId);
+  const activePresetId = useEditorStore((state) => state.activePresetId);
+  const setFilm = useEditorStore((state) => state.setFilm);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const gradeCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -75,6 +81,8 @@ export function VideoWorkspace() {
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [gradeState, setGradeState] = useState<'idle' | 'rendered' | 'unavailable'>('idle');
+  const [compareMode, setCompareMode] = useState<'graded' | 'original'>('graded');
+  const [playbackError, setPlaybackError] = useState(false);
   const mobile = useMemo(() => isMobileProfile(), []);
 
   const entryId = entry?.id;
@@ -100,6 +108,8 @@ export function VideoWorkspace() {
     setDone(false);
     setError(null);
     setGradeState('idle');
+    setCompareMode('graded');
+    setPlaybackError(false);
     if (!entryId || !getFile) return;
     let cancelled = false;
     let objectUrl: string | null = null;
@@ -321,7 +331,7 @@ export function VideoWorkspace() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [currentTime, playing]);
+  }, [activeFilmId, activePresetId, currentTime, playing]);
 
   if (!activeId || !entry) return null;
 
@@ -333,10 +343,20 @@ export function VideoWorkspace() {
   const limitedResolution = mobile && sourceHeight > 1080 && resolution === 'source';
   const canExport = engineReady && (capabilities?.canDecode ?? false) && codecSupported && containerSupported && !audioDisabled && !running && duration > 0 && !limitedResolution;
   const phase = progress?.phase ?? null;
+  const playbackGuidance = playbackError
+    ? `This browser could not decode “${entry.name}”. Try Chrome or Edge on desktop, or convert the clip to MP4 (H.264) or WebM (VP9) and open it again.`
+    : null;
+  const decodeGuidance = capabilities && !capabilities.canDecode
+    ? 'This browser cannot decode video for export (no WebCodecs decoder). Open the clip in the latest Chrome or Edge, or convert it to MP4 (H.264) / WebM (VP9).'
+    : null;
+  const formatGuidance = capabilities && capabilities.canDecode && (!containerSupported || !codecSupported)
+    ? `Export as ${container.toUpperCase()} with ${codec === 'avc' ? 'H.264 (AVC)' : 'VP9'} is unavailable on this device. Choose ${codec === 'avc' ? 'WebM / VP9' : 'MP4 / H.264'} or use the latest Chrome or Edge.`
+    : null;
+  const guidance = playbackGuidance ?? decodeGuidance ?? formatGuidance ?? (audioDisabled ? 'Audio passthrough is unavailable here. Choose AAC re-encode or Mute below.' : null);
 
   return (
-    <div data-testid="video-workspace" role="dialog" aria-modal="false" aria-label="Video workspace" className="fixed inset-0 z-40 flex flex-col bg-[var(--ui-bg-0d1119)]/98 p-4 text-[color:var(--ui-text-slate200)]">
-      <div className="mb-3 flex items-center justify-between">
+    <div data-testid="video-workspace" role="dialog" aria-modal="false" aria-label="Video workspace" className="fixed inset-0 z-[45] flex flex-col bg-[var(--ui-bg-0d1119)]/98 p-3 text-[color:var(--ui-text-slate200)] sm:p-4">
+      <div className="mb-2 flex shrink-0 items-center justify-between sm:mb-3">
         <div className="min-w-0">
           <h2 className="truncate font-semibold">{entry.name}</h2>
           <p className="text-xs text-[color:var(--ui-text-slate400)]">
@@ -347,8 +367,36 @@ export function VideoWorkspace() {
         <button type="button" aria-label="Close video workspace" onClick={() => { handleRef.current?.cancel(); closeVideo(); }}><X className="h-5 w-5" /></button>
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="flex min-h-0 flex-col gap-3">
+      {/* Same FILM_LIST + EditorStore film state as photos: one grade, one selector. */}
+      <div data-testid="video-film-strip" aria-label="Film profile" className="mb-2 flex shrink-0 gap-2 overflow-x-auto pb-1 sm:mb-3">
+        {FILM_LIST.map((profile) => {
+          const selected = activeFilmId === profile.id && !activePresetId;
+          return (
+            <button
+              key={profile.id}
+              type="button"
+              data-testid={`video-film-${profile.id}`}
+              data-active={selected ? 'true' : 'false'}
+              aria-pressed={selected}
+              aria-label={`Film ${profile.name}`}
+              onClick={() => setFilm(profile.id)}
+              className={`flex shrink-0 items-center gap-2 rounded-lg border p-1.5 pr-2.5 text-left transition-colors ${selected ? 'border-amber-500/80 bg-amber-600/20 text-[color:var(--ui-text-amber-300)] ring-1 ring-amber-500/50' : 'border-[color:var(--ui-border-2b3548)] bg-[var(--ui-bg-141822)] text-[color:var(--ui-text-slate300)] hover:bg-[var(--ui-bg-181d2a)]'}`}
+            >
+              <span className="relative flex h-7 w-9 shrink-0 items-center justify-center overflow-hidden rounded border border-[color:var(--ui-border-2b3548)] bg-black">
+                <span className="text-[8px] font-mono text-[color:var(--ui-text-slate500)]">FS</span>
+                <img src={getAssetUrl(`thumbnails/${profile.id}.jpg`)} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" onError={(event) => { (event.currentTarget as HTMLElement).style.display = 'none'; }} />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[9px] font-mono font-bold text-[color:var(--ui-text-amber-400)]">{profile.id}</span>
+                <span className="block truncate text-[10px] font-semibold">{profile.name}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="flex shrink-0 flex-col gap-3 lg:min-h-0">
           <div className="relative flex min-h-[220px] items-center justify-center overflow-hidden rounded-lg bg-black">
             {url ? (
               <video
@@ -361,12 +409,13 @@ export function VideoWorkspace() {
                 onEnded={() => setPlaying(false)}
                 onPause={() => setPlaying(false)}
                 onPlay={() => setPlaying(true)}
+                onError={() => setPlaybackError(true)}
                 playsInline
               />
             ) : (
               <p className="text-xs text-[color:var(--ui-text-slate400)]">Loading video…</p>
             )}
-            <canvas ref={gradeCanvasRef} data-testid="video-graded-preview" data-state={gradeState} className={gradeState === 'rendered' ? 'absolute inset-0 m-auto max-h-[60vh] w-full object-contain' : 'hidden'} />
+            <canvas ref={gradeCanvasRef} data-testid="video-graded-preview" data-state={gradeState} className={gradeState === 'rendered' && compareMode === 'graded' && !playing ? 'absolute inset-0 m-auto max-h-[60vh] w-full object-contain' : 'hidden'} />
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -374,6 +423,29 @@ export function VideoWorkspace() {
             <button type="button" aria-label="Previous frame" onClick={() => seekTo(frameStep(currentTime, fps, -1, duration))} className="rounded border border-[color:var(--ui-border-slate600)] px-2 py-1">−1f</button>
             <button type="button" aria-label="Next frame" onClick={() => seekTo(frameStep(currentTime, fps, 1, duration))} className="rounded border border-[color:var(--ui-border-slate600)] px-2 py-1">+1f</button>
             <span data-testid="video-time" className="tabular-nums text-[color:var(--ui-text-slate300)]">{formatTime(currentTime)} / {formatTime(duration)}</span>
+            <div data-testid="video-compare" role="group" aria-label="Preview compare" className="ml-auto flex items-center gap-0.5 rounded border border-[color:var(--ui-border-slate600)] p-0.5">
+              <button
+                type="button"
+                data-testid="video-compare-graded"
+                aria-pressed={compareMode === 'graded'}
+                onClick={() => setCompareMode('graded')}
+                title="Show the graded film look"
+                className={`rounded px-2 py-0.5 font-semibold ${compareMode === 'graded' ? 'bg-amber-600 text-white' : 'text-[color:var(--ui-text-slate300)]'}`}
+              >
+                Graded
+              </button>
+              <button
+                type="button"
+                data-testid="video-compare-original"
+                aria-pressed={compareMode === 'original'}
+                onClick={() => setCompareMode('original')}
+                title="Show the untouched source video"
+                className={`rounded px-2 py-0.5 font-semibold ${compareMode === 'original' ? 'bg-amber-600 text-white' : 'text-[color:var(--ui-text-slate300)]'}`}
+              >
+                Original
+              </button>
+            </div>
+            <span className="w-full text-[10px] text-[color:var(--ui-text-slate500)] sm:w-auto">Graded frames render when paused; playback shows the source until live grading is wired.</span>
           </div>
 
           <input
@@ -428,7 +500,7 @@ export function VideoWorkspace() {
           </div>
         </div>
 
-        <aside className="flex flex-col gap-3 text-xs">
+        <aside className="flex shrink-0 flex-col gap-3 text-xs">
           <div>
             <p className="mb-1 font-semibold">Device support</p>
             <div data-testid="video-capabilities" className="flex flex-wrap gap-1">
@@ -438,6 +510,11 @@ export function VideoWorkspace() {
               <CapabilityBadge label="vp9" supported={capabilities?.encoders.vp9 ?? false} />
               <CapabilityBadge label="audio" supported={capabilities?.audioPassthrough ?? false} />
             </div>
+            {guidance && (
+              <p role="alert" data-testid="video-codec-guidance" className="mt-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[10px] leading-relaxed text-[color:var(--ui-text-amber-300)]">
+                {guidance}
+              </p>
+            )}
           </div>
 
           <label className="flex flex-col gap-1">Container

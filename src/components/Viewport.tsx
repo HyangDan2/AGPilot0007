@@ -22,6 +22,8 @@ import { planLensBlur } from '../engine/optical/lensBlur';
 import type { LensBlurPlan } from '../engine/contracts/lensBlur';
 import { loadCubeLut, ParsedLut3D } from '../engine/color/lutLoader';
 import { FILM_PROFILES } from '../films/registry';
+import { isWorkspaceVideo } from '../engine/image/workspace';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 import { Columns, Eye, ZoomIn, ZoomOut, Maximize2, Sparkles, AlertCircle } from 'lucide-react';
 import { ImageDropzone } from './ImageDropzone';
 
@@ -53,6 +55,7 @@ function clampPan(
 
 export const Viewport: React.FC = () => {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [videoDragOver, setVideoDragOver] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<WebGL2FilmRenderer | null>(null);
   const pipelineBackendRef = useRef<WebGLPipelineBackend | null>(null);
@@ -731,8 +734,37 @@ export const Viewport: React.FC = () => {
   const preset = getMargarinePreset(activePresetId);
   const currentFilm = preset ? { ...baseFilm, name: preset.name, style: 'MARGARINE', id: 'MARGARINE' } : baseFilm;
 
+  // Dropping a video anywhere on the canvas opens the video workspace; image
+  // drops keep the browser's existing behavior (only the empty-state dropzone accepts them).
+  const draggedVideo = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer.items ?? []).some((item) => item.kind === 'file' && item.type.startsWith('video/'))
+    || Array.from(e.dataTransfer.files ?? []).some((file) => isWorkspaceVideo(file.name));
+  const handleVideoDragOver = (e: React.DragEvent) => {
+    if (!draggedVideo(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    if (!videoDragOver) setVideoDragOver(true);
+  };
+  const handleVideoDrop = (e: React.DragEvent) => {
+    const file = Array.from(e.dataTransfer.files ?? []).find((candidate) => isWorkspaceVideo(candidate.name));
+    setVideoDragOver(false);
+    if (!file) return;
+    e.preventDefault();
+    e.stopPropagation();
+    useWorkspaceStore.getState().openVideoFile(file);
+  };
+
   return (
-    <main className="flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--ui-bg-08090d)] relative overflow-hidden select-none">
+    <main
+      onDragOver={handleVideoDragOver}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setVideoDragOver(false); }}
+      onDrop={handleVideoDrop}
+      className={`flex-1 min-w-0 min-h-0 flex flex-col bg-[var(--ui-bg-08090d)] relative overflow-hidden select-none ${videoDragOver ? 'outline outline-2 -outline-offset-2 outline-amber-400/80' : ''}`}>
+      {videoDragOver && (
+        <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center">
+          <span className="rounded-full border border-amber-400/70 bg-[var(--ui-bg-121722)] px-3 py-1 text-xs font-semibold text-[color:var(--ui-text-amber-300)] shadow-lg">Drop video to open the video workspace</span>
+        </div>
+      )}
       {/* Canvas Viewport Area — PERSISTENT CONTAINER OBSERVED BY RESIZEOBSERVER */}
       <div
         ref={containerRef}

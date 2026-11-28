@@ -1,6 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { Upload, ShieldCheck, Cpu, ArrowRight, Sparkles, Image as ImageIcon } from 'lucide-react';
 import { RAW_FILE_ACCEPT, decodeEditorImage, useEditorStore } from '../stores/editorStore';
+import { isWorkspaceVideo, VIDEO_FILE_ACCEPT } from '../engine/image/workspace';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 import { decodeImageFile } from '../engine/image/decoder';
 import { getAssetUrl } from '../utils/assets';
 import { FILM_PROFILES } from '../films/registry';
@@ -12,6 +14,10 @@ export const ImageDropzone: React.FC = () => {
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    if (isWorkspaceVideo(files[0].name)) {
+      useWorkspaceStore.getState().openVideoFile(files[0]);
+      return;
+    }
     try {
       const { image: decoded, rawSource } = await decodeEditorImage(files[0]);
       setImage(decoded, rawSource);
@@ -55,8 +61,9 @@ export const ImageDropzone: React.FC = () => {
       <input
         type="file"
         ref={fileInputRef}
+        data-testid="dropzone-file-input"
         onChange={(e) => handleFiles(e.target.files)}
-        accept={`image/jpeg,image/png,image/webp,${RAW_FILE_ACCEPT}`}
+        accept={`image/jpeg,image/png,image/webp,${RAW_FILE_ACCEPT},${VIDEO_FILE_ACCEPT}`}
         className="hidden"
       />
 
@@ -87,7 +94,7 @@ export const ImageDropzone: React.FC = () => {
 
         <p className="text-xs text-[color:var(--ui-text-slate400)] mb-6 leading-relaxed">
           HD2Lab Browser-based Photographic Color Simulation Engine.
-          Select or drag-and-drop a photo to begin color development.
+          Select or drag-and-drop a photo or video to begin color development.
         </p>
 
         {/* Continue Editing if session is active */}
@@ -133,7 +140,7 @@ export const ImageDropzone: React.FC = () => {
           className="w-full flex items-center justify-center space-x-2 py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs tracking-wider uppercase transition-all shadow-md shadow-amber-950/30 cursor-pointer mb-6"
         >
           <Upload className="w-4 h-4" />
-          <span>Select Photo (JPG, PNG, WebP)</span>
+          <span>Select Photo or Video</span>
         </button>
 
         {/* Or load test targets */}
