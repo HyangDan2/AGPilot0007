@@ -37,7 +37,6 @@ export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => 
     setCropEditing,
     lensBlur,
     setLensBlur,
-    isLensBlurDepthEditing,
     setLensBlurDepthEditing,
     rawDevelop,
     develop,
@@ -121,8 +120,6 @@ export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => 
             </div>
             <LensBlurPanel
               state={lensBlur}
-              painting={isLensBlurDepthEditing}
-              onPaintingChange={setLensBlurDepthEditing}
               onChange={(patch) => {
                 setLensBlur(patch, false);
                 if (patch.enabled === false) setLensBlurDepthEditing(false);

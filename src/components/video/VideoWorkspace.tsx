@@ -164,8 +164,15 @@ export function VideoWorkspace() {
     const video = videoRef.current;
     if (!video || !Number.isFinite(time)) return;
     video.currentTime = Math.min(Math.max(0, time), Math.max(0, duration));
+    // Drop any in-flight graded frame at the old playhead; the live player
+    // resumes on its own frame callback so scrubbing during playback stays real-time.
+    const player = playerRef.current;
+    if (player) {
+      player.stop();
+      if (playing) player.start();
+    }
     setCurrentTime(video.currentTime);
-  }, [duration]);
+  }, [duration, playing]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
