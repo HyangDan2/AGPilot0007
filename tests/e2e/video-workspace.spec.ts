@@ -136,7 +136,8 @@ test('mobile profile blocks source resolution above 1080p and shows the memory g
   test.setTimeout(90000);
   const strip = await openWorkspace(page, await workspaceWith(page, info, 'mobile-limit', [TALL], false));
   await expect(strip.getByText('0 photos · 1 videos', { exact: true })).toBeVisible();
-  await strip.getByRole('button', { name: 'Open tall.mp4', exact: true }).click();
+  // A video-only folder opens the video workspace by itself (Phase B).
+  await openClip(page, strip);
   await expect(page.getByTestId('video-workspace')).toBeVisible();
   await expect(page.getByTestId('video-mobile-guard')).toBeVisible();
   await expect(page.getByTestId('video-mobile-limit')).toBeVisible();
