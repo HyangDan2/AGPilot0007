@@ -7,21 +7,25 @@ export type { OpenedVideo } from './asset';
 export { createCanvasFrameRenderer } from './frameRenderer';
 export type { CanvasFrameRenderer } from './frameRenderer';
 export {
-  createVideoPreviewSession,
+  createGradedPreviewSession,
   previewSizeFor,
   VIDEO_PREVIEW_LADDER,
 } from './preview';
 export type {
+  GradedPreviewSessionOptions,
+  PreviewSource,
+  PreviewSourceOpener,
+  PreviewSourceSample,
   VideoPreviewFrameRenderer,
-  VideoPreviewOptions,
   VideoPreviewProfile,
   VideoPreviewScheduler,
-  VideoPreviewSession,
   VideoPreviewSize,
   VideoPreviewStats,
   VideoPreviewStatus,
   VideoPreviewStatusKind,
 } from './preview';
+export { createLivePreviewPlayer } from './playback';
+export type { LivePreviewPlayerOptions, VideoPreviewFrameEvent, VideoPreviewPlayer } from './playback';
 export { renderVideoFrame } from './still';
 export type { RenderVideoFrameOptions } from './still';
 export { resolveTrim, trimIsExact } from './trim';

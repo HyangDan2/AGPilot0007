@@ -2,10 +2,11 @@ import { getVideoEngine, registerVideoEngine, type VideoEngine, type VideoGradeS
 import type { VideoContainer } from './engine';
 import { isMobileProfile } from './capabilities';
 import { useEditorStore } from '../../stores/editorStore';
-import { createVideoPreviewSession, type VideoPreviewSession, type VideoPreviewStatus } from '../../engine/video/preview';
+import type { VideoPreviewRequest, VideoPreviewSession, VideoTrim } from '../../engine/contracts/video';
+import type { VideoPreviewProfile, VideoPreviewStatus } from '../../engine/video/preview';
+import type { VideoPreviewFrameEvent, VideoPreviewPlayer } from '../../engine/video/playback';
 import type { RenderSettings } from '../../engine/pipeline/renderSettings';
 import type { VideoFrameRenderer } from '../../engine/renderer/frameRenderer';
-import type { VideoTrim } from '../../engine/contracts/video';
 
 type EngineVideoModule = typeof import('../../engine/video');
 type FrameRendererModule = typeof import('../../engine/renderer/frameRenderer');
@@ -36,7 +37,7 @@ export function videoExportFilename(name: string, container: VideoContainer): st
 }
 
 /** The CURRENT store grade, read per presented frame so slider edits land immediately. */
-function currentGradeSettings(): RenderSettings {
+function currentVideoGrade(): VideoGradeSettings {
   const editor = useEditorStore.getState();
   return {
     filmId: editor.activeFilmId,
@@ -60,45 +61,58 @@ function toPreviewRenderer(renderer: VideoFrameRenderer) {
   };
 }
 
-export interface Q03VideoPreviewRequest {
+/** Contract session: decode + grade one frame on demand at `maxDimension`. */
+async function createContractPreview(request: VideoPreviewRequest): Promise<VideoPreviewSession> {
+  const [engine, { createVideoFrameRenderer }] = await Promise.all([loadEngineVideo(), loadFrameRenderer()]);
+  return engine.createGradedPreviewSession({
+    file: request.file,
+    grade: request.grade,
+    maxDimension: request.maxDimension,
+    createRenderer: (canvas, settings: RenderSettings) => toPreviewRenderer(createVideoFrameRenderer(canvas, settings)),
+  });
+}
+
+export interface Q03LivePreviewRequest {
+  file: File;
   video: HTMLVideoElement;
+  /** Visible canvas that receives the graded playback frames. */
   canvas: HTMLCanvasElement;
   /** Trim window; playback loops to start when the playhead reaches end. */
   getTrim?: () => VideoTrim | null;
-  /** Override the grade source (defaults to the live editor store). */
-  getSettings?: () => RenderSettings;
   onStatus?: (status: VideoPreviewStatus) => void;
+  onFrame?: (event: VideoPreviewFrameEvent) => void;
+  profile?: VideoPreviewProfile;
   maxLongSide?: number;
   frameBudgetMs?: number;
   codec?: string | null;
 }
 
 /**
- * Integration hook for the video workspace: create once per clip/session,
- * `start()` on play, `stop()` on pause/seek, `dispose()` on close or clip
- * switch. The session renders the live graded preview at a capped resolution
- * and streams status (resolution steps, drops, decode failures) to the UI.
+ * Integration entry for the video workspace: one player per clip/session,
+ * `start()` on play, `stop()` on pause, `dispose()` on close or clip switch.
+ * Grades come from the live editor store every frame; the player applies the
+ * documented ladder and drop policy on top of the contract session.
  */
-export async function createQ03VideoPreview(request: Q03VideoPreviewRequest): Promise<VideoPreviewSession> {
-  const { createVideoFrameRenderer } = await loadFrameRenderer();
-  return createVideoPreviewSession({
+export async function startQ03LivePreview(request: Q03LivePreviewRequest): Promise<VideoPreviewPlayer> {
+  const { createLivePreviewPlayer } = await loadEngineVideo();
+  return createLivePreviewPlayer({
     video: request.video,
     canvas: request.canvas,
-    getTrim: request.getTrim,
-    getSettings: request.getSettings ?? currentGradeSettings,
-    profile: isMobileProfile() ? 'mobile' : 'desktop',
+    profile: request.profile ?? (isMobileProfile() ? 'mobile' : 'desktop'),
     maxLongSide: request.maxLongSide,
     frameBudgetMs: request.frameBudgetMs,
     codec: request.codec,
+    getTrim: request.getTrim,
     onStatus: request.onStatus,
-    createRenderer: (target, settings) => toPreviewRenderer(createVideoFrameRenderer(target, settings)),
+    onFrame: request.onFrame,
+    createSession: (maxDimension) => createContractPreview({ file: request.file, grade: currentVideoGrade, maxDimension }),
   });
 }
 
 export interface Q03VideoEngine extends VideoEngine {
   /** Single graded frame at the playhead (paused path). */
   renderFrame?(request: { file: File; timeSec: number; grade: VideoGradeSettings }): Promise<HTMLCanvasElement | null>;
-  createPreview?(request: Omit<Q03VideoPreviewRequest, 'getSettings' | 'codec'>): Promise<VideoPreviewSession>;
+  createPreview?(request: VideoPreviewRequest): Promise<VideoPreviewSession>;
 }
 
 /**
@@ -119,7 +133,7 @@ const q03Engine: Q03VideoEngine = {
     });
   },
   async createPreview(request) {
-    return createQ03VideoPreview(request);
+    return createContractPreview(request);
   },
   async exportVideo({ file, settings, grade }) {
     const [engine, { createVideoFrameRenderer }] = await Promise.all([loadEngineVideo(), loadFrameRenderer()]);
