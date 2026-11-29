@@ -222,6 +222,27 @@ describe('lens blur plan', () => {
     expect(planLensBlur(state(), { width: 8, height: 8 }, CAPABILITY)).toBeNull();
   });
 
+  it('ignores matte refinement stacks, keeping the plan byte-identical (WO-HF-01 Step 1)', () => {
+    const stroke = (id: string) => ({
+      id,
+      name: id,
+      enabled: true,
+      blend: 'add' as const,
+      opacity: 1,
+      inverted: false,
+      kind: 'brush' as const,
+      strokes: [{ points: [{ x: 0.3, y: 0.3 }, { x: 0.45, y: 0.4 }], radius: 0.08, hardness: 0.6, flow: 1 }],
+    });
+    const plain = planLensBlur(state(), { width: 320, height: 240 }, CAPABILITY);
+    const refined = planLensBlur(
+      state({ matteAdd: [stroke('add-1')], matteErase: [stroke('erase-1')] }),
+      { width: 320, height: 240 },
+      CAPABILITY,
+    );
+    expect(plain).not.toBeNull();
+    expect(refined).toEqual(plain);
+  });
+
   it('uses half resolution for preview and clamps to the texture limit', () => {
     const preview = planLensBlur(state({ quality: 'preview' }), { width: 200, height: 100 }, CAPABILITY);
     expect(preview).not.toBeNull();

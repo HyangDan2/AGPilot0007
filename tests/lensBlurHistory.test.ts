@@ -37,4 +37,39 @@ describe('lens blur history (WO-P1-CORRECTIVE host wiring)', () => {
     store.getState().setLensBlur({}, true);
     expect(store.getState().history.length).toBe(baseline);
   });
+
+  it('records one entry per matte refinement stroke and undo drops only that stroke (WO-HF-01)', () => {
+    const stroke = (id: string) => ({
+      id,
+      name: id,
+      enabled: true,
+      blend: 'add' as const,
+      opacity: 1,
+      inverted: false,
+      kind: 'brush' as const,
+      strokes: [{ points: [{ x: 0.2, y: 0.2 }], radius: 0.1, hardness: 0.6, flow: 1 }],
+    });
+    store.getState().setLensBlur({ enabled: true }, true);
+    const baseline = store.getState().history.length;
+
+    // Pointer-down/up per stroke: drag frames commit=false, the release commits.
+    store.getState().setLensBlur({ matteAdd: [stroke('add-1')] }, false);
+    store.getState().setLensBlur({}, true);
+    store.getState().setLensBlur({ matteAdd: [stroke('add-1'), stroke('add-2')] }, false);
+    store.getState().setLensBlur({}, true);
+    expect(store.getState().history.length).toBe(baseline + 2);
+    expect(store.getState().lensBlur.matteAdd?.map((mask) => mask.id)).toEqual(['add-1', 'add-2']);
+
+    store.getState().undo();
+    expect(store.getState().lensBlur.matteAdd?.map((mask) => mask.id)).toEqual(['add-1']);
+    expect(store.getState().lensBlur.enabled).toBe(true);
+
+    store.getState().setLensBlur({ matteErase: [stroke('erase-1')] }, false);
+    store.getState().setLensBlur({}, true);
+    expect(store.getState().lensBlur.matteErase?.map((mask) => mask.id)).toEqual(['erase-1']);
+    store.getState().undo();
+    expect(store.getState().lensBlur.matteErase).toBeNull();
+    // The add stroke survives the erase undo.
+    expect(store.getState().lensBlur.matteAdd?.map((mask) => mask.id)).toEqual(['add-1']);
+  });
 });
