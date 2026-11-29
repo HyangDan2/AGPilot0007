@@ -353,7 +353,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
       case 'integrity':
         return 'Model checksum mismatch; the download was rejected. Retry.';
       case 'unsupported':
-        return 'GPU inference unavailable. See the runtime error below.';
+        return 'Inference failed. See the GPU/CPU runtime error below.';
       case 'runtime':
         return 'Segmentation failed. Retry or paint the subject manually.';
       default:

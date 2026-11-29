@@ -133,7 +133,7 @@ async function initialize(id: number, ortUrl?: string, modelUrl?: string): Promi
     activeSpec = spec;
     progress(id, { phase: 'module' });
     const ort = await importOrt(initOrtUrl);
-    const createSession = async (chosen: MatteModelSpec): Promise<OrtSessionLike> => {
+    const createSession = async (chosen: MatteModelSpec, provider: 'webgpu' | 'wasm' = 'webgpu'): Promise<OrtSessionLike> => {
       // The client supplies the default FP16 URL. Never reuse that URL with FP32 hash/size.
       const defaultUrl = initModelUrl ?? sameOriginWeightsUrl(resolveMatteModel());
       const url = chosen.id === resolveMatteModel().id
@@ -143,7 +143,7 @@ async function initialize(id: number, ortUrl?: string, modelUrl?: string): Promi
       const weights = await loadSpecWeights(id, chosen, url);
       progress(id, { phase: 'create' });
       return ort.InferenceSession.create(weights, {
-        executionProviders: ['webgpu'],
+        executionProviders: [provider],
         graphOptimizationLevel: 'all',
       });
     };
@@ -166,7 +166,7 @@ async function initialize(id: number, ortUrl?: string, modelUrl?: string): Promi
         throw new Error(`WebGPU session creation (${spec.label}) failed: ${(error as Error).message}`);
       }
     }
-    const createMs = performance.now() - started;
+    let createMs = performance.now() - started;
     progress(id, { phase: 'warmup' });
     const warmupStart = performance.now();
     const grid = spec.inputSize;
@@ -177,7 +177,26 @@ async function initialize(id: number, ortUrl?: string, modelUrl?: string): Promi
     } catch (error) {
       const releasable = session as OrtSessionLike & { release?: () => Promise<void> };
       try { await releasable.release?.(); } catch { /* retain original error */ }
-      throw new Error(`WebGPU warmup (${spec.label}) failed: ${(error as Error).message}`);
+      const reason = (error as Error).message;
+      if (!/too many storage buffers|maxStorageBuffersPerShaderStage|requires f16|shader.f16/i.test(reason)) {
+        throw new Error(`WebGPU warmup (${spec.label}) failed: ${reason}`);
+      }
+      // A GPU binding-limit failure is not a bad image or a corrupt checkpoint.
+      // Retry the verified FP32 checkpoint using the CPU/WASM execution provider.
+      console.warn('[Subject matte] WebGPU warmup failed; retrying FP32 WASM:', reason);
+      spec = selectRuntimeMatteModel(false);
+      activeSpec = spec;
+      const fallbackStarted = performance.now();
+      try {
+        session = await createSession(spec, 'wasm');
+        createMs += performance.now() - fallbackStarted;
+        progress(id, { phase: 'warmup' });
+        await runMatte(ort, session, black, spec);
+      } catch (fallbackError) {
+        try { await (session as OrtSessionLike & { release?: () => Promise<void> }).release?.(); } catch { /* retain original error */ }
+        if (fallbackError instanceof MatteModelError) throw fallbackError;
+        throw new Error(`CPU/WASM fallback failed: ${(fallbackError as Error).message}; original GPU error: ${reason}`);
+      }
     }
     const warmupMs = performance.now() - warmupStart;
     ready = { ort, session, spec, createMs, warmupMs };
