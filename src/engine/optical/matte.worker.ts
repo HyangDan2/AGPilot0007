@@ -17,6 +17,16 @@ import { cleanMatteAlpha } from './matteCleanup';
 import { refineMatteAlpha } from './matteRefine';
 import type { MatteWorkerProgress, MatteWorkerRequest, MatteWorkerResponse } from './matteProtocol';
 
+/**
+ * WO-HF-01.2 removed the 3.5 s click-to-alpha budget, so the pipeline is free to
+ * trade time for quality. The model itself is still the pinned 512 BiRefNet_lite:
+ * swapping it is a PO decision, and the seam for that swap (grid, preprocessing,
+ * output semantics, license, blockers) lives in `matteModels.ts`. When a model is
+ * chosen there, the 512 assumptions in this file follow `spec.inputSize`:
+ * `squareRgba`/`cropRgba`/`mergeCropAlpha` canvases, the `lowSize` passed to
+ * `cleanMatteAlpha`/`refineMatteAlpha`, and `alphaFromModelOutput`.
+ */
+
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 
 interface ReadyState {

@@ -49,8 +49,8 @@ export function prepareInput(pixels: Uint8ClampedArray, size = MATTE_SIZE): Floa
 }
 
 /** 8-bit soft alpha from the session output (logits for this export). */
-export function alphaFromModelOutput(output: OrtTensorLike): Uint8Array {
-  const plane = MATTE_SIZE * MATTE_SIZE;
+export function alphaFromModelOutput(output: OrtTensorLike, size = MATTE_SIZE): Uint8Array {
+  const plane = size * size;
   if (output.data.length !== plane) {
     throw new Error(`Unexpected matte output length ${output.data.length}`);
   }

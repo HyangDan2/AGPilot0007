@@ -1,0 +1,265 @@
+import { MATTE_SIZE, SUBJECT_MATTE_MODEL } from './subjectMatte';
+
+/**
+ * WO-HF-01.2 — matting model registry (model-swap seam, no behaviour change).
+ *
+ * The matte pipeline was written around one pinned checkpoint: a 512x512
+ * BiRefNet_lite fp16 export (`SUBJECT_MATTE_MODEL`). WO-HF-01.2 removes the
+ * 3.5 s click-to-alpha budget and evaluates larger grids / larger models, so
+ * the pipeline needs a single place that answers "which model, at what input
+ * size, with which preprocessing and output semantics".
+ *
+ * This module is that place. Nothing here is imported by the inference path
+ * yet: `SUBJECT_MATTE_MODEL` and `MATTE_SIZE` stay the source of truth for the
+ * shipped pipeline (and for `tests/subject-matte.test.ts`), so HF-01.1 is
+ * unchanged. `resolveMatteModel()` is the seam a follow-up WO switches the
+ * worker onto once the PO picks a model:
+ *
+ * 1. `initialize()` loads `spec.weights` instead of `SUBJECT_MATTE_MODEL`
+ *    (same `loadMatteWeights` options: url, bytes, sha256).
+ * 2. Grid-sized canvases use `spec.inputSize` instead of `MATTE_SIZE`
+ *    (`squareRgba`, `cropRgba`, `mergeCropAlpha`, and the `lowSize` passed to
+ *    `refineMatteAlpha` / `cleanMatteAlpha`).
+ * 3. Output decoding uses `spec.output` ('logits' → sigmoid, 'probability').
+ * 4. The mask store's `matteWidth/Height` must follow the grid, not a constant
+ *    (see `src/stores/maskUiStore.ts`) — that is the one place the 512
+ *    assumption escapes the worker.
+ *
+ * Licenses were verified from the upstream repositories (links in
+ * `docs/qa/hf01_2/README.md` §3). Only specs with `selectable: true` may be
+ * loaded: a candidate is never wired in by accident.
+ */
+
+export type MatteModelOutput = 'logits' | 'probability';
+
+export interface MatteModelLicense {
+  /** SPDX identifier as published by the upstream repository/model card. */
+  spdx: string;
+  /** Where the license was read from (upstream repo LICENSE or model card). */
+  source: string;
+  /** False for non-commercial / research-only terms, which block app shipping. */
+  commercialUse: boolean;
+}
+
+export interface MatteModelWeights {
+  /** Same-origin path served by the app (resolved against document.baseURI). */
+  sameOrigin: string;
+  /** Pinned upstream URL, provenance only. */
+  url: string;
+  bytes: number;
+  /** Empty for candidates that have not been pinned into `public/models` yet. */
+  sha256: string;
+  quantization: string;
+}
+
+export interface MatteModelSpec {
+  id: string;
+  label: string;
+  /** Input grid edge (square squash), i.e. the alpha grid before refinement. */
+  inputSize: number;
+  output: MatteModelOutput;
+  /** Input normalization: pixel/255 then (x - mean) / std, ImageNet by default. */
+  mean: readonly [number, number, number];
+  std: readonly [number, number, number];
+  weights: MatteModelWeights;
+  license: MatteModelLicense;
+  /** Execution notes from WO-HF-01.2 (browser feasibility, opset, cost). */
+  runtime: {
+    opset: number;
+    /** Graph node count, a proxy for WebGPU session-build cost. */
+    nodes: number;
+    provider: 'webgpu' | 'wasm';
+    notes: string;
+  };
+  /** Whether the pipeline may load this spec today. */
+  selectable: boolean;
+  /** Why a spec is not selectable (license, size, unmeasured). */
+  blockers: readonly string[];
+}
+
+/** The shipped checkpoint, described through the registry view. */
+export const DEFAULT_MATTE_MODEL_ID = SUBJECT_MATTE_MODEL.id;
+
+/**
+ * WO-HF-01.2 candidates, measured on 5 cases with the app's own post-processing
+ * (see `docs/qa/hf01_2/README.md`). Numbers are recorded next to the spec so a
+ * future change can be argued from evidence instead of re-measuring.
+ */
+export const MATTE_MODEL_SPECS: readonly MatteModelSpec[] = Object.freeze([
+  {
+    id: SUBJECT_MATTE_MODEL.id,
+    label: 'BiRefNet_lite 512 (fp16) — shipped',
+    inputSize: MATTE_SIZE,
+    output: 'logits',
+    mean: SUBJECT_MATTE_MODEL.mean,
+    std: SUBJECT_MATTE_MODEL.std,
+    weights: {
+      sameOrigin: SUBJECT_MATTE_MODEL.sameOrigin,
+      url: SUBJECT_MATTE_MODEL.url,
+      bytes: SUBJECT_MATTE_MODEL.bytes,
+      sha256: SUBJECT_MATTE_MODEL.sha256,
+      quantization: SUBJECT_MATTE_MODEL.quantization,
+    },
+    license: {
+      spdx: 'MIT',
+      source: 'https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE (export card: https://huggingface.co/shozebDev/birefnet-lite-512-onnx)',
+      commercialUse: true,
+    },
+    runtime: {
+      opset: 17,
+      nodes: 17490,
+      provider: 'webgpu',
+      notes: 'Shipped path. WebGPU + fp16 weights; browser time not measured on this host (no shader-f16 adapter).',
+    },
+    selectable: true,
+    blockers: Object.freeze([]),
+  },
+  {
+    id: 'birefnet-lite-1024-fp32',
+    label: 'BiRefNet_lite 1024 (fp32 export) — candidate',
+    inputSize: 1024,
+    output: 'logits',
+    mean: SUBJECT_MATTE_MODEL.mean,
+    std: SUBJECT_MATTE_MODEL.std,
+    weights: {
+      sameOrigin: 'models/birefnet-lite-1024-fp16.onnx',
+      url: 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model_fp16.onnx',
+      bytes: 114_540_000,
+      sha256: '',
+      quantization: 'fp32 export 224.0 MB measured; fp16 export 114.5 MB not yet pinned',
+    },
+    license: {
+      spdx: 'MIT',
+      source: 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX (card license: mit; upstream ZhengPeng7/BiRefNet_lite MIT)',
+      commercialUse: true,
+    },
+    runtime: {
+      opset: 17,
+      nodes: 16400,
+      provider: 'webgpu',
+      notes:
+        '4x the grid of the shipped model with the same preprocessing. Host CPU cannot run it inside the 2 GB RLIMIT_DATA (full-res decoder buffer at 1024 is ~784 MB); a real WebGPU device is required for measurement.',
+    },
+    selectable: false,
+    blockers: Object.freeze([
+      'Not pinned (sha256/bytes) and not measured on WebGPU yet',
+      'Needs the grid-size seam in the worker and mask store',
+    ]),
+  },
+  {
+    id: 'birefnet-general-1024-fp16',
+    label: 'BiRefNet general 1024 (fp16) — candidate',
+    inputSize: 1024,
+    output: 'logits',
+    mean: SUBJECT_MATTE_MODEL.mean,
+    std: SUBJECT_MATTE_MODEL.std,
+    weights: {
+      sameOrigin: 'models/birefnet-general-1024-fp16.onnx',
+      url: 'https://huggingface.co/onnx-community/BiRefNet-ONNX/resolve/main/onnx/model_fp16.onnx',
+      bytes: 489_666_272,
+      sha256: '',
+      quantization: 'fp32 export 972.7 MB; fp16 489.7 MB',
+    },
+    license: {
+      spdx: 'MIT',
+      source: 'https://github.com/ZhengPeng7/BiRefNet/blob/main/LICENSE',
+      commercialUse: true,
+    },
+    runtime: {
+      opset: 17,
+      nodes: 22014,
+      provider: 'webgpu',
+      notes:
+        'Quality leader class, but 5x the shipped download and 22k nodes; fp32 and int8 (202 MB, weights-only quantisation) both exceed the 2 GB host limit at 1024.',
+    },
+    selectable: false,
+    blockers: Object.freeze(['490 MB download is out of budget for a PWA model fetch', 'Not measured (host memory)']),
+  },
+  {
+    id: 'isnet-general-1024',
+    label: 'IS-Net general 1024 (fp32) — candidate, measured',
+    inputSize: 1024,
+    output: 'probability',
+    mean: [128, 128, 128],
+    std: [256, 256, 256],
+    weights: {
+      sameOrigin: 'models/isnet-general-1024-fp16.onnx',
+      url: 'https://huggingface.co/imgly/isnet-general-onnx/resolve/main/onnx/model_fp16.onnx',
+      bytes: 88_150_000,
+      sha256: '',
+      quantization: 'fp32 export 176.1 MB measured; fp16 export 88.2 MB not yet pinned',
+    },
+    license: {
+      spdx: 'MIT',
+      source: 'https://huggingface.co/imgly/isnet-general-onnx (card license: mit); architecture upstream xuebinqin/DIS Apache-2.0',
+      commercialUse: true,
+    },
+    runtime: {
+      opset: 15,
+      nodes: 593,
+      provider: 'webgpu',
+      notes:
+        'Runs at 1024 on CPU in 2.7 s (peak RSS 859 MB) because the graph is a 593-node U2Net-style net with no window attention. Preprocessing differs: pixels 0-255, mean 128 / std 256, output already sigmoid.',
+    },
+    selectable: false,
+    blockers: Object.freeze([
+      'Second architecture: different preprocessing and output semantics',
+      'Not pinned (sha256/bytes)',
+      'PO decision pending',
+    ]),
+  },
+  {
+    id: 'rmbg-2.0-1024',
+    label: 'RMBG-2.0 1024 — rejected (license)',
+    inputSize: 1024,
+    output: 'probability',
+    mean: SUBJECT_MATTE_MODEL.mean,
+    std: SUBJECT_MATTE_MODEL.std,
+    weights: {
+      sameOrigin: '',
+      url: 'https://huggingface.co/briaai/RMBG-2.0',
+      bytes: 366_090_000,
+      sha256: '',
+      quantization: 'int8 366.1 MB; fp16 513.6 MB; fp32 1024.3 MB',
+    },
+    license: {
+      spdx: 'bria-rmbg-2.0',
+      source: 'https://huggingface.co/briaai/RMBG-2.0 (card license: bria-rmbg-2.0 → CC BY-NC 4.0)',
+      commercialUse: false,
+    },
+    runtime: {
+      opset: 0,
+      nodes: 0,
+      provider: 'webgpu',
+      notes: 'Gated repository; not downloaded and not measured. Excluded by license alone.',
+    },
+    selectable: false,
+    blockers: Object.freeze(['Non-commercial license (CC BY-NC 4.0) forbids shipping in the app']),
+  },
+]);
+
+export function findMatteModel(id: string): MatteModelSpec | null {
+  return MATTE_MODEL_SPECS.find((spec) => spec.id === id) ?? null;
+}
+
+/**
+ * Returns the spec the pipeline may load. Throws for unknown ids and for
+ * candidates that are registered but not cleared for shipping, so a half-done
+ * model experiment cannot leak into a build.
+ */
+export function resolveMatteModel(id: string = DEFAULT_MATTE_MODEL_ID): MatteModelSpec {
+  const spec = findMatteModel(id);
+  if (!spec) throw new Error(`Unknown matte model: ${id}`);
+  if (!spec.selectable) {
+    throw new Error(`Matte model "${id}" is not selectable: ${spec.blockers.join('; ')}`);
+  }
+  if (!spec.weights.sha256) {
+    throw new Error(`Matte model "${id}" has no pinned sha256`);
+  }
+  return spec;
+}
+
+/** Weight download the first use costs, in MB, for UI copy. */
+export function matteModelMegabytes(spec: MatteModelSpec = resolveMatteModel()): number {
+  return Math.round(spec.weights.bytes / (1024 * 1024));
+}
