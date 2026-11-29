@@ -134,17 +134,28 @@ async function initialize(id: number, ortUrl?: string, modelUrl?: string): Promi
     const weights = await loadSpecWeights(id, spec, initModelUrl ?? sameOriginWeightsUrl(spec));
     progress(id, { phase: 'create' });
     const started = performance.now();
-    const session = await ort.InferenceSession.create(weights, {
-      executionProviders: ['webgpu'],
-      graphOptimizationLevel: 'all',
-    });
+    let session: OrtSessionLike;
+    try {
+      session = await ort.InferenceSession.create(weights, {
+        executionProviders: ['webgpu'],
+        graphOptimizationLevel: 'all',
+      });
+    } catch (error) {
+      throw new Error(`WebGPU session creation (${spec.label}) failed: ${(error as Error).message}`);
+    }
     const createMs = performance.now() - started;
     progress(id, { phase: 'warmup' });
     const warmupStart = performance.now();
     const grid = spec.inputSize;
     const black = new Uint8ClampedArray(grid * grid * 4);
     for (let index = 3; index < black.length; index += 4) black[index] = 255;
-    await runMatte(ort, session, black, spec);
+    try {
+      await runMatte(ort, session, black, spec);
+    } catch (error) {
+      const releasable = session as OrtSessionLike & { release?: () => Promise<void> };
+      try { await releasable.release?.(); } catch { /* retain original error */ }
+      throw new Error(`WebGPU warmup (${spec.label}) failed: ${(error as Error).message}`);
+    }
     const warmupMs = performance.now() - warmupStart;
     ready = { ort, session, spec, createMs, warmupMs };
     return ready;

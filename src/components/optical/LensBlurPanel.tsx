@@ -215,6 +215,13 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     return () => {
       if (idleHandle != null) idleWindow.cancelIdleCallback?.(idleHandle);
       if (timeoutHandle != null) window.clearTimeout(timeoutHandle);
+      // An idle callback cancelled before it ran must not leave Auto subject locked.
+      // In particular React StrictMode replays effects during development.
+      if (!started) {
+        prewarmStarted.current = false;
+        setPrewarmState('idle');
+        setPrewarmProgress(null);
+      }
     };
   }, [visible, image, gpuState, setMatteFailure]);
 
@@ -339,7 +346,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   }, [matteAdd, matteErase, matteLowAlpha, image, setMatteAlpha, setMatteFailure]);
 
   const matteFailureText = (() => {
-    if (gpuState === 'unavailable') return 'Auto subject needs WebGPU here. Paint the subject manually.';
+    if (gpuState === 'unavailable') return 'WebGPU adapter unavailable. Use Chrome/Edge with hardware acceleration and HTTPS or localhost.';
     switch (matteFailure) {
       case 'network':
         return 'Model download failed. Check the connection and retry.';
@@ -574,6 +581,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
             title={matteError ?? undefined}
           >
             {matteFailureText}
+            {matteError && <span className="mt-1 block break-all select-text">{matteError}</span>}
           </span>
         )}
         {matteAlpha && (

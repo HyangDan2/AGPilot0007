@@ -148,12 +148,27 @@ export async function loadMatteWeights(options: LoadOptions = {}): Promise<Uint8
   if (!response.ok) {
     throw new MatteModelError('network', `Model download failed: HTTP ${response.status}`);
   }
+  // Vite/Pages SPA fallback may return index.html with HTTP 200 for a missing ONNX.
+  // Treat it as an unavailable model URL, not as corrupt model weights.
+  const contentType = response.headers.get('content-type') ?? '';
+  if (/\btext\/html\b/i.test(contentType)) {
+    throw new MatteModelError('network', `Model URL returned HTML instead of ONNX: ${model.url}`);
+  }
   const declared = Number(response.headers.get('content-length') ?? 0);
   if (declared > 0 && declared !== total) {
     throw new MatteModelError('network', `Model size mismatch: expected ${total}, server sent ${declared}`);
   }
 
-  const bytes = await readWithProgress(response, total, onProgress);
+  let bytes: Uint8Array;
+  try {
+    bytes = await readWithProgress(response, total, onProgress);
+  } catch (error) {
+    if (error instanceof MatteModelError) throw error;
+    throw new MatteModelError('network', `Model download interrupted: ${(error as Error).message}`);
+  }
+  if (bytes.byteLength !== total) {
+    throw new MatteModelError('network', `Incomplete model download (${bytes.byteLength} of ${total} bytes)`);
+  }
   onProgress?.({ phase: 'verify', loaded: bytes.byteLength, total });
   const digest = await sha256Hex(bytes.buffer as ArrayBuffer);
   if (digest !== model.sha256) {

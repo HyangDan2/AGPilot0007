@@ -133,6 +133,22 @@ describe('loadMatteWeights', () => {
     ).rejects.toBeInstanceOf(MatteModelError);
   });
 
+  it('classifies SPA HTML fallback as a missing model even without content-length', async () => {
+    const model = await modelFor(payload);
+    const fetchImpl = async () => new Response('<html>app</html>', {
+      status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+    await expect(loadMatteWeights({ model, fetchImpl: fetchImpl as typeof fetch }))
+      .rejects.toMatchObject({ code: 'network', message: expect.stringContaining('returned HTML') });
+  });
+
+  it('classifies a truncated streamed model as network failure before hash verification', async () => {
+    const model = await modelFor(payload);
+    const fetchImpl = async () => new Response(payload.slice(0, 3), { status: 200 });
+    await expect(loadMatteWeights({ model, fetchImpl: fetchImpl as typeof fetch }))
+      .rejects.toMatchObject({ code: 'network' });
+  });
+
   it('does not start a download after cancellation', async () => {
     const model = await modelFor(payload);
     const fetchImpl = vi.fn();
