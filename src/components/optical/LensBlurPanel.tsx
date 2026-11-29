@@ -275,10 +275,11 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     setMatteFailure,
   ]);
 
-  // Manual refinement (contract v11): Focus/Defocus/Eraser strokes land in
-  // matteAdd/matteErase with one undo entry per stroke. Composed alpha is
-  // clamp(auto + added − erased) at 512, then re-refined edge-aware so the
-  // inspector and preview show the correction at working resolution.
+  // Manual refinement (recipe v10 additive fields): Focus/Defocus/Eraser
+  // strokes land in matteAdd/matteErase with one undo entry per stroke.
+  // Composed alpha is clamp(auto + added − erased) at 512, then re-refined
+  // edge-aware so the inspector and preview show the correction at working
+  // resolution.
   const matteAdd = state.matteAdd ?? null;
   const matteErase = state.matteErase ?? null;
   const refineStrokes = useMemo(
