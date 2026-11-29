@@ -144,6 +144,8 @@ SHA-256 `cdcc278a…`)** 를 **CPU 실행 프로바이더**로 돌려 알파를 
 | --- | --- |
 | [![object-02 before](img/object-02-before-white.jpg)](img/object-02-before-white.jpg) | [![object-02 after](img/object-02-after-white.jpg)](img/object-02-after-white.jpg) |
 
+검은 배경 합성: [복구 알파 기준](img/object-02-after-black.jpg)
+
 - 복구 결과는 **잎과 줄기 상당부를 잡지만 화분과 일부 가지는 놓친다**. 1차 제출의 "수동 11획 페인트
   폴백"보다 출발점이 좋아졌지만, **완전 자동 성공으로 판정하지 않는다**(판정: 부분 복구).
 - 실패가 남으면 UI는 이전과 동일하게 실패 상태를 보이고 수동 페인트를 안내한다(회귀 없음).
@@ -198,6 +200,18 @@ SHA-256 `cdcc278a…`)** 를 **CPU 실행 프로바이더**로 돌려 알파를 
 | `object-04` | [전](img/object-04-before-white.jpg) | [후](img/object-04-after-white.jpg) | [후](img/object-04-after-black.jpg) | [전](img/object-04-edge-before.jpg) | [후](img/object-04-edge-after.jpg) |
 | `real-fur-01` | [전](img/real-fur-01-before-white.jpg) | [후](img/real-fur-01-after-white.jpg) | [후](img/real-fur-01-after-black.jpg) | [전](img/real-fur-01-edge-before.jpg) | [후](img/real-fur-01-edge-after.jpg) |
 
+신규 6장의 경계 확대(400%)와 2048px 실사 케이스
+
+| 케이스 | 경계 전 | 경계 후 | 비고 |
+| --- | --- | --- | --- |
+| `new-person-01` | [전](img/new-person-01-edge-before.jpg) | [후](img/new-person-01-edge-after.jpg) | 전이 12.02 → 11.94px |
+| `new-person-02` | [전](img/new-person-02-edge-before.jpg) | [후](img/new-person-02-edge-after.jpg) | 전이 15.32 → 14.34px |
+| `new-fur-01` | [전](img/new-fur-01-edge-before.jpg) | [후](img/new-fur-01-edge-after.jpg) | 전이 4.38 → 4.29px |
+| `new-fur-02` | [전](img/new-fur-02-edge-before.jpg) | [후](img/new-fur-02-edge-after.jpg) | 전이 5.82 → 5.71px |
+| `new-object-02` | [전](img/new-object-02-edge-before.jpg) | [후](img/new-object-02-edge-after.jpg) | 전이 2.36 → 2.30px |
+| `real-hair-01` (2048×1441) | [전](img/real-hair-01-edge-before.jpg) | [후](img/real-hair-01-edge-after.jpg) | 전이 8.87 → **6.54px** |
+| `object-02` (복구 알파) | [전](img/object-02-edge-before.jpg) | [후](img/object-02-edge-after.jpg) | 복구 후 기준 |
+
 ---
 
 ## 8. 수동 교정 — 실제 앱 UI 증빙
@@ -223,6 +237,8 @@ SHA-256 `cdcc278a…`)** 를 **CPU 실행 프로바이더**로 돌려 알파를 
 | 400% cutout | alpha |
 | --- | --- |
 | [![hair-02 inspector](img/person-hair-02-inspector-400.jpg)](img/person-hair-02-inspector-400.jpg) | [![hair-02 alpha](img/person-hair-02-inspector-alpha.jpg)](img/person-hair-02-inspector-alpha.jpg) |
+
+`person-hair-02` Focus 1획 교정 후 패널: [캡처](img/person-hair-02-brush-1stroke.jpg)
 
 ---
 
