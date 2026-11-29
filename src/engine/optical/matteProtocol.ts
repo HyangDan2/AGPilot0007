@@ -5,6 +5,8 @@ export type MatteWorkerPhase =
   | 'create'
   | 'warmup'
   | 'infer'
+  | 'retry'
+  | 'clean'
   | 'refine';
 
 export interface MatteWorkerProgress {
@@ -48,8 +50,14 @@ export type MatteWorkerResponse =
       alpha: Uint8Array;
       width: number;
       height: number;
-      /** The raw 512 model alpha, kept for refinement recomposition. */
+      /**
+       * The 512 base alpha used for refinement recomposition: the model alpha
+       * with matte cleanup applied (veil/backdrop suppression), or the
+       * subject-crop merge when the first pass found no subject.
+       */
       lowAlpha: Uint8Array;
+      /** Extra subject-crop inferences used to recover a degenerate matte. */
+      retryCrops: number;
       inferMs: number;
       refineMs: number;
       createMs: number;

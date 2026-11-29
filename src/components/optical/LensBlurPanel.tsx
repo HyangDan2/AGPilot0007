@@ -117,7 +117,18 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const clearMatte = useMaskUiStore((store) => store.clearMatte);
   const setMatteZoom = useMaskUiStore((store) => store.setMatteZoom);
   const setMatteView = useMaskUiStore((store) => store.setMatteView);
-  const [matteTimings, setMatteTimings] = useState<{ inferMs: number; refineMs: number; createMs: number } | null>(null);
+  // Matte-scoped history controls: one brush stroke is one undo entry, so the
+  // panel exposes the editor history right next to the correction tools.
+  const undo = useEditorStore((store) => store.undo);
+  const redo = useEditorStore((store) => store.redo);
+  const canUndo = useEditorStore((store) => store.canUndo);
+  const canRedo = useEditorStore((store) => store.canRedo);
+  const [matteTimings, setMatteTimings] = useState<{
+    inferMs: number;
+    refineMs: number;
+    createMs: number;
+    retryCrops: number;
+  } | null>(null);
   const [prewarmState, setPrewarmState] = useState<'idle' | 'warming' | 'ready'>('idle');
   const [prewarmProgress, setPrewarmProgress] = useState<number | null>(null);
   const [gpuState, setGpuState] = useState<WebGpuState>('unknown');
@@ -256,7 +267,12 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
           height: result.height,
           lowAlpha: result.lowAlpha,
         });
-        setMatteTimings({ inferMs: result.inferMs, refineMs: result.refineMs, createMs: result.createMs });
+        setMatteTimings({
+          inferMs: result.inferMs,
+          refineMs: result.refineMs,
+          createMs: result.createMs,
+          retryCrops: result.retryCrops,
+        });
         compositionBaseRef.current = result.lowAlpha;
         setPrewarmState('ready');
       })
@@ -526,6 +542,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
             <span className="text-[11px] tabular-nums text-[color:var(--ui-text-8a94a6)]" data-testid="matte-timing">
               {(matteTimings.inferMs / 1000).toFixed(2)} s infer
               {matteTimings.refineMs > 0 && ` · ${(matteTimings.refineMs / 1000).toFixed(2)} s refine`}
+              {matteTimings.retryCrops > 0 && ` · crop retry ×${matteTimings.retryCrops}`}
               {' · '}
               {(SUBJECT_MATTE_MODEL.bytes / (1024 * 1024)).toFixed(0)} MB
             </span>
@@ -554,6 +571,35 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
           >
             {matteFailureText}
           </span>
+        )}
+        {matteAlpha && (
+          <div className={rowClass}>
+            <span className={labelClass}>Correction</span>
+            <button
+              type="button"
+              data-testid="matte-undo"
+              className={chipClass + ' border-[color:var(--ui-border-1e2430)] text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]'}
+              disabled={disabled || !canUndo}
+              onClick={() => undo()}
+              title="Undo the last matte stroke"
+            >
+              Undo
+            </button>
+            <button
+              type="button"
+              data-testid="matte-redo"
+              className={chipClass + ' border-[color:var(--ui-border-1e2430)] text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]'}
+              disabled={disabled || !canRedo}
+              onClick={() => redo()}
+              title="Redo the last undone matte stroke"
+            >
+              Redo
+            </button>
+            <span className="flex-1" />
+            <span className="text-[11px] text-[color:var(--ui-text-8a94a6)]" data-testid="matte-retry-note">
+              {matteTimings && matteTimings.retryCrops > 0 ? 'Subject crop recovered' : ''}
+            </span>
+          </div>
         )}
         {matteAlpha && (
           <MatteInspector

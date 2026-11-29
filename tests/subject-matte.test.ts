@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { BrushMask } from '../src/engine/contracts/masks';
 import {
+  MATTE_RETRY_CROPS,
   MATTE_SIZE,
   SUBJECT_MATTE_MODEL,
+  isDegenerateMatte,
+  matteCoverage,
   alphaFromLogits,
   composeMatteAlpha,
   matteEdgeStrength,
@@ -122,5 +125,40 @@ describe('inspection metrics', () => {
     const alpha = Uint8Array.from([0, 0, 255, 255, 128, 64, 192, 32]);
     expect(softEdgeRatio(alpha)).toBeCloseTo(4 / 8, 6);
     expect(softEdgeRatio(new Uint8Array(0))).toBe(0);
+  });
+});
+
+describe('degenerate matte recovery plan', () => {
+  it('treats an empty or near-empty alpha as degenerate', () => {
+    expect(matteCoverage(new Uint8Array(4 * 4))).toBe(0);
+    expect(isDegenerateMatte(new Uint8Array(4 * 4))).toBe(true);
+    const sparse = new Uint8Array(100 * 100);
+    sparse[0] = 255;
+    expect(isDegenerateMatte(sparse)).toBe(true);
+    const solid = new Uint8Array(100 * 100).fill(255);
+    expect(matteCoverage(solid)).toBe(1);
+    expect(isDegenerateMatte(solid)).toBe(false);
+  });
+
+  it('counts only subject coverage above the mid-point', () => {
+    const alpha = Uint8Array.from([0, 127, 128, 255]);
+    expect(matteCoverage(alpha)).toBeCloseTo(0.5, 6);
+    expect(matteCoverage(alpha, 100)).toBeCloseTo(0.75, 6);
+  });
+
+  it('starts with a centred crop and covers the frame with offsets', () => {
+    expect(MATTE_RETRY_CROPS.length).toBeGreaterThan(1);
+    expect(MATTE_RETRY_CROPS[0]).toEqual({ cx: 0.5, cy: 0.5, size: 0.6 });
+    const xs = MATTE_RETRY_CROPS.map((crop) => crop.cx);
+    const ys = MATTE_RETRY_CROPS.map((crop) => crop.cy);
+    expect(Math.min(...xs)).toBeLessThan(0.5);
+    expect(Math.max(...xs)).toBeGreaterThan(0.5);
+    expect(Math.min(...ys)).toBeLessThan(0.5);
+    expect(Math.max(...ys)).toBeGreaterThan(0.5);
+    for (const crop of MATTE_RETRY_CROPS) {
+      // A crop smaller than ~1/3 of the frame would lose the subject's context.
+      expect(crop.size).toBeGreaterThan(0.5);
+      expect(crop.size).toBeLessThan(0.8);
+    }
   });
 });

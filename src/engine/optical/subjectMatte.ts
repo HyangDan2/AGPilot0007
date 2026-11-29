@@ -124,3 +124,44 @@ export function softEdgeRatio(alpha: Uint8Array, lo = 16, hi = 239): number {
   }
   return soft / alpha.length;
 }
+/**
+ * Fraction of the model alpha that reads as subject (alpha > 127). Used to spot
+ * a degenerate matte: a frame where a subject exists but the model returns an
+ * empty (or near-empty) alpha.
+ */
+export function matteCoverage(alpha: Uint8Array, threshold = 127): number {
+  if (alpha.length === 0) return 0;
+  let covered = 0;
+  for (let index = 0; index < alpha.length; index++) if (alpha[index] > threshold) covered += 1;
+  return covered / alpha.length;
+}
+
+/** A matte is degenerate when it finds (almost) no subject at all. */
+export function isDegenerateMatte(alpha: Uint8Array, minCoverage = 0.004): boolean {
+  return matteCoverage(alpha) < minCoverage;
+}
+
+export interface MatteRetryCrop {
+  /** Centre of the crop in normalised image coordinates (0..1). */
+  cx: number;
+  cy: number;
+  /** Long-edge fraction covered by the crop. */
+  size: number;
+}
+
+/**
+ * Subject-focused retry plan for degenerate results (WO-HF-01.1-A).
+ *
+ * The 512 squash maps a thin, small subject (a delicate plant against a bright
+ * window, for example) onto too few pixels and BiRefNet returns an empty mask.
+ * Re-running on a tighter crop of the same frame restores the subject; the
+ * first entry alone is tried first and usually enough, the four offset crops
+ * cover subjects that do not sit in the middle.
+ */
+export const MATTE_RETRY_CROPS: readonly MatteRetryCrop[] = Object.freeze([
+  Object.freeze({ cx: 0.5, cy: 0.5, size: 0.6 }),
+  Object.freeze({ cx: 0.32, cy: 0.32, size: 0.6 }),
+  Object.freeze({ cx: 0.68, cy: 0.32, size: 0.6 }),
+  Object.freeze({ cx: 0.32, cy: 0.68, size: 0.6 }),
+  Object.freeze({ cx: 0.68, cy: 0.68, size: 0.6 }),
+]);

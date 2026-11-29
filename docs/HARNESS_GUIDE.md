@@ -244,3 +244,11 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - CP1.1 계약 반영: Export 취소는 `ExportControl`(Q01 SC-01)을 `batchExport` 어댑터에서 전달하고, 편집 상태는 `EditState.geometry`를 어댑터로 분리 보존(v7 레시피 미저장), 배치 예산은 `ResourceBroker`를 사용한다. IF-01은 SC-01로 해소, IF-03/IF-05 통합은 PO 승인 전까지 연기한다.
 
 
+
+## WO-HF-01.1 Subject matte 클린업과 크롭 재추론 (2026-11-29)
+
+- 자동 매트 알파는 모델 512 그리드에서 **억제 전용** 클린업(`src/engine/optical/matteCleanup.ts`)을 거친 뒤 작업 해상도로 업샘플된다. 백드롭 정규화 컨볼루션(반경 24)·색 거리·구조 그라디언트·모델 불확실성 게이트를 모두 만족하는 픽셀만 낮추고, 0.04 이하는 소프트 플로어로 0에 붙인다. 알파를 올리는 경로는 없으므로 수동 스트로크를 깎지 않는다.
+- 자동 결과 피복이 0.4% 미만이면 워커가 **피사체 크롭으로 재추론**한다(`MATTE_RETRY_CROPS`: 중앙 0.60 → 모서리 4장, 최대 5회, 프레임 그리드 max 병합). 정상 경로의 추론 횟수는 1회 그대로이고, 실패 경로에서만 추가 추론이 발생한다. 결과 메시지의 `retryCrops`가 패널에 `crop retry ×N`으로 표시된다.
+- 수동 교정 재보정(`refine` 메시지)은 클린업을 다시 적용하지 않는다. 합성 알파에는 이미 클린업된 베이스와 사용자 스트로크가 들어 있어, 재적용하면 브러시 결과가 깎이기 때문이다.
+- 업샘플 구현(`matteRefine.ts`)은 9151d7e와 같다. 대체 업샘플(Guided filter)·색선 기반 알파·전역 바이리랄 샤프닝은 `docs/qa/hf01_1/README.md` §9에서 실측 비교 후 기각했다. 다시 시도하려면 같은 지표(soft edge·경계 전이·피복)를 전 케이스에서 비교해야 한다.
+- 검사: `npx vitest run tests/matte-cleanup.test.ts tests/matte-refine.test.ts tests/subject-matte.test.ts tests/matte-client.test.ts`.

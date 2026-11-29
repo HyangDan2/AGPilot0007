@@ -1,5 +1,11 @@
 /// <reference lib="webworker" />
-import { MATTE_SIZE, SUBJECT_MATTE_MODEL } from './subjectMatte';
+import {
+  MATTE_RETRY_CROPS,
+  MATTE_SIZE,
+  SUBJECT_MATTE_MODEL,
+  isDegenerateMatte,
+  type MatteRetryCrop,
+} from './subjectMatte';
 import {
   importOrt,
   runMatte,
@@ -7,6 +13,7 @@ import {
   type OrtSessionLike,
 } from './matteInference';
 import { MatteModelError, loadMatteWeights, type MatteCacheStorageLike } from './matteModel';
+import { cleanMatteAlpha } from './matteCleanup';
 import { refineMatteAlpha } from './matteRefine';
 import type { MatteWorkerProgress, MatteWorkerRequest, MatteWorkerResponse } from './matteProtocol';
 
@@ -107,12 +114,101 @@ function squareRgba(bitmap: ImageBitmap): Uint8ClampedArray {
   return context.getImageData(0, 0, MATTE_SIZE, MATTE_SIZE).data;
 }
 
+/**
+ * Squashes an arbitrary source rectangle of the frame into the model input.
+ * Used by the subject-crop retry, so the resolution the model sees inside the
+ * crop matches a full-frame fit.
+ */
+function cropRgba(bitmap: ImageBitmap, crop: MatteRetryCrop): Uint8ClampedArray {
+  const sourceWidth = bitmap.width;
+  const sourceHeight = bitmap.height;
+  const cropWidth = Math.max(1, Math.round(sourceWidth * crop.size));
+  const cropHeight = Math.max(1, Math.round(sourceHeight * crop.size));
+  const x0 = Math.min(Math.max(0, Math.round(sourceWidth * crop.cx - cropWidth / 2)), sourceWidth - cropWidth);
+  const y0 = Math.min(Math.max(0, Math.round(sourceHeight * crop.cy - cropHeight / 2)), sourceHeight - cropHeight);
+  const canvas = new OffscreenCanvas(MATTE_SIZE, MATTE_SIZE);
+  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!context) throw new Error('OffscreenCanvas 2D context unavailable');
+  context.drawImage(bitmap, x0, y0, cropWidth, cropHeight, 0, 0, MATTE_SIZE, MATTE_SIZE);
+  return context.getImageData(0, 0, MATTE_SIZE, MATTE_SIZE).data;
+}
+
+/**
+ * Places a crop alpha back on the frame grid, keeping the stronger of the two
+ * values where crops overlap (a crop that saw the subject wins over one that
+ * did not).
+ */
+function mergeCropAlpha(
+  target: Uint8Array,
+  tile: Uint8Array,
+  crop: MatteRetryCrop,
+  frameWidth: number,
+  frameHeight: number,
+): void {
+  const gridWidth = MATTE_SIZE;
+  const gridHeight = MATTE_SIZE;
+  const sourceWidth = frameWidth;
+  const sourceHeight = frameHeight;
+  const cropWidth = Math.max(1, Math.round(sourceWidth * crop.size));
+  const cropHeight = Math.max(1, Math.round(sourceHeight * crop.size));
+  const x0 = Math.min(Math.max(0, Math.round(sourceWidth * crop.cx - cropWidth / 2)), sourceWidth - cropWidth);
+  const y0 = Math.min(Math.max(0, Math.round(sourceHeight * crop.cy - cropHeight / 2)), sourceHeight - cropHeight);
+  const gx0 = Math.round((x0 / sourceWidth) * gridWidth);
+  const gy0 = Math.round((y0 / sourceHeight) * gridHeight);
+  const gw = Math.max(1, Math.round((cropWidth / sourceWidth) * gridWidth));
+  const gh = Math.max(1, Math.round((cropHeight / sourceHeight) * gridHeight));
+  for (let y = 0; y < gh; y++) {
+    const ty = Math.min(MATTE_SIZE - 1, Math.floor((y * MATTE_SIZE) / gh));
+    const targetY = gy0 + y;
+    if (targetY >= gridHeight) break;
+    for (let x = 0; x < gw; x++) {
+      const tx = Math.min(MATTE_SIZE - 1, Math.floor((x * MATTE_SIZE) / gw));
+      const targetX = gx0 + x;
+      if (targetX >= gridWidth) break;
+      const value = tile[ty * MATTE_SIZE + tx];
+      const index = targetY * gridWidth + targetX;
+      if (value > target[index]) target[index] = value;
+    }
+  }
+}
+
 function nativeRgba(bitmap: ImageBitmap, width: number, height: number): Uint8ClampedArray {
   const canvas = new OffscreenCanvas(width, height);
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('OffscreenCanvas 2D context unavailable');
   context.drawImage(bitmap, 0, 0);
   return context.getImageData(0, 0, width, height).data;
+}
+
+/**
+ * Runs the model and returns the frame alpha on the 512 grid.
+ *
+ * A degenerate first pass (no subject found) is retried on tighter crops of the
+ * same frame — the failure is a scale problem, not a missing subject — and the
+ * crop results are merged back onto the frame grid. Crops are only paid for
+ * when the first pass is empty, so the normal path stays one inference.
+ */
+async function inferFrameAlpha(
+  id: number,
+  state: ReadyState,
+  bitmap: ImageBitmap,
+): Promise<{ lowAlpha: Uint8Array; retryCrops: number }> {
+  progress(id, { phase: 'infer' });
+  const first = await runMatte(state.ort, state.session, squareRgba(bitmap));
+  if (!isDegenerateMatte(first)) return { lowAlpha: first, retryCrops: 0 };
+
+  progress(id, { phase: 'retry' });
+  const merged = new Uint8Array(MATTE_SIZE * MATTE_SIZE);
+  let retryCrops = 0;
+  for (let index = 0; index < MATTE_RETRY_CROPS.length; index++) {
+    const crop = MATTE_RETRY_CROPS[index];
+    const tile = await runMatte(state.ort, state.session, cropRgba(bitmap, crop));
+    mergeCropAlpha(merged, tile, crop, bitmap.width, bitmap.height);
+    retryCrops += 1;
+    // The centred crop covers the common case; stop as soon as it works.
+    if (index === 0 && !isDegenerateMatte(merged)) break;
+  }
+  return { lowAlpha: isDegenerateMatte(merged) ? first : merged, retryCrops };
 }
 
 async function handleRun(
@@ -124,10 +220,17 @@ async function handleRun(
 ): Promise<void> {
   try {
     const state = await initialize(id, ortUrl, modelUrl);
-    progress(id, { phase: 'infer' });
     const started = performance.now();
-    const lowAlpha = await runMatte(state.ort, state.session, squareRgba(bitmap));
+    const { lowAlpha: modelAlpha, retryCrops } = await inferFrameAlpha(id, state, bitmap);
     const inferMs = performance.now() - started;
+
+    let lowAlpha = modelAlpha;
+    if (guide) {
+      // Veil / backdrop residue is removed on the 512 grid before upsampling so
+      // the correction stays smooth (no per-pixel speckle at working size).
+      progress(id, { phase: 'clean' });
+      lowAlpha = cleanMatteAlpha(modelAlpha, squareRgba(guide.bitmap), MATTE_SIZE);
+    }
 
     let alpha = lowAlpha;
     let width = MATTE_SIZE;
@@ -152,6 +255,7 @@ async function handleRun(
 
     const transfer: Transferable[] = [alpha.buffer as ArrayBuffer];
     if (alpha !== lowAlpha) transfer.push(lowAlpha.buffer as ArrayBuffer);
+    if (lowAlpha !== modelAlpha) transfer.push(modelAlpha.buffer as ArrayBuffer);
     post(
       {
         id,
@@ -160,6 +264,7 @@ async function handleRun(
         width,
         height,
         lowAlpha,
+        retryCrops,
         inferMs,
         refineMs,
         createMs: state.createMs,
@@ -182,6 +287,9 @@ function handleRefine(
 ): void {
   try {
     progress(id, { phase: 'refine' });
+    // The composed alpha already contains the cleaned model base plus the
+    // user's strokes: only the edge-aware upsample runs here, so brush work is
+    // never suppressed.
     const refined = refineMatteAlpha({
       guide: nativeRgba(guide.bitmap, guide.width, guide.height),
       width: guide.width,

@@ -19,8 +19,10 @@ export interface MatteRunResult {
   alpha: Uint8Array;
   width: number;
   height: number;
-  /** Raw 512 model alpha, input to future recomposition after manual refinement. */
+  /** 512 base alpha for recomposition (cleaned model alpha, or the subject-crop merge). */
   lowAlpha: Uint8Array;
+  /** Extra subject-crop inferences spent recovering a degenerate matte (0 = none). */
+  retryCrops: number;
   inferMs: number;
   refineMs: number;
   createMs: number;
@@ -116,6 +118,7 @@ export class SubjectMatteRunner {
         width: message.width,
         height: message.height,
         lowAlpha: message.lowAlpha,
+        retryCrops: message.retryCrops,
         inferMs: message.inferMs,
         refineMs: message.refineMs,
         createMs: message.createMs,
@@ -129,6 +132,7 @@ export class SubjectMatteRunner {
         width: message.width,
         height: message.height,
         lowAlpha: new Uint8Array(0),
+        retryCrops: 0,
         inferMs: 0,
         refineMs: 0,
         createMs: 0,
@@ -141,6 +145,7 @@ export class SubjectMatteRunner {
       width: 0,
       height: 0,
       lowAlpha: new Uint8Array(0),
+      retryCrops: 0,
       inferMs: 0,
       refineMs: 0,
       createMs: message.createMs,
