@@ -104,6 +104,15 @@ function countDroppedOnImport(value: unknown): { masks: number; strokes: number;
 
 export type LensPaintMode = 'subject' | 'defocus' | 'erase';
 
+export type MatteStatus = 'idle' | 'loading' | 'running' | 'ready' | 'error';
+export type MatteView = 'cutout' | 'alpha' | 'edges';
+export type MatteFailure =
+  | 'network'
+  | 'integrity'
+  | 'unsupported'
+  | 'runtime'
+  | null;
+
 export interface MaskUiStore {
   local: LocalAdjustmentState;
   selectedGroupId: string | null;
@@ -114,6 +123,30 @@ export interface MaskUiStore {
   lensBrushRadius: number;
   setLensPaintMode: (mode: LensPaintMode) => void;
   setLensBrushRadius: (radius: number) => void;
+  /** Auto subject matte (WO-HF-01 Step 1); lives in memory, regenerable. */
+  matteStatus: MatteStatus;
+  /** Download progress 0..1 while the lazy weights load; null otherwise. */
+  matteProgress: number | null;
+  matteError: string | null;
+  matteFailure: MatteFailure;
+  matteAlpha: Uint8Array | null;
+  /** Identity counter so previews recompute when a new alpha lands. */
+  matteVersion: number;
+  matteZoom: 100 | 400;
+  matteView: MatteView;
+  matteInspectorOpen: boolean;
+  /** While refining, Focus/Defocus/Eraser strokes edit the matte, not the depth guide. */
+  matteRefining: boolean;
+  beginMatte: () => void;
+  setMatteProgress: (progress: number | null) => void;
+  setMatteRunning: () => void;
+  setMatteAlpha: (alpha: Uint8Array | null) => void;
+  setMatteFailure: (failure: MatteFailure, message: string) => void;
+  clearMatte: () => void;
+  setMatteZoom: (zoom: 100 | 400) => void;
+  setMatteView: (view: MatteView) => void;
+  setMatteInspectorOpen: (open: boolean) => void;
+  setMatteRefining: (refining: boolean) => void;
   setLocal: (local: LocalAdjustmentState) => void;
   setEnabled: (enabled: boolean) => void;
   importLocal: (value: unknown) => void;
@@ -157,6 +190,52 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
     setLensPaintMode: (mode) => set({ lensPaintMode: mode }),
     setLensBrushRadius: (radius) =>
       set({ lensBrushRadius: Math.min(0.4, Math.max(0.02, radius)) }),
+    matteStatus: 'idle',
+    matteProgress: null,
+    matteError: null,
+    matteFailure: null,
+    matteAlpha: null,
+    matteVersion: 0,
+    matteZoom: 100,
+    matteView: 'cutout',
+    matteInspectorOpen: false,
+    matteRefining: false,
+    beginMatte: () =>
+      set({ matteStatus: 'loading', matteProgress: null, matteError: null, matteFailure: null }),
+    setMatteProgress: (progress) => set({ matteProgress: progress }),
+    setMatteRunning: () => set({ matteStatus: 'running', matteProgress: null }),
+    setMatteAlpha: (alpha) =>
+      set((store) => ({
+        matteAlpha: alpha,
+        matteStatus: alpha ? 'ready' : 'idle',
+        matteProgress: null,
+        matteError: null,
+        matteFailure: null,
+        matteVersion: alpha ? store.matteVersion + 1 : store.matteVersion,
+        matteInspectorOpen: alpha ? true : store.matteInspectorOpen,
+        matteRefining: alpha ? store.matteRefining : false,
+      })),
+    setMatteFailure: (failure, message) =>
+      set({
+        matteStatus: 'error',
+        matteProgress: null,
+        matteFailure: failure,
+        matteError: message,
+      }),
+    clearMatte: () =>
+      set({
+        matteStatus: 'idle',
+        matteProgress: null,
+        matteError: null,
+        matteFailure: null,
+        matteAlpha: null,
+        matteInspectorOpen: false,
+        matteRefining: false,
+      }),
+    setMatteZoom: (zoom) => set({ matteZoom: zoom }),
+    setMatteView: (view) => set({ matteView: view }),
+    setMatteInspectorOpen: (open) => set({ matteInspectorOpen: open }),
+    setMatteRefining: (refining) => set({ matteRefining: refining }),
 
     setLocal: (local) =>
       set((store) => {

@@ -1,7 +1,11 @@
-import React from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LensBlurState } from '../../engine/contracts/lensBlur';
 import { useEditorStore } from '../../stores/editorStore';
 import { useMaskUiStore, type LensPaintMode } from '../../stores/maskUiStore';
+import { MatteRunError, getSubjectMatteRunner } from '../../engine/optical/matteClient';
+import type { MatteWorkerProgress } from '../../engine/optical/matteProtocol';
+import { SUBJECT_MATTE_MODEL, softEdgeRatio } from '../../engine/optical/subjectMatte';
+import { MatteInspector } from './MatteInspector';
 
 export interface LensBlurPanelProps {
   state: LensBlurState;
@@ -24,6 +28,14 @@ const chipClass =
   'rounded border px-2 py-0.5 text-[11px] transition-colors disabled:opacity-40';
 
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
+
+/**
+ * WO-HF-01: load the model + build the GPU session when the panel opens
+ * (user-initiated, still no boot request) so the first "Auto subject" click is
+ * warm. Pending Q00 ruling on the cold-start budget this can be flipped off;
+ * Auto subject always lazily initializes on click either way.
+ */
+const PREWARM_ON_PANEL_OPEN = false;
 
 const BOKEH_PRESETS: { value: 'circular' | '5' | '6' | '7' | '8' | '9'; label: string; blades: number }[] = [
   { value: 'circular', label: 'Circular', blades: 9 },
@@ -60,6 +72,107 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const storeSetPainting = useEditorStore((store) => store.setLensBlurDepthEditing);
   const paintActive = onPaintingChange ? painting : painting || storePainting;
   const setPainting = onPaintingChange ?? storeSetPainting;
+
+  const image = useEditorStore((store) => store.image);
+  const matteStatus = useMaskUiStore((store) => store.matteStatus);
+  const matteProgress = useMaskUiStore((store) => store.matteProgress);
+  const matteError = useMaskUiStore((store) => store.matteError);
+  const matteFailure = useMaskUiStore((store) => store.matteFailure);
+  const matteAlpha = useMaskUiStore((store) => store.matteAlpha);
+  const matteVersion = useMaskUiStore((store) => store.matteVersion);
+  const matteZoom = useMaskUiStore((store) => store.matteZoom);
+  const matteView = useMaskUiStore((store) => store.matteView);
+  const beginMatte = useMaskUiStore((store) => store.beginMatte);
+  const setMatteProgress = useMaskUiStore((store) => store.setMatteProgress);
+  const setMatteRunning = useMaskUiStore((store) => store.setMatteRunning);
+  const setMatteAlpha = useMaskUiStore((store) => store.setMatteAlpha);
+  const setMatteFailure = useMaskUiStore((store) => store.setMatteFailure);
+  const clearMatte = useMaskUiStore((store) => store.clearMatte);
+  const setMatteZoom = useMaskUiStore((store) => store.setMatteZoom);
+  const setMatteView = useMaskUiStore((store) => store.setMatteView);
+  const [matteTimings, setMatteTimings] = useState<{ inferMs: number; createMs: number } | null>(null);
+  const [prewarmState, setPrewarmState] = useState<'idle' | 'warming' | 'ready'>('idle');
+  const prewarmStarted = useRef(false);
+  const webgpuAvailable = typeof navigator !== 'undefined' && Boolean((navigator as { gpu?: unknown }).gpu);
+
+  useEffect(() => {
+    if (!PREWARM_ON_PANEL_OPEN || !webgpuAvailable || !image || prewarmStarted.current) return;
+    prewarmStarted.current = true;
+    setPrewarmState('warming');
+    getSubjectMatteRunner()
+      .prewarm()
+      .then(() => setPrewarmState('ready'))
+      .catch((error: unknown) => {
+        prewarmStarted.current = false;
+        setPrewarmState('idle');
+        if (error instanceof MatteRunError && error.code === 'unsupported') {
+          setMatteFailure('unsupported', error.message);
+        }
+      });
+  }, [image, webgpuAvailable, setMatteFailure]);
+
+  useEffect(() => {
+    if (!matteAlpha) return;
+    clearMatte();
+    setMatteTimings(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [image?.sourceUrl]);
+
+  const softRatio = useMemo(() => (matteAlpha ? softEdgeRatio(matteAlpha) : 0), [matteAlpha, matteVersion]);
+
+  const runAutoSubject = useCallback(() => {
+    if (!image || disabled) return;
+    beginMatte();
+    let phaseShown = false;
+    const onProgress = (progress: MatteWorkerProgress) => {
+      if (progress.phase === 'download' && progress.total) {
+        setMatteProgress(Math.min(1, (progress.loaded ?? 0) / progress.total));
+        return;
+      }
+      if (!phaseShown) {
+        phaseShown = true;
+        setMatteRunning();
+      }
+    };
+    getSubjectMatteRunner()
+      .segment(image.originalElement, onProgress)
+      .then((result) => {
+        setMatteAlpha(result.alpha);
+        setMatteTimings({ inferMs: result.inferMs, createMs: result.createMs });
+      })
+      .catch((error: unknown) => {
+        const code = error instanceof MatteRunError ? error.code : 'runtime';
+        setMatteFailure(code, (error as Error).message);
+      });
+  }, [image, disabled, beginMatte, setMatteProgress, setMatteRunning, setMatteAlpha, setMatteFailure]);
+
+  const matteFailureText = (() => {
+    switch (matteFailure) {
+      case 'network':
+        return 'Model download failed. Check the connection and retry.';
+      case 'integrity':
+        return 'Model checksum mismatch; the download was rejected. Retry.';
+      case 'unsupported':
+        return 'Auto subject needs WebGPU here. Paint the subject manually.';
+      case 'runtime':
+        return 'Segmentation failed. Retry or paint the subject manually.';
+      default:
+        return null;
+    }
+  })();
+
+  const matteStatusText = (() => {
+    if (matteStatus === 'loading') {
+      return matteProgress != null ? `Loading model ${Math.round(matteProgress * 100)}%` : 'Loading model…';
+    }
+    if (matteStatus === 'running') return 'Analyzing subject…';
+    if (matteStatus === 'ready') return `Ready · ${(softRatio * 100).toFixed(1)}% soft edge`;
+    if (matteStatus === 'error') return 'Failed';
+    if (!webgpuAvailable) return 'WebGPU unavailable';
+    if (prewarmState === 'warming') return 'Preparing model…';
+    if (prewarmState === 'ready') return 'Model ready';
+    return 'Not generated';
+  })();
 
   const edgeFeather = state.edgeFeather ?? 0.5;
   const haloSuppression = state.haloSuppression ?? 1;
@@ -159,6 +272,87 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
               ? `Manual depth · ${depthStrokes} stroke${depthStrokes === 1 ? '' : 's'}`
               : 'Not painted'}
         </span>
+      </div>
+
+      <div className="flex flex-col gap-2 rounded border border-[color:var(--ui-border-1e2430)] p-2" data-testid="matte-section">
+        <div className={rowClass}>
+          <span className="text-[11px] text-[color:var(--ui-text-8a94a6)]">Subject matte</span>
+          <span
+            className="min-w-0 flex-1 truncate text-right text-[11px] tabular-nums text-[color:var(--ui-text-c8cfda)]"
+            data-testid="matte-status"
+          >
+            {matteStatusText}
+          </span>
+        </div>
+        <div className={rowClass}>
+          <button
+            type="button"
+            data-testid="matte-auto"
+            disabled={
+              disabled ||
+              !image ||
+              !webgpuAvailable ||
+              matteStatus === 'loading' ||
+              matteStatus === 'running'
+            }
+            onClick={runAutoSubject}
+            className={`${chipClass} ${matteAlpha ? 'border-[color:var(--ui-border-1e2430)]' : 'border-[color:var(--ui-accent)]'} text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]`}
+          >
+            {matteAlpha ? 'Regenerate' : 'Auto subject'}
+          </button>
+          {matteAlpha && (
+            <button
+              type="button"
+              data-testid="matte-clear"
+              disabled={disabled || matteStatus === 'running'}
+              onClick={() => {
+                clearMatte();
+                setMatteTimings(null);
+              }}
+              className={`${chipClass} border-[color:var(--ui-border-1e2430)] text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]`}
+            >
+              Clear
+            </button>
+          )}
+          <span className="flex-1" />
+          {matteAlpha && matteTimings && (
+            <span className="text-[11px] tabular-nums text-[color:var(--ui-text-8a94a6)]" data-testid="matte-timing">
+              {(matteTimings.inferMs / 1000).toFixed(2)} s ·{' '}
+              {(SUBJECT_MATTE_MODEL.bytes / (1024 * 1024)).toFixed(0)} MB
+            </span>
+          )}
+        </div>
+        {(matteStatus === 'loading' || matteStatus === 'running') && (
+          <div
+            className="h-1 w-full overflow-hidden rounded bg-[var(--ui-bg-11141a)]"
+            data-testid="matte-progress"
+          >
+            <div
+              className="h-full bg-[var(--ui-accent)] transition-[width] duration-150"
+              style={{ width: `${Math.round((matteProgress ?? 0) * 100)}%` }}
+            />
+          </div>
+        )}
+        {matteFailureText && (
+          <span
+            className="text-[11px] text-[color:var(--ui-text-red-400,#f87171)]"
+            data-testid="matte-error"
+            title={matteError ?? undefined}
+          >
+            {matteFailureText}
+          </span>
+        )}
+        {matteAlpha && (
+          <MatteInspector
+            alpha={matteAlpha}
+            image={image?.originalElement ?? null}
+            view={matteView}
+            zoom={matteZoom}
+            strokes={0}
+            onViewChange={setMatteView}
+            onZoomChange={setMatteZoom}
+          />
+        )}
       </div>
 
       {paintActive && (

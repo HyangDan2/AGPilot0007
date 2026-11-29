@@ -62,8 +62,21 @@ export async function runMatte(
   return alphaFromModelOutput(outputs[session.outputNames[0]]);
 }
 
-export const MATTE_ORT_URL = '/ort/ort.webgpu.min.mjs';
-export const MATTE_WASM_PATHS = '/ort/';
+/**
+ * Pinned onnxruntime-web 1.31.1 WebGPU build. Fetched lazily in the worker on
+ * first use (same moment as the weights), never at boot. A local /ort/ copy can
+ * be swapped in by passing `ortUrl` (worker init message) if the host prefers
+ * vendored assets.
+ */
+export const MATTE_ORT_URL =
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs';
+
+export function wasmPathsFor(ortUrl: string): string {
+  const resolved = new URL(ortUrl, typeof location === 'undefined' ? 'http://localhost/' : location.href);
+  resolved.search = '';
+  resolved.hash = '';
+  return resolved.href.replace(/[^/]*$/, '');
+}
 
 export async function importOrt(url = MATTE_ORT_URL): Promise<OrtModuleLike> {
   const module = (await import(/* @vite-ignore */ url)) as unknown as OrtModuleLike & {
@@ -71,7 +84,7 @@ export async function importOrt(url = MATTE_ORT_URL): Promise<OrtModuleLike> {
   };
   const ort = (module.default ?? module) as OrtModuleLike;
   if (!ort?.InferenceSession) throw new Error('onnxruntime-web module did not load');
-  ort.env.wasm.wasmPaths = MATTE_WASM_PATHS;
+  ort.env.wasm.wasmPaths = wasmPathsFor(url);
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.simd = true;
   return ort;
