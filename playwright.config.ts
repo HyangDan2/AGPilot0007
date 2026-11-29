@@ -23,6 +23,25 @@ const allProjects = [
     name: 'mobile-webkit',
     use: { ...devices['iPhone 14'] },
   },
+  // Opt-in projects for WebGPU features (subject matting); the default
+  // projects above launch without WebGPU and the matting spec skips there.
+  {
+    name: 'chromium-webgpu',
+    use: {
+      ...devices['Desktop Chrome'],
+      channel: 'chromium',
+      viewport: { width: 1440, height: 900 },
+      launchOptions: { args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader'] },
+    },
+  },
+  {
+    name: 'mobile-chromium-webgpu',
+    use: {
+      ...devices['Pixel 7'],
+      channel: 'chromium',
+      launchOptions: { args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader'] },
+    },
+  },
 ];
 
 const requestedProjects = (process.env.PW_PROJECT || '')

@@ -645,6 +645,24 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
+### 5. BiRefNet_lite 512 ONNX (Subject Matting) — referenced at runtime, not bundled
+
+* **License**: MIT License
+* **Model**: `birefnet-lite-512-fp16` — BiRefNet_lite 512 px ONNX export, fp16 weights with fp32 IO
+* **Source**: https://huggingface.co/shozebDev/birefnet-lite-512-onnx (`onnx/model_fp16.onnx`, 98,451,949 bytes, SHA-256 `cdcc278ab17011c8507c83f368935527a7cde826dec4dff7f3dc6e18474f4a81`)
+* **Upstream**: https://github.com/ZhengPeng7/BiRefNet_lite (MIT)
+* **License source**: model repository README (`license: mit`); upstream repository license metadata (`MIT`)
+* **Runtime**: onnxruntime-web 1.31.1 (WebGPU EP), loaded lazily from a pinned jsDelivr URL on first auto-segmentation
+* **Privacy**: user pixels are processed only in a browser module worker; only the model weights are downloaded, never images
+* **Notice**: subject segmentation is opt-in (the "Auto subject" action). No weights or runtime files are bundled in this repository; the weights are fetched lazily on first use and cached locally (Cache Storage), verified by size and SHA-256 before use. This entry becomes a shipped notice only if the Step 1 matte feature is approved and merged.
+
+### 6. onnxruntime-web 1.31.1 — referenced at runtime, not bundled
+
+* **License**: MIT License
+* **Copyright**: Copyright (c) Microsoft Corporation
+* **URL**: https://github.com/microsoft/onnxruntime
+* **Notice**: loaded lazily from `https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs` (with its WASM assets from the same pinned directory) only when auto subject segmentation is used. No runtime files are committed to this repository.
+
 ### Not bundled: LibRaw-Wasm
 
 The Q03 PoC used LibRaw-Wasm only to produce local reference images for decoder comparison. It is not a product dependency and is not bundled: the wrapper is published as ISC, but it statically links LibRaw, which is dual-licensed LGPL-2.1 / CDDL-1.0 and would require additional relinking and source-offer review. The product RAW path uses FlashRaw only.

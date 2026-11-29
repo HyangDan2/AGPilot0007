@@ -102,14 +102,40 @@ export function MatteInspector({
       }
       ctx.putImageData(overlay, 0, 0);
     }
-    if (zoom === 400) {
-      const viewport = target.closest('[data-testid="matte-inspector-viewport"]') as HTMLElement | null;
-      if (viewport) {
-        viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
-        viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
+  }, [alpha, image, view, edges]);
+
+  useEffect(() => {
+    if (zoom !== 400) return;
+    const target = canvasRef.current;
+    const viewport = target?.closest('[data-testid="matte-inspector-viewport"]') as HTMLElement | null;
+    if (!target || !viewport) return;
+    let sumX = 0;
+    let sumY = 0;
+    let count = 0;
+    let edgeX = 0;
+    let edgeY = 0;
+    let edgeCount = 0;
+    for (let index = 0; index < alpha.length; index++) {
+      const value = alpha[index];
+      if (value < 32) continue;
+      const x = index % MATTE_SIZE;
+      const y = (index / MATTE_SIZE) | 0;
+      sumX += x;
+      sumY += y;
+      count += 1;
+      if (value >= 16 && value <= 239) {
+        edgeX += x;
+        edgeY += y;
+        edgeCount += 1;
       }
     }
-  }, [alpha, image, view, edges, zoom]);
+    // Land on the soft boundary so 400% shows edge quality, not interior fill.
+    const cx = edgeCount > 0 ? edgeX / edgeCount : count > 0 ? sumX / count : MATTE_SIZE / 2;
+    const cy = edgeCount > 0 ? edgeY / edgeCount : count > 0 ? sumY / count : MATTE_SIZE / 2;
+    const ratio = target.clientWidth / MATTE_SIZE;
+    viewport.scrollLeft = Math.max(0, Math.min(viewport.scrollWidth - viewport.clientWidth, cx * ratio - viewport.clientWidth / 2));
+    viewport.scrollTop = Math.max(0, Math.min(viewport.scrollHeight - viewport.clientHeight, cy * ratio - viewport.clientHeight / 2));
+  }, [alpha, zoom]);
 
   return (
     <div className={`flex flex-col gap-2 ${className}`} data-testid="matte-inspector">
