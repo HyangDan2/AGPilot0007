@@ -108,7 +108,7 @@ test('auto subject matte produces a soft alpha cutout', async ({ page, browserNa
 });
 
 /**
- * Contract v11 manual refinement: a Focus stroke lands in matteAdd, the panel
+ * Recipe v10 additive fields (matteAdd/matteErase): a Focus stroke lands in matteAdd, the panel
  * recomposes clamp(auto + added − erased) and re-refines it, and one undo
  * removes exactly that stroke (restoring the deterministic auto alpha).
  * Desktop only — the mobile tools sheet covers the paint surface.
