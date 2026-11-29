@@ -1,0 +1,54 @@
+{
+  "real-hair-01": {
+    "category": "hair",
+    "source": {
+      "width": 5400,
+      "height": 3800,
+      "megapixels": 20.52
+    },
+    "working": {
+      "width": 2048,
+      "height": 1441
+    },
+    "desktop": {
+      "clickToReadyMs": 3098,
+      "timing": "2.45 s infer · 0.13 s refine · 94 MB",
+      "stats": {
+        "size": 2951168,
+        "softPct": 2.7129258652845247,
+        "opaquePct": 34.96168296755725,
+        "clearPct": 62.32539116715823
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 3024,
+      "timing": "2.60 s infer · 0.14 s refine · 94 MB"
+    }
+  },
+  "real-fur-01": {
+    "category": "fur",
+    "source": {
+      "width": 5184,
+      "height": 3456,
+      "megapixels": 17.92
+    },
+    "working": {
+      "width": 2048,
+      "height": 1365
+    },
+    "desktop": {
+      "clickToReadyMs": 2967,
+      "timing": "2.59 s infer · 0.12 s refine · 94 MB",
+      "stats": {
+        "size": 2795520,
+        "softPct": 6.77591288919414,
+        "opaquePct": 54.12148723672161,
+        "clearPct": 39.10259987408425
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 3485,
+      "timing": "2.94 s infer · 0.13 s refine · 94 MB"
+    }
+  }
+}
