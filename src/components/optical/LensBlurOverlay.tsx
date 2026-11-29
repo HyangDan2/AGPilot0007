@@ -11,6 +11,17 @@ export interface LensBlurOverlayProps {
   /** Subject-focus target; when a change handler is given it wins over depthMask. */
   subjectMask?: MaskData[] | null;
   onSubjectMaskChange?: (next: MaskData[] | null) => void;
+  /**
+   * Matte refinement (WO-HF-01): with an auto matte present, Focus strokes go
+   * to `matteAdd` and Defocus/Eraser strokes to `matteErase` instead of the
+   * subject guide. The stacks ride in the lens blur contract; the composer
+   * (`composeMatteAlpha` + `strokeCoverage`) feeds inspector/preview only.
+   */
+  matteAdd?: MaskData[] | null;
+  matteErase?: MaskData[] | null;
+  onMatteAddChange?: (next: MaskData[] | null) => void;
+  onMatteEraseChange?: (next: MaskData[] | null) => void;
+  matteActive?: boolean;
   mode?: LensPaintMode;
   hidden?: boolean;
   className?: string;
@@ -24,6 +35,8 @@ export interface LensBlurOverlayProps {
 const DEPTH_MASK_ID = 'lens-depth-brush';
 const SUBJECT_MASK_ID = 'lens-subject-brush';
 const CUT_MASK_ID = 'lens-cut-brush';
+const MATTE_ADD_MASK_ID = 'lens-matte-add';
+const MATTE_ERASE_MASK_ID = 'lens-matte-erase';
 const MIN_POINT_DISTANCE = 0.004;
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
@@ -70,6 +83,11 @@ export function LensBlurOverlay({
   onDepthMaskChange,
   subjectMask,
   onSubjectMaskChange,
+  matteAdd,
+  matteErase,
+  onMatteAddChange,
+  onMatteEraseChange,
+  matteActive = false,
   mode = 'subject',
   hidden = false,
   className = '',
@@ -85,31 +103,65 @@ export function LensBlurOverlay({
 
   if (hidden) return null;
 
-  const subjectTarget = typeof onSubjectMaskChange === 'function';
-  const stack = subjectTarget ? (subjectMask ?? null) : (depthMask ?? null);
-  const commitStack = subjectTarget ? onSubjectMaskChange! : (onDepthMaskChange ?? (() => undefined));
+  const matteTarget =
+    matteActive && typeof onMatteAddChange === 'function' && typeof onMatteEraseChange === 'function';
+  const subjectTarget = !matteTarget && typeof onSubjectMaskChange === 'function';
 
   const active = (() => {
-    if (!subjectTarget) {
+    if (matteTarget) {
+      if (mode === 'subject') {
+        return {
+          stack: matteAdd ?? null,
+          commit: onMatteAddChange!,
+          mask: brushIn(matteAdd ?? null, MATTE_ADD_MASK_ID, 'Matte add', 'add'),
+          hardness: 0.6,
+          flow: brushFlow,
+          cut: false,
+        };
+      }
       return {
+        stack: matteErase ?? null,
+        commit: onMatteEraseChange!,
+        mask: brushIn(matteErase ?? null, MATTE_ERASE_MASK_ID, 'Matte erase', 'add'),
+        hardness: mode === 'erase' ? 0.95 : 0.5,
+        flow: mode === 'erase' ? 1 : Math.min(brushFlow, 0.6),
+        cut: true,
+      };
+    }
+    if (!subjectTarget) {
+      const stack = depthMask ?? null;
+      return {
+        stack,
+        commit: onDepthMaskChange ?? (() => undefined),
         mask: brushIn(stack, DEPTH_MASK_ID, 'Depth brush', 'add'),
         hardness: 0.6,
         flow: brushFlow,
+        cut: false,
       };
     }
+    const stack = subjectMask ?? null;
     if (mode === 'subject') {
       return {
+        stack,
+        commit: onSubjectMaskChange!,
         mask: brushIn(stack, SUBJECT_MASK_ID, 'Subject brush', 'add'),
         hardness: 0.6,
         flow: brushFlow,
+        cut: false,
       };
     }
     return {
+      stack,
+      commit: onSubjectMaskChange!,
       mask: brushIn(stack, CUT_MASK_ID, 'Background cut', 'subtract'),
       hardness: mode === 'erase' ? 0.95 : 0.5,
       flow: mode === 'erase' ? 1 : Math.min(brushFlow, 0.6),
+      cut: true,
     };
   })();
+
+  const stack = active.stack;
+  const commitStack = active.commit;
 
   const readPoint = (event: { clientX: number; clientY: number }) => {
     const rect = frameRef.current?.getBoundingClientRect();
@@ -167,20 +219,24 @@ export function LensBlurOverlay({
     .filter((mask): mask is BrushMask => mask.kind === 'brush' && mask.enabled)
     .map((mask) => ({
       id: mask.id,
-      cut: mask.blend === 'subtract',
+      cut: matteTarget ? active.cut : mask.blend === 'subtract',
       strokes: mask.strokes,
     }));
   const strokeCount = strokeLayers.reduce((count, layer) => count + layer.strokes.length, 0);
 
-  const hint = subjectTarget
+  const hint = matteTarget
     ? mode === 'subject'
-      ? 'Subject · paint what stays sharp'
-      : mode === 'defocus'
-        ? 'Defocus · paint background to blur'
-        : 'Eraser · remove subject paint'
-    : strokeCount === 0
-      ? 'Paint depth: near (dark) → far (light)'
-      : `Depth mask · ${strokeCount} stroke${strokeCount === 1 ? '' : 's'}`;
+      ? 'Matte · paint to add to the auto subject'
+      : 'Matte · paint to erase from the auto subject'
+    : subjectTarget
+      ? mode === 'subject'
+        ? 'Subject · paint what stays sharp'
+        : mode === 'defocus'
+          ? 'Defocus · paint background to blur'
+          : 'Eraser · remove subject paint'
+      : strokeCount === 0
+        ? 'Paint depth: near (dark) → far (light)'
+        : `Depth mask · ${strokeCount} stroke${strokeCount === 1 ? '' : 's'}`;
 
   const capsules = (cut: boolean) =>
     strokeLayers
@@ -234,7 +290,7 @@ export function LensBlurOverlay({
         {strokeLayers.map((layer) =>
           layer.strokes.map((stroke, index) => {
             const points = stroke.points.map((point) => `${point.x},${point.y}`).join(' ');
-            const color = subjectTarget && layer.cut ? 'rgba(244,114,182,0.85)' : 'rgba(250,204,21,0.85)';
+            const color = (matteTarget || subjectTarget) && layer.cut ? 'rgba(244,114,182,0.85)' : 'rgba(250,204,21,0.85)';
             return (
               <polyline
                 key={`${layer.id}-${index}`}

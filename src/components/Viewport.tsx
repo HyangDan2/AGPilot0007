@@ -94,6 +94,9 @@ export const Viewport: React.FC = () => {
 
   const lensPaintMode = useMaskUiStore((s) => s.lensPaintMode);
   const lensBrushRadius = useMaskUiStore((s) => s.lensBrushRadius);
+  // An auto subject matte makes Focus/Defocus/Eraser strokes refine that matte
+  // (WO-HF-01); without one the pre-corrective subject-guide path stays active.
+  const matteAlpha = useMaskUiStore((s) => s.matteAlpha);
 
   // Crop editing shows the uncropped corrected frame so the overlay and canvas
   // share one coordinate space; the committed render applies the crop again.
@@ -845,6 +848,15 @@ export const Viewport: React.FC = () => {
                   subjectMask={lensBlur.subjectMask ?? null}
                   onSubjectMaskChange={(subjectMask) =>
                     useEditorStore.getState().setLensBlur({ subjectMask }, false)
+                  }
+                  matteActive={matteAlpha !== null}
+                  matteAdd={lensBlur.matteAdd ?? null}
+                  matteErase={lensBlur.matteErase ?? null}
+                  onMatteAddChange={(matteAdd) =>
+                    useEditorStore.getState().setLensBlur({ matteAdd }, false)
+                  }
+                  onMatteEraseChange={(matteErase) =>
+                    useEditorStore.getState().setLensBlur({ matteErase }, false)
                   }
                   onDepthMaskChange={(depthMask) =>
                     useEditorStore.getState().setLensBlur({ depthMask }, false)

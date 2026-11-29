@@ -11,6 +11,9 @@ export default defineConfig(({ mode }) => {
   return {
     base,
     build: { outDir: isBeta ? 'dist-beta' : 'dist' },
+    // The matte worker imports the pinned onnxruntime-web build itself; leave it
+    // out of dep pre-bundling so the WebGPU EP loads unmodified.
+    optimizeDeps: { exclude: ['onnxruntime-web'] },
     plugins: [
       { name: 'third-party-notices', generateBundle() { this.emitFile({type:'asset', fileName:'THIRD_PARTY_NOTICES.txt', source:readFileSync('THIRD_PARTY_NOTICES.md','utf8')}); } },
       react(),

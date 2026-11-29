@@ -28,6 +28,13 @@ export interface LensBlurState {
   haloSuppression?: number;
   /** Background blur multiplier on the aperture-derived CoC, 0..2 (1 = unchanged). */
   blurAmount?: number;
+  /**
+   * Matte refinement (WO-HF-01): brush strokes layered over the auto subject
+   * matte. `matteAdd` grows the subject alpha, `matteErase` removes from it.
+   * Host/inspector only — the lens planner and renderer ignore both fields.
+   */
+  matteAdd?: MaskData[] | null;
+  matteErase?: MaskData[] | null;
 }
 
 export interface LensBlurCapability {
@@ -103,6 +110,8 @@ export const LENS_BLUR_DEFAULTS: Required<LensBlurState> = Object.freeze({
   edgeFeather: 0.5,
   haloSuppression: 1,
   blurAmount: 1,
+  matteAdd: null,
+  matteErase: null,
 });
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
@@ -117,6 +126,8 @@ export function normalizeLensBlur(state: Partial<LensBlurState>): LensBlurState 
   const source = state ?? {};
   const depthMask = Array.isArray(source.depthMask) ? normalizeMasks(source.depthMask) : null;
   const subjectMask = Array.isArray(source.subjectMask) ? normalizeMasks(source.subjectMask) : null;
+  const matteAdd = Array.isArray(source.matteAdd) ? normalizeMasks(source.matteAdd) : null;
+  const matteErase = Array.isArray(source.matteErase) ? normalizeMasks(source.matteErase) : null;
   return {
     enabled: source.enabled === true,
     focusPlane: normalized(source.focusPlane, LENS_BLUR_DEFAULTS.focusPlane, LENS_BLUR_LIMITS.focusPlane.min, LENS_BLUR_LIMITS.focusPlane.max),
@@ -138,6 +149,8 @@ export function normalizeLensBlur(state: Partial<LensBlurState>): LensBlurState 
       LENS_BLUR_LIMITS.haloSuppression.max,
     ),
     blurAmount: normalized(source.blurAmount, LENS_BLUR_DEFAULTS.blurAmount, LENS_BLUR_LIMITS.blurAmount.min, LENS_BLUR_LIMITS.blurAmount.max),
+    matteAdd: matteAdd && matteAdd.length > 0 ? matteAdd : null,
+    matteErase: matteErase && matteErase.length > 0 ? matteErase : null,
   };
 }
 
@@ -163,7 +176,9 @@ export function validateLensBlur(value: unknown): asserts value is LensBlurState
       key !== 'subjectMask' &&
       key !== 'edgeFeather' &&
       key !== 'haloSuppression' &&
-      key !== 'blurAmount'
+      key !== 'blurAmount' &&
+      key !== 'matteAdd' &&
+      key !== 'matteErase'
     ) {
       throw new Error(`Unknown lens blur field: ${key}`);
     }
@@ -204,5 +219,13 @@ export function validateLensBlur(value: unknown): asserts value is LensBlurState
   }
   if (blur.blurAmount !== undefined) {
     checkRange('blurAmount', LENS_BLUR_LIMITS.blurAmount.min, LENS_BLUR_LIMITS.blurAmount.max);
+  }
+  if (blur.matteAdd !== null && blur.matteAdd !== undefined) {
+    if (!Array.isArray(blur.matteAdd)) throw new Error('Invalid lens blur matte add');
+    validateMasks(blur.matteAdd);
+  }
+  if (blur.matteErase !== null && blur.matteErase !== undefined) {
+    if (!Array.isArray(blur.matteErase)) throw new Error('Invalid lens blur matte erase');
+    validateMasks(blur.matteErase);
   }
 }
