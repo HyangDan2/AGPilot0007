@@ -194,7 +194,7 @@ UI "Auto subject"로 분할하고, **소스 해상도** 누끼 PNG(refined 알�
     (모바일은 프리웜 규칙상 GPU probe가 섹션 가시 후 시작되므로 테스트가 섹션으로 스크롤한다.)
   - 기존 프로젝트 설정은 변경하지 않고 WebGPU 프로젝트만 추가했다.
 - `npx vite build` OK — 진입 청크 **740,480 B raw / 209,276 B gzip**(68ce68b 기준 734,739/207,417 대비 +5,741/+1,859,
-  수동 보정·ORT 경로 코드분), ORT URL 문자열은 워커 청크(11,959 B)에 위치, 부팅 시 ORT·모델 요청 0건(E2E).
+  수동 보정·ORT 경로 코드분), ORT URL 문자열은 워커 청크(12,602 B)에 위치, 부팅 시 ORT·모델 요청 0건(E2E).
   precache 54 entries — `dist/sw.js`에 `birefnet` 0건·`ort/1.31.1` 0건(가중치/런타임 프리캐시 제외).
 - 오프라인 재사용(프로덕션 preview 실측): 온라인 프리웜 후 오프라인 새로고침 → `Model ready`, 자산 요청 0건(§8-3).
 - 실행: `E2E_PORT=5273 PW_REUSE_SERVER=1 PW_PROJECT=chromium-webgpu,mobile-chromium-webgpu npx playwright test tests/e2e/lens-matte-app.spec.ts`
