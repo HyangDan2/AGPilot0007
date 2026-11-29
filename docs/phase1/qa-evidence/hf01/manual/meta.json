@@ -40,6 +40,15 @@
     "working": {
       "width": 1024,
       "height": 1024
+    },
+    "undo": {
+      "entriesPerStroke": 1,
+      "presses": 2,
+      "digests": [
+        "d124dfa9",
+        "d46292ab"
+      ],
+      "restoredAuto": true
     }
   },
   "object-04": {
@@ -83,6 +92,14 @@
     "working": {
       "width": 1024,
       "height": 768
+    },
+    "undo": {
+      "entriesPerStroke": 1,
+      "presses": 1,
+      "digests": [
+        "979fdd45"
+      ],
+      "restoredAuto": true
     }
   },
   "object-02": {
@@ -126,6 +143,24 @@
     "working": {
       "width": 1024,
       "height": 768
+    },
+    "undo": {
+      "entriesPerStroke": 1,
+      "presses": 11,
+      "digests": [
+        "206c4ea2",
+        "801fd1f3",
+        "d096b482",
+        "4c142545",
+        "e008ffdb",
+        "930c9891",
+        "16055942",
+        "ba5a8f90",
+        "2ec9f023",
+        "7a5d0040",
+        "df8c9dc5"
+      ],
+      "restoredAuto": true
     }
   }
 }

@@ -85,7 +85,10 @@ RMBG-1.4/2.0, MODNet(인물 전용 + 비상업) 등은 라이선스/범위 사�
 - 실제 UI 보정 전/후 증거(데스크톱 1440): **fur-animal-01** 흰 천 유령 Eraser **2획**(soft 6.58%→5.57%),
   **object-04** 뒤쪽 다리 끝 Focus **1획**(6.11%→6.20%), **object-02** 자동 빈 알파(0.0%, clear 100%) →
   Focus **11획** 수동 페인트 폴백(alphaSum 0→34.8M, soft 0→25.7%). obj-02는 폴백 동작 증명이며 자동 품질
-  판정은 실패 유지. 캡처 목록·원시값은 §6과 `correct-meta.json`.
+  판정은 실패 유지. 캡처 목록·원시값은 §6과 `manual/meta.json`.
+- 스트로크당 undo 1엔트리 실측(동일 좌표 재생, 데스크톱 1440): fur 2획 → Ctrl/Cmd+Z 2회로 digest
+  `c376acf0 → d124dfa9 → d46292ab`(자동 원복), obj-04 1획 → 1회로 `e2a93c2f → 979fdd45`(자동 원복).
+  obj-02 11획도 11회 undo로 자동 알파(df8c9dc5)까지 복원된다(`manual/meta.json`의 `undo.digests`).
 - **저장 범위(영속 아님)**: 자동 매트 알파는 `maskUiStore` 메모리의 **재생성 가능한 래스터**다. 레시피(v10)에는
   Focus/Defocus/Eraser 스트로크(`matteAdd/matteErase`)만 실린다. 따라서 페이지 재로드, 다른 사진으로 전환,
   프로젝트 재열기에서는 자동 베이스가 없고 **Auto 재실행 전까지 512 베이스 알파·합성 결과가 표시되지 않는다**.
@@ -165,11 +168,12 @@ UI "Auto subject"로 분할하고, **소스 해상도** 누끼 PNG(refined 알�
 - `docs/phase1/qa-evidence/hf01/real/real-*-01-source.jpg` + `REAL_PHOTO_SOURCES.md` — 실사 원본(CC0)·출처·SHA-256
 - `docs/phase1/qa-evidence/hf01/diagnostic/` — 실사 bilinear vs refined 1:1 경계 크롭(**진단 렌더**, 앱 캡처 아님)
   + `refine-compare-meta.json`(크롭 좌표, refine ms, 그라디언트/중간값 계측)
-- `docs/phase1/qa-evidence/hf01/<case>-correct-{before,after}[-clean]-1440.png` — 수동 보정 전/후 **실제 UI 캡처**
+- `docs/phase1/qa-evidence/hf01/manual/<case>-correct-{before,after}[-clean]-1440.png` — 수동 보정 전/후 **실제 UI 캡처**
   (`-after`는 스트로크 캡슐 표시 상태, `-clean`은 Paint 해제 후 보정 결과만)
-- `...-correct-{before,after}-{edges-100,cutout-100}.png` — MatteInspector 뷰포트, `...-correct-{before,after}-cutout.png`
-  — 보정 반영 소스 해상도 합성 누끼
-- `docs/phase1/hf-01-matte/correct-meta.json` — 보정 케이스 원시값(스트로크 수·브러시 반경·알파 통계·digest)
+- `docs/phase1/qa-evidence/hf01/manual/...-correct-{before,after}-{edges-100,cutout-100}.png` — MatteInspector 뷰포트,
+  `...-correct-{before,after}-cutout.png` — 보정 반영 소스 해상도 합성 누끼
+- `docs/phase1/qa-evidence/hf01/manual/meta.json` — 보정 케이스 원시값(스트로크 수·브러시 반경·알파 통계·digest,
+  스트로크별 undo digest와 자동 알파 복원 여부)
 - `docs/phase1/hf-01-matte/quality-meta.json` — 합성 12장 원시 측정값
 - `docs/phase1/hf-01-matte/real-meta.json` — 실사 2장 원시 측정값(원본/작업 해상도, infer·refine, soft edge,
   데스크톱/모바일 3회 `runs[]` 배열과 중앙값/최악 요약)
