@@ -184,6 +184,38 @@ export const MATTE_MODEL_SPECS: readonly MatteModelSpec[] = Object.freeze([
     blockers: Object.freeze([]),
   },
   {
+    id: 'birefnet-lite-512-fp32-compat',
+    label: 'BiRefNet Lite 512 FP32 (browser compatible)',
+    inputSize: 512, output: 'logits',
+    mean: SUBJECT_MATTE_MODEL.mean, std: SUBJECT_MATTE_MODEL.std,
+    weights: {
+      sameOrigin: 'models/birefnet-lite-512-fp32.onnx',
+      url: 'https://huggingface.co/studioludens/birefnet-lite-512/resolve/962e67969ec6acec9c19fab76acee4f5e22e990c/onnx/model.onnx',
+      bytes: 191_877_254,
+      sha256: '1cb0fb360dadd15af77c639085d77a9df67db0c64315560c3de005f676345ac2',
+      quantization: 'fp32',
+    },
+    license: { spdx: 'MIT', source: 'https://huggingface.co/studioludens/birefnet-lite-512', commercialUse: true },
+    runtime: { opset: 17, nodes: 17488, provider: 'webgpu', notes: 'Browser-oriented 512 graph, reduced binding count; device qualification pending.' },
+    selectable: true, blockers: Object.freeze([]),
+  },
+  {
+    id: 'u2netp-320-fp32-compat',
+    label: 'U2-Netp 320 FP32 (lightweight CPU fallback)',
+    inputSize: 320, output: 'probability',
+    mean: SUBJECT_MATTE_MODEL.mean, std: SUBJECT_MATTE_MODEL.std,
+    weights: {
+      sameOrigin: 'models/u2netp.onnx',
+      url: 'https://huggingface.co/edgetools/u2netp/resolve/25dee37ab19c5b6ad64ba6578eba63f1ae07720c/u2netp.onnx',
+      bytes: 4_574_861,
+      sha256: '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8',
+      quantization: 'fp32',
+    },
+    license: { spdx: 'Apache-2.0', source: 'https://huggingface.co/edgetools/u2netp', commercialUse: true },
+    runtime: { opset: 11, nodes: 0, provider: 'wasm', notes: 'Lightweight saliency fallback; lower detail quality, not equivalent to BiRefNet.' },
+    selectable: true, blockers: Object.freeze([]),
+  },
+  {
     id: 'birefnet-general-1024-fp16',
     label: 'BiRefNet general 1024 (fp16) — candidate',
     inputSize: 1024,
@@ -304,7 +336,7 @@ export function matteModelMegabytes(spec: MatteModelSpec = resolveMatteModel()):
   return Math.round(spec.weights.bytes / (1024 * 1024));
 }
 
-/** Keep the same 1024 grid when the adapter cannot execute FP16 shaders. */
+/** Use browser-oriented exports rather than the stock 1024 graph. */
 export function selectRuntimeMatteModel(hasShaderF16: boolean): MatteModelSpec {
-  return resolveMatteModel(hasShaderF16 ? DEFAULT_MATTE_MODEL_ID : 'birefnet-lite-1024-fp32-compat');
+  return resolveMatteModel(hasShaderF16 ? SUBJECT_MATTE_MODEL.id : 'birefnet-lite-512-fp32-compat');
 }

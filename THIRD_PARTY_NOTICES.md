@@ -673,3 +673,8 @@ The Q03 PoC used LibRaw-Wasm only to produce local reference images for decoder 
 ### Test samples
 
 Camera RAW samples from raw.pixls.us (CC0) are used only for local PoC and decoder tests. They are not distributed with the product or committed to the repository; see `poc/q03-imaging/docs` and `poc/q03-imaging/THIRD_PARTY_NOTICES.md` for the PoC notice policy.
+
+
+### Subject matte compatibility models (development branch)
+- Studio Ludens BiRefNet Lite 512 ONNX, MIT: https://huggingface.co/studioludens/birefnet-lite-512 (upstream ZhengPeng7/BiRefNet, MIT).
+- U2-Netp, Apache-2.0: https://huggingface.co/edgetools/u2netp (upstream https://github.com/xuebinqin/U-2-Net; Qin et al., U2-Net: Going Deeper with Nested U-Structure for Salient Object Detection, Pattern Recognition 106, 2020). ONNX mirror of rembg release. License: https://www.apache.org/licenses/LICENSE-2.0 .

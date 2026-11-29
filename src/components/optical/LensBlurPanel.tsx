@@ -5,7 +5,6 @@ import { useMaskUiStore, type LensPaintMode } from '../../stores/maskUiStore';
 import { MatteRunError, getSubjectMatteRunner } from '../../engine/optical/matteClient';
 import type { MatteWorkerProgress } from '../../engine/optical/matteProtocol';
 import { composeMatteAlpha, softEdgeRatio, strokeCoverage } from '../../engine/optical/subjectMatte';
-import { matteModelMegabytes } from '../../engine/optical/matteModels';
 import { MatteInspector } from './MatteInspector';
 
 export interface LensBlurPanelProps {
@@ -37,8 +36,7 @@ const percent = (value: number): string => `${Math.round(value * 100)}%`;
  * the panel stays unopened — and cancellable from the panel.
  */
 const MATTE_NOTICE_KEY = 'agpilot0007.matte.notice.v1';
-const MATTE_MODEL_MB = matteModelMegabytes();
-const MATTE_NOTICE_TEXT = `First use downloads the model once (~${MATTE_MODEL_MB} MiB FP16 or ~214 MiB FP32 compatibility) and caches it on this device.`;
+const MATTE_NOTICE_TEXT = 'First use downloads a browser-compatible model (~94–183 MiB), or a lightweight CPU fallback (~4.4 MiB), and caches it on this device.';
 
 type WebGpuState = 'unknown' | 'ready' | 'unavailable';
 
@@ -555,7 +553,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
               {matteTimings.refineMs > 0 && ` · ${(matteTimings.refineMs / 1000).toFixed(2)} s refine`}
               {matteTimings.retryCrops > 0 && ` · crop retry ×${matteTimings.retryCrops}`}
               {' · '}
-              1024 grid
+              {matteLowAlpha ? Math.round(Math.sqrt(matteLowAlpha.length)) : '—'} grid
             </span>
           )}
         </div>

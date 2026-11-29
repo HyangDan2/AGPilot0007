@@ -36,11 +36,12 @@ describe('matte model registry (WO-HF-01.2)', () => {
 
   it('selects FP32 compatibility on adapters without shader-f16', () => {
     const fallback = selectRuntimeMatteModel(false);
-    expect(fallback.inputSize).toBe(1024);
-    expect(fallback.weights.bytes).toBe(224_005_088);
+    expect(fallback.inputSize).toBe(512);
+    expect(fallback.weights.bytes).toBe(191_877_254);
     expect(fallback.weights.sameOrigin).toContain('fp32');
-    expect(fallback.weights.sha256).toBe('5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333');
-    expect(selectRuntimeMatteModel(true).id).toBe(DEFAULT_MATTE_MODEL_ID);
+    expect(fallback.weights.sha256).toBe('1cb0fb360dadd15af77c639085d77a9df67db0c64315560c3de005f676345ac2');
+    expect(selectRuntimeMatteModel(true).id).toBe(SUBJECT_MATTE_MODEL.id);
+    expect(resolveMatteModel('u2netp-320-fp32-compat').output).toBe('probability');
   });
 
   it('still describes the shipped 512 checkpoint exactly as subjectMatte does, and keeps it selectable', () => {

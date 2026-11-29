@@ -147,60 +147,38 @@ async function initialize(id: number, ortUrl?: string, modelUrl?: string): Promi
         graphOptimizationLevel: 'all',
       });
     };
-    const started = performance.now();
-    let session: OrtSessionLike;
-    try {
-      session = await createSession(spec);
-    } catch (error) {
-      if (spec.id === resolveMatteModel().id && /shader.f16|requires f16|float16.*not support/i.test((error as Error).message)) {
-        spec = selectRuntimeMatteModel(false);
-        activeSpec = spec;
-        try {
-          session = await createSession(spec);
-        } catch (fallbackError) {
-          if (fallbackError instanceof MatteModelError) throw fallbackError;
-          throw new Error(`WebGPU FP32 fallback failed: ${(fallbackError as Error).message}`);
-        }
-      } else {
-        if (error instanceof MatteModelError) throw error;
-        throw new Error(`WebGPU session creation (${spec.label}) failed: ${(error as Error).message}`);
-      }
-    }
-    let createMs = performance.now() - started;
-    progress(id, { phase: 'warmup' });
-    const warmupStart = performance.now();
-    const grid = spec.inputSize;
-    const black = new Uint8ClampedArray(grid * grid * 4);
-    for (let index = 3; index < black.length; index += 4) black[index] = 255;
-    try {
-      await runMatte(ort, session, black, spec);
-    } catch (error) {
-      const releasable = session as OrtSessionLike & { release?: () => Promise<void> };
-      try { await releasable.release?.(); } catch { /* retain original error */ }
-      const reason = (error as Error).message;
-      if (!/too many storage buffers|maxStorageBuffersPerShaderStage|requires f16|shader.f16/i.test(reason)) {
-        throw new Error(`WebGPU warmup (${spec.label}) failed: ${reason}`);
-      }
-      // A GPU binding-limit failure is not a bad image or a corrupt checkpoint.
-      // Retry the verified FP32 checkpoint using the CPU/WASM execution provider.
-      console.warn('[Subject matte] WebGPU warmup failed; retrying FP32 WASM:', reason);
-      spec = selectRuntimeMatteModel(false);
+    // Qualify creation AND warmup before publishing a ready session.
+    const candidates: { spec: MatteModelSpec; provider: 'webgpu' | 'wasm' }[] = [
+      { spec, provider: 'webgpu' },
+      { spec: resolveMatteModel('u2netp-320-fp32-compat'), provider: 'wasm' },
+    ];
+    const errors: string[] = [];
+    for (const candidate of candidates) {
+      spec = candidate.spec;
       activeSpec = spec;
-      const fallbackStarted = performance.now();
+      let session: OrtSessionLike | undefined;
       try {
-        session = await createSession(spec, 'wasm');
-        createMs += performance.now() - fallbackStarted;
+        const started = performance.now();
+        session = await createSession(spec, candidate.provider);
+        const createMs = performance.now() - started;
         progress(id, { phase: 'warmup' });
+        const warmupStart = performance.now();
+        const grid = spec.inputSize;
+        const black = new Uint8ClampedArray(grid * grid * 4);
+        for (let index = 3; index < black.length; index += 4) black[index] = 255;
         await runMatte(ort, session, black, spec);
-      } catch (fallbackError) {
-        try { await (session as OrtSessionLike & { release?: () => Promise<void> }).release?.(); } catch { /* retain original error */ }
-        if (fallbackError instanceof MatteModelError) throw fallbackError;
-        throw new Error(`CPU/WASM fallback failed: ${(fallbackError as Error).message}; original GPU error: ${reason}`);
+        const warmupMs = performance.now() - warmupStart;
+        console.info('[Subject matte] active model:', spec.label, candidate.provider);
+        ready = { ort, session, spec, createMs, warmupMs };
+        return ready;
+      } catch (error) {
+        try { await (session as (OrtSessionLike & { release?: () => Promise<void> }) | undefined)?.release?.(); } catch { /* retain original error */ }
+        if (error instanceof MatteModelError && error.code === 'integrity') throw error;
+        errors.push(`${spec.label} / ${candidate.provider}: ${(error as Error).message}`);
+        console.warn('[Subject matte] candidate failed:', errors[errors.length - 1]);
       }
     }
-    const warmupMs = performance.now() - warmupStart;
-    ready = { ort, session, spec, createMs, warmupMs };
-    return ready;
+    throw new Error(errors.join(' | '));
   })();
   try {
     return await initPromise;
