@@ -77,14 +77,18 @@ ImageGen으로 만든 실사풍 테스트 사진 12장(인물 머리카락 4 / �
 
 집계: **사용 가능 9/12 (목표 ≥8 충족)**, 2획 이내 교정 2장, 실패 1장(qa-obj-02).
 
-증거 경로(모두 이 디렉터리):
+증거 경로 — **실제 앱 원본 PNG 캡처**(리사이즈/보정/메타스트립 없음), 카테고리-케이스 이름:
 
-- `cutout/qa-*.png` — 원본 해상도 누끼(알파 적용 PNG, 투명 배경)
-- `alpha/qa-*-alpha-100.png`, `-alpha-400.png` — 알파 100%/400%(400%는 소프트 에지 중심으로 자동 스크롤)
-- `alpha/qa-*-edges-400.png` — 소프트 에지 오버레이(노란 틴트) 400%
-- `alpha/qa-*-cutout-100.png` — 체커보드 위 누끼 100%
-- `ui/qa-*-desktop.jpg`, `ui/qa-*-mobile.jpg` — 실제 앱 UI(1440 / 390) 스크린샷
-- `quality-meta.json` — 위 표의 원시 측정값
+- `docs/phase1/qa-evidence/hf01/<category>-<NN>-1440.png` — 데스크톱 1440×900 앱 화면
+- `docs/phase1/qa-evidence/hf01/<category>-<NN>-390.png` — 모바일 390×844 앱 화면(패널 열림)
+- `docs/phase1/qa-evidence/hf01/<category>-<NN>-cutout.png` — 원본 해상도 누끼(투명 PNG)
+- `docs/phase1/qa-evidence/hf01/<category>-<NN>-cutout-100.png` — 체커보드 위 누끼 100%
+- `docs/phase1/qa-evidence/hf01/<category>-<NN>-edges-100.png` / `-edges-400.png` — 소프트 에지 오버레이 100%/400%
+- `docs/phase1/qa-evidence/hf01/interim/` — PO 조기 검수용 2케이스 배치(커밋 5d2b389)
+- `docs/phase1/hf-01-matte/quality-meta.json` — 위 표의 원시 측정값
+
+카테고리 이름 매핑: `qa-hair-0N` → `person-hair-0N`, `qa-fur-0N` → `fur-animal-0N`, `qa-obj-0N` → `object-0N`.
+400% 캡처는 인스펙터가 소프트 에지 중심으로 자동 스크롤한 상태를 그대로 저장한다.
 
 ## 4. 게이트
 
