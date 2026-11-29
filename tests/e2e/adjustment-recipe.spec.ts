@@ -55,12 +55,12 @@ test('value button resets with one click or tap and keyboard without changing ot
   await reset.press('Enter');
   await expect(exposure).toHaveValue('0');
   if (isMobile) {
-    await page.getByRole('button', { name: 'film', exact: true }).click();
+    await page.getByRole('button', { name: 'Film', exact: true }).click();
     const strength = page.getByTestId('slider-filmStrength').filter({ visible: true });
     await strength.fill('35');
     await page.getByRole('button', { name: 'Reset Film Strength to default' }).tap();
     await expect(strength).toHaveValue('100');
-    await page.getByRole('button', { name: 'light', exact: true }).click();
+    await page.getByRole('button', { name: 'Light', exact: true }).click();
     await expect(contrast).toHaveValue('25');
   } else {
     const strength = page.getByTestId('slider-filmStrength').filter({ visible: true });

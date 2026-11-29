@@ -184,6 +184,22 @@ test.describe('CP4-06 lens blur render wiring', () => {
 
       // focusPlane 1 with a near-top island: the reference keeps the top sharp,
       // so the bottom half must carry the blur energy.
+      const subjectMask = [{
+        id: 'cp4-subject', name: 'Subject', enabled: true, blend: 'add' as const, opacity: 1, inverted: false,
+        kind: 'radial' as const, center: { x: 0.5, y: 0.4 }, radiusX: 0.35, radiusY: 0.3, rotation: 0, feather: 0.05,
+      }];
+
+      const runSubject = async (quality: 'preview' | 'export') => {
+        const state = normalizeLensBlur({
+          enabled: true, focusPlane: 0.5, focusRange: 0.2, aperture: 1.8, bladeCount: 6,
+          rotationDeg: 0, quality, highlightBoost: 0.2, depthMask: null,
+          subjectMask, edgeFeather: 0.25, haloSuppression: 1, blurAmount: 1.5,
+        });
+        const plan = planLensBlur(state, { width: W, height: H }, { maxTextureSize: 4096 });
+        if (!plan) throw new Error('subject lens plan unexpectedly null');
+        return { quality, subject: true, focusPlane: plan.focusPlane, ...(await comparePlan(plan)) };
+      };
+
       const runAsymmetric = async (quality: 'preview' | 'export') => {
         const state = normalizeLensBlur({
           enabled: true, focusPlane: 1, focusRange: 0.12, aperture: 1.4, bladeCount: 6,
@@ -201,6 +217,8 @@ test.describe('CP4-06 lens blur render wiring', () => {
         exportDepth: await runQuality('export', true),
         asymPreview: await runAsymmetric('preview'),
         asymExport: await runAsymmetric('export'),
+        subjectPreview: await runSubject('preview'),
+        subjectExport: await runSubject('export'),
       };
     });
 
@@ -224,6 +242,17 @@ test.describe('CP4-06 lens blur render wiring', () => {
     // correlation is 0.998+.
     for (const run of [result.asymPreview, result.asymExport]) {
       expect(run.tapCount).toBeGreaterThan(1);
+      expect(run.changed.mean).toBeGreaterThan(0.001);
+      expect(run.parity.mean).toBeLessThan(0.002);
+      expect(run.parity.max).toBeLessThan(0.008);
+      expect(run.orientation.correlation).toBeGreaterThan(0.95);
+    }
+    // Subject-focus mode feeds the inverted subject coverage as depth and keeps
+    // the same GPU-vs-reference envelope as the legacy depth models.
+    for (const run of [result.subjectPreview, result.subjectExport]) {
+      expect(run.tapCount).toBeGreaterThan(1);
+      expect(run.hasDepth).toBe(true);
+      expect(run.focusPlane).toBe(0);
       expect(run.changed.mean).toBeGreaterThan(0.001);
       expect(run.parity.mean).toBeLessThan(0.002);
       expect(run.parity.max).toBeLessThan(0.008);
@@ -321,11 +350,20 @@ test.describe('CP4-06 lens blur render wiring', () => {
         enabled: true, focusPlane: 0.45, focusRange: 0.12, aperture: 1.4, bladeCount: 6,
         rotationDeg: 0, quality: 'preview', highlightBoost: 0.3, depthMask,
       }));
+      const subjectMask = [{
+        id: 'export-subject', name: 'Subject', enabled: true, blend: 'add' as const, opacity: 1, inverted: false,
+        kind: 'radial' as const, center: { x: 0.5, y: 0.5 }, radiusX: 0.45, radiusY: 0.4, rotation: 0, feather: 0.08,
+      }];
+      const onSubject = await exportWith(normalizeLensBlur({
+        enabled: true, aperture: 1.6, bladeCount: 6, rotationDeg: 0, quality: 'preview',
+        highlightBoost: 0, depthMask: null, subjectMask, edgeFeather: 0.3, haloSuppression: 1, blurAmount: 1.5,
+      }));
 
       return {
         neutralDiff: diff(off, neutral),
         nullDepthDiff: diff(off, onNull),
         depthDiff: diff(off, onDepth),
+        subjectDiff: diff(off, onSubject),
         nonBlank: Array.prototype.some.call(onNull, (value: number) => value > 0),
       };
     });
@@ -337,5 +375,7 @@ test.describe('CP4-06 lens blur render wiring', () => {
     expect(result.nullDepthDiff.max).toBeGreaterThan(20);
     expect(result.depthDiff.mean).toBeGreaterThan(0.5);
     expect(result.depthDiff.max).toBeGreaterThan(20);
+    expect(result.subjectDiff.mean).toBeGreaterThan(0.5);
+    expect(result.subjectDiff.max).toBeGreaterThan(20);
   });
 });

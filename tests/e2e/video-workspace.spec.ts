@@ -41,6 +41,16 @@ async function openWorkspace(page: Page, dir: string) {
   return page.getByTestId('workspace-strip');
 }
 
+// A folder with no photos auto-enters the video workspace; only click the strip if it did not.
+async function openClip(page: Page, strip: Awaited<ReturnType<typeof openWorkspace>>) {
+  try {
+    await expect(page.getByTestId('video-workspace')).toBeVisible({ timeout: 3000 });
+    return;
+  } catch {
+    await strip.getByRole('button', { name: 'Open clip.mp4', exact: true }).click();
+  }
+}
+
 async function setRange(page: Page, testId: string, value: number) {
   await page.getByTestId(testId).evaluate((element, next) => {
     const input = element as HTMLInputElement;
@@ -126,7 +136,8 @@ test('mobile profile blocks source resolution above 1080p and shows the memory g
   test.setTimeout(90000);
   const strip = await openWorkspace(page, await workspaceWith(page, info, 'mobile-limit', [TALL], false));
   await expect(strip.getByText('0 photos · 1 videos', { exact: true })).toBeVisible();
-  await strip.getByRole('button', { name: 'Open tall.mp4', exact: true }).click();
+  // A video-only folder opens the video workspace by itself (Phase B).
+  await openClip(page, strip);
   await expect(page.getByTestId('video-workspace')).toBeVisible();
   await expect(page.getByTestId('video-mobile-guard')).toBeVisible();
   await expect(page.getByTestId('video-mobile-limit')).toBeVisible();
@@ -180,7 +191,7 @@ test('graded video export changes pixels with the grade, downloads and hides the
   test.skip(fixtureMissing || info.project.name !== 'chromium', 'desktop chromium only');
   test.setTimeout(240000);
   const strip = await openWorkspace(page, await workspaceWith(page, info, 'export', [CLIP], false));
-  await strip.getByRole('button', { name: 'Open clip.mp4', exact: true }).click();
+  await openClip(page, strip);
   await expect(page.getByTestId('video-trim-summary')).toContainText('3.00s', { timeout: 20000 });
 
   const exportButton = page.getByTestId('video-export');
@@ -214,7 +225,7 @@ test('video export cancels with a clear error and retries when the engine is bou
   test.skip(fixtureMissing || info.project.name !== 'chromium', 'desktop chromium only');
   test.setTimeout(180000);
   const strip = await openWorkspace(page, await workspaceWith(page, info, 'cancel', [CLIP], false));
-  await strip.getByRole('button', { name: 'Open clip.mp4', exact: true }).click();
+  await openClip(page, strip);
   await expect(page.getByTestId('video-trim-summary')).toContainText('3.00s', { timeout: 20000 });
 
   if (await page.getByTestId('video-engine-missing').isVisible()) {
