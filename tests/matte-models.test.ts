@@ -6,6 +6,7 @@ import {
   findMatteModel,
   matteModelMegabytes,
   resolveMatteModel,
+  selectRuntimeMatteModel,
 } from '../src/engine/optical/matteModels';
 import { MATTE_SIZE, SUBJECT_MATTE_MODEL } from '../src/engine/optical/subjectMatte';
 import { alphaFromModelOutput } from '../src/engine/optical/matteInference';
@@ -31,6 +32,15 @@ describe('matte model registry (WO-HF-01.2)', () => {
     expect(spec.license.spdx).toBe('MIT');
     expect(spec.license.commercialUse).toBe(true);
     expect(matteModelMegabytes(spec)).toBe(109);
+  });
+
+  it('selects FP32 compatibility on adapters without shader-f16', () => {
+    const fallback = selectRuntimeMatteModel(false);
+    expect(fallback.inputSize).toBe(1024);
+    expect(fallback.weights.bytes).toBe(224_005_088);
+    expect(fallback.weights.sameOrigin).toContain('fp32');
+    expect(fallback.weights.sha256).toBe('5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333');
+    expect(selectRuntimeMatteModel(true).id).toBe(DEFAULT_MATTE_MODEL_ID);
   });
 
   it('still describes the shipped 512 checkpoint exactly as subjectMatte does, and keeps it selectable', () => {

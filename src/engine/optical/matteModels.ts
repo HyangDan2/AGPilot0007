@@ -156,6 +156,34 @@ export const MATTE_MODEL_SPECS: readonly MatteModelSpec[] = Object.freeze([
     blockers: Object.freeze([]),
   },
   {
+    id: 'birefnet-lite-1024-fp32-compat',
+    label: 'BiRefNet_lite 1024 (FP32 compatibility)',
+    inputSize: 1024,
+    output: 'logits',
+    mean: SUBJECT_MATTE_MODEL.mean,
+    std: SUBJECT_MATTE_MODEL.std,
+    weights: {
+      sameOrigin: 'models/birefnet-lite-1024-fp32.onnx',
+      url: 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model.onnx',
+      bytes: 224_005_088,
+      sha256: '5600024376f572a557870a5eb0afb1e5961636bef4e1e22132025467d0f03333',
+      quantization: 'fp32',
+    },
+    license: {
+      spdx: 'MIT',
+      source: 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/blob/main/onnx/model.onnx',
+      commercialUse: true,
+    },
+    runtime: {
+      opset: 17,
+      nodes: 0,
+      provider: 'webgpu',
+      notes: 'FP32 compatibility path for adapters without shader-f16; actual browser memory and execution remain to be qualified.',
+    },
+    selectable: true,
+    blockers: Object.freeze([]),
+  },
+  {
     id: 'birefnet-general-1024-fp16',
     label: 'BiRefNet general 1024 (fp16) — candidate',
     inputSize: 1024,
@@ -274,4 +302,9 @@ export function resolveMatteModel(id: string = DEFAULT_MATTE_MODEL_ID): MatteMod
 /** Weight download the first use costs, in MB, for UI copy. */
 export function matteModelMegabytes(spec: MatteModelSpec = resolveMatteModel()): number {
   return Math.round(spec.weights.bytes / (1024 * 1024));
+}
+
+/** Keep the same 1024 grid when the adapter cannot execute FP16 shaders. */
+export function selectRuntimeMatteModel(hasShaderF16: boolean): MatteModelSpec {
+  return resolveMatteModel(hasShaderF16 ? DEFAULT_MATTE_MODEL_ID : 'birefnet-lite-1024-fp32-compat');
 }

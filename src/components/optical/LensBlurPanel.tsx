@@ -38,7 +38,7 @@ const percent = (value: number): string => `${Math.round(value * 100)}%`;
  */
 const MATTE_NOTICE_KEY = 'agpilot0007.matte.notice.v1';
 const MATTE_MODEL_MB = matteModelMegabytes();
-const MATTE_NOTICE_TEXT = `First use downloads the ~${MATTE_MODEL_MB} MB model once and caches it on this device.`;
+const MATTE_NOTICE_TEXT = `First use downloads the model once (~${MATTE_MODEL_MB} MiB FP16 or ~214 MiB FP32 compatibility) and caches it on this device.`;
 
 type WebGpuState = 'unknown' | 'ready' | 'unavailable';
 
@@ -353,7 +353,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
       case 'integrity':
         return 'Model checksum mismatch; the download was rejected. Retry.';
       case 'unsupported':
-        return 'Auto subject needs WebGPU here. Paint the subject manually.';
+        return 'GPU inference unavailable. See the runtime error below.';
       case 'runtime':
         return 'Segmentation failed. Retry or paint the subject manually.';
       default:
@@ -555,7 +555,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
               {matteTimings.refineMs > 0 && ` · ${(matteTimings.refineMs / 1000).toFixed(2)} s refine`}
               {matteTimings.retryCrops > 0 && ` · crop retry ×${matteTimings.retryCrops}`}
               {' · '}
-              {MATTE_MODEL_MB} MB
+              1024 grid
             </span>
           )}
         </div>

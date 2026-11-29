@@ -7,7 +7,7 @@ import {
   type OrtSessionLike,
 } from './matteInference';
 import { MatteModelError, loadMatteWeights, type MatteCacheStorageLike } from './matteModel';
-import { resolveMatteModel, type MatteModelSpec } from './matteModels';
+import { resolveMatteModel, selectRuntimeMatteModel, type MatteModelSpec } from './matteModels';
 import { cleanMatteAlpha } from './matteCleanup';
 import { refineMatteAlpha } from './matteRefine';
 import type { MatteWorkerProgress, MatteWorkerRequest, MatteWorkerResponse } from './matteProtocol';
@@ -126,22 +126,45 @@ async function initialize(id: number, ortUrl?: string, modelUrl?: string): Promi
       throw new MatteModelError('unsupported', 'WebGPU is not available in this browser');
     }
     if (!initOrtUrl) throw new Error('onnxruntime-web URL was not provided');
-    const spec = resolveMatteModel();
+    const gpu = (scope.navigator as unknown as { gpu: { requestAdapter(): Promise<{ features: { has(name: string): boolean } } | null> } }).gpu;
+    const adapter = await gpu.requestAdapter();
+    if (!adapter) throw new MatteModelError('unsupported', 'No WebGPU adapter available in worker');
+    let spec = selectRuntimeMatteModel(adapter.features.has('shader-f16'));
     activeSpec = spec;
     progress(id, { phase: 'module' });
     const ort = await importOrt(initOrtUrl);
-    progress(id, { phase: 'download', loaded: 0, total: spec.weights.bytes });
-    const weights = await loadSpecWeights(id, spec, initModelUrl ?? sameOriginWeightsUrl(spec));
-    progress(id, { phase: 'create' });
-    const started = performance.now();
-    let session: OrtSessionLike;
-    try {
-      session = await ort.InferenceSession.create(weights, {
+    const createSession = async (chosen: MatteModelSpec): Promise<OrtSessionLike> => {
+      // The client supplies the default FP16 URL. Never reuse that URL with FP32 hash/size.
+      const defaultUrl = initModelUrl ?? sameOriginWeightsUrl(resolveMatteModel());
+      const url = chosen.id === resolveMatteModel().id
+        ? defaultUrl
+        : new URL(chosen.weights.sameOrigin.replace(/^models\//, ''), new URL('.', defaultUrl)).href;
+      progress(id, { phase: 'download', loaded: 0, total: chosen.weights.bytes });
+      const weights = await loadSpecWeights(id, chosen, url);
+      progress(id, { phase: 'create' });
+      return ort.InferenceSession.create(weights, {
         executionProviders: ['webgpu'],
         graphOptimizationLevel: 'all',
       });
+    };
+    const started = performance.now();
+    let session: OrtSessionLike;
+    try {
+      session = await createSession(spec);
     } catch (error) {
-      throw new Error(`WebGPU session creation (${spec.label}) failed: ${(error as Error).message}`);
+      if (spec.id === resolveMatteModel().id && /shader.f16|requires f16|float16.*not support/i.test((error as Error).message)) {
+        spec = selectRuntimeMatteModel(false);
+        activeSpec = spec;
+        try {
+          session = await createSession(spec);
+        } catch (fallbackError) {
+          if (fallbackError instanceof MatteModelError) throw fallbackError;
+          throw new Error(`WebGPU FP32 fallback failed: ${(fallbackError as Error).message}`);
+        }
+      } else {
+        if (error instanceof MatteModelError) throw error;
+        throw new Error(`WebGPU session creation (${spec.label}) failed: ${(error as Error).message}`);
+      }
     }
     const createMs = performance.now() - started;
     progress(id, { phase: 'warmup' });
