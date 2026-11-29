@@ -29,11 +29,16 @@ export type MatteWorkerRequest =
       ortUrl?: string;
       modelUrl?: string;
     }
-  /** Re-refines an already composed 512 alpha (manual add/erase strokes). */
+  /**
+   * Re-refines an already composed low-res alpha (manual add/erase strokes).
+   * `lowSize` is the model grid edge the alpha was composed on (512 or 1024);
+   * the worker derives it from the buffer length when it is omitted.
+   */
   | {
       id: number;
       type: 'refine';
       lowAlpha: Uint8Array;
+      lowSize?: number;
       guideBitmap: ImageBitmap;
       guideWidth: number;
       guideHeight: number;
@@ -51,11 +56,13 @@ export type MatteWorkerResponse =
       width: number;
       height: number;
       /**
-       * The 512 base alpha used for refinement recomposition: the model alpha
-       * with matte cleanup applied (veil/backdrop suppression), or the
+       * The low-res base alpha used for refinement recomposition: the model
+       * alpha with matte cleanup applied (veil/backdrop suppression), or the
        * subject-crop merge when the first pass found no subject.
        */
       lowAlpha: Uint8Array;
+      /** Grid edge of `lowAlpha` (the active model's input size). */
+      lowSize: number;
       /** Extra subject-crop inferences used to recover a degenerate matte. */
       retryCrops: number;
       inferMs: number;

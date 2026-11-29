@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { MATTE_SIZE, matteEdgeStrength } from '../../engine/optical/subjectMatte';
+import { DEFAULT_MATTE_GRID_SIZE } from '../../engine/optical/matteModels';
 import type { MatteView } from '../../stores/maskUiStore';
 
 export interface MatteInspectorProps {
@@ -187,7 +188,7 @@ export function MatteInspector({
       <span className="text-[11px] text-[color:var(--ui-text-8a94a6)]" data-testid="matte-stroke-count">
         {strokes > 0
           ? `${strokes} refinement stroke${strokes === 1 ? '' : 's'}`
-          : `${width}×${height} refined alpha · 512² model matte`}
+          : `${width}×${height} refined alpha · ${DEFAULT_MATTE_GRID_SIZE}² model matte`}
       </span>
     </div>
   );

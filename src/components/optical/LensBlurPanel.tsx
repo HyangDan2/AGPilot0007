@@ -4,7 +4,8 @@ import { useEditorStore } from '../../stores/editorStore';
 import { useMaskUiStore, type LensPaintMode } from '../../stores/maskUiStore';
 import { MatteRunError, getSubjectMatteRunner } from '../../engine/optical/matteClient';
 import type { MatteWorkerProgress } from '../../engine/optical/matteProtocol';
-import { SUBJECT_MATTE_MODEL, composeMatteAlpha, softEdgeRatio, strokeCoverage } from '../../engine/optical/subjectMatte';
+import { composeMatteAlpha, softEdgeRatio, strokeCoverage } from '../../engine/optical/subjectMatte';
+import { matteModelMegabytes } from '../../engine/optical/matteModels';
 import { MatteInspector } from './MatteInspector';
 
 export interface LensBlurPanelProps {
@@ -36,7 +37,8 @@ const percent = (value: number): string => `${Math.round(value * 100)}%`;
  * the panel stays unopened — and cancellable from the panel.
  */
 const MATTE_NOTICE_KEY = 'agpilot0007.matte.notice.v1';
-const MATTE_NOTICE_TEXT = `First use downloads the ~${Math.round(SUBJECT_MATTE_MODEL.bytes / (1024 * 1024))} MB model once and caches it on this device.`;
+const MATTE_MODEL_MB = matteModelMegabytes();
+const MATTE_NOTICE_TEXT = `First use downloads the ~${MATTE_MODEL_MB} MB model once and caches it on this device.`;
 
 type WebGpuState = 'unknown' | 'ready' | 'unavailable';
 
@@ -136,7 +138,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const [noticeDismissed, setNoticeDismissed] = useState(readNoticeDismissed);
   const prewarmStarted = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
-  // 512 alpha the displayed composition was last refined from (auto base or
+  // Low-res alpha the displayed composition was last refined from (auto base or
   // composed stroke result); dedupes the effect when nothing changed.
   const compositionBaseRef = useRef<Uint8Array | null>(null);
 
@@ -293,9 +295,9 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
 
   // Manual refinement (recipe v10 additive fields): Focus/Defocus/Eraser
   // strokes land in matteAdd/matteErase with one undo entry per stroke.
-  // Composed alpha is clamp(auto + added − erased) at 512, then re-refined
-  // edge-aware so the inspector and preview show the correction at working
-  // resolution.
+  // Composed alpha is clamp(auto + added − erased) on the model grid (1024 for
+  // the BiRefNet_lite 1024 default), then re-refined edge-aware so the
+  // inspector and preview show the correction at working resolution.
   const matteAdd = state.matteAdd ?? null;
   const matteErase = state.matteErase ?? null;
   const refineStrokes = useMemo(
@@ -309,8 +311,10 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
 
   useEffect(() => {
     if (!matteLowAlpha || !image) return;
-    const add = strokeCoverage(matteAdd);
-    const erase = strokeCoverage(matteErase);
+    // Strokes are normalized; rasterize them on the grid the model alpha uses.
+    const gridSize = Math.round(Math.sqrt(matteLowAlpha.length)) || undefined;
+    const add = strokeCoverage(matteAdd, gridSize);
+    const erase = strokeCoverage(matteErase, gridSize);
     if (!add && !erase && compositionBaseRef.current === matteLowAlpha) return;
     let cancelled = false;
     // Debounce: a stroke commits per pointer frame; refine once it settles.
@@ -544,7 +548,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
               {matteTimings.refineMs > 0 && ` · ${(matteTimings.refineMs / 1000).toFixed(2)} s refine`}
               {matteTimings.retryCrops > 0 && ` · crop retry ×${matteTimings.retryCrops}`}
               {' · '}
-              {(SUBJECT_MATTE_MODEL.bytes / (1024 * 1024)).toFixed(0)} MB
+              {MATTE_MODEL_MB} MB
             </span>
           )}
         </div>

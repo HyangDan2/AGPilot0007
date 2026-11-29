@@ -1,4 +1,4 @@
-import { SUBJECT_MATTE_MODEL } from './subjectMatte';
+import { resolveMatteModel } from './matteModels';
 import { MATTE_ORT_PATH } from './matteInference';
 import type { MatteWorkerProgress, MatteWorkerRequest, MatteWorkerResponse } from './matteProtocol';
 
@@ -19,8 +19,10 @@ export interface MatteRunResult {
   alpha: Uint8Array;
   width: number;
   height: number;
-  /** 512 base alpha for recomposition (cleaned model alpha, or the subject-crop merge). */
+  /** Low-res base alpha for recomposition (cleaned model alpha, or the subject-crop merge). */
   lowAlpha: Uint8Array;
+  /** Grid edge of `lowAlpha` (the active model's input size: 512 or 1024). */
+  lowSize: number;
   /** Extra subject-crop inferences spent recovering a degenerate matte (0 = none). */
   retryCrops: number;
   inferMs: number;
@@ -52,8 +54,9 @@ interface RunnerOptions {
 
 function defaultModelUrl(): string {
   const base = typeof document !== 'undefined' ? document.baseURI : undefined;
-  if (!base) return SUBJECT_MATTE_MODEL.url;
-  return new URL(SUBJECT_MATTE_MODEL.sameOrigin, base).href;
+  const spec = resolveMatteModel();
+  if (!base) return spec.weights.url;
+  return new URL(spec.weights.sameOrigin, base).href;
 }
 
 function defaultOrtUrl(): string {
@@ -118,6 +121,7 @@ export class SubjectMatteRunner {
         width: message.width,
         height: message.height,
         lowAlpha: message.lowAlpha,
+        lowSize: message.lowSize,
         retryCrops: message.retryCrops,
         inferMs: message.inferMs,
         refineMs: message.refineMs,
@@ -132,6 +136,7 @@ export class SubjectMatteRunner {
         width: message.width,
         height: message.height,
         lowAlpha: new Uint8Array(0),
+        lowSize: 0,
         retryCrops: 0,
         inferMs: 0,
         refineMs: 0,
@@ -145,6 +150,7 @@ export class SubjectMatteRunner {
       width: 0,
       height: 0,
       lowAlpha: new Uint8Array(0),
+      lowSize: 0,
       retryCrops: 0,
       inferMs: 0,
       refineMs: 0,
@@ -181,7 +187,7 @@ export class SubjectMatteRunner {
   /**
    * Runs auto segmentation on the given image source (never leaves the device).
    * The optional guide (editor preview canvas) drives edge-aware upsampling of
-   * the 512 model alpha to the working resolution.
+   * the model alpha to the working resolution.
    */
   segment(
     source: CanvasImageSource,
@@ -226,8 +232,9 @@ export class SubjectMatteRunner {
   }
 
   /**
-   * Re-refines a composed 512 alpha (auto + manual add/erase) against the
-   * working-resolution guide, reusing the already-created GPU session.
+   * Re-refines a composed low-res alpha (auto + manual add/erase) against the
+   * working-resolution guide, reusing the already-created GPU session. The grid
+   * edge is taken from the buffer, so 512 and 1024 mattes both work.
    */
   refine(lowAlpha: Uint8Array, guide: CanvasImageSource): Promise<MatteRunResult> {
     const guideSize = guide as { width?: number; height?: number };
@@ -235,6 +242,10 @@ export class SubjectMatteRunner {
     const height = guideSize.height ?? 0;
     if (width <= 0 || height <= 0) {
       return Promise.reject(new MatteRunError('runtime', 'Refinement needs a sized guide'));
+    }
+    const lowSize = Math.round(Math.sqrt(lowAlpha.length));
+    if (lowSize <= 0 || lowSize * lowSize !== lowAlpha.length) {
+      return Promise.reject(new MatteRunError('runtime', 'Refinement needs a square low-res alpha'));
     }
     return this.serialize(async () => {
       let guideBitmap: ImageBitmap;
@@ -250,6 +261,7 @@ export class SubjectMatteRunner {
           id: this.nextId++,
           type: 'refine',
           lowAlpha: low,
+          lowSize,
           guideBitmap,
           guideWidth: width,
           guideHeight: height,

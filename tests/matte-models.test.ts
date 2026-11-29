@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_MATTE_GRID_SIZE,
   DEFAULT_MATTE_MODEL_ID,
   MATTE_MODEL_SPECS,
   findMatteModel,
@@ -8,11 +9,33 @@ import {
 } from '../src/engine/optical/matteModels';
 import { MATTE_SIZE, SUBJECT_MATTE_MODEL } from '../src/engine/optical/subjectMatte';
 import { alphaFromModelOutput } from '../src/engine/optical/matteInference';
+import { cleanMatteAlpha } from '../src/engine/optical/matteCleanup';
+import { refineMatteAlpha } from '../src/engine/optical/matteRefine';
 
 describe('matte model registry (WO-HF-01.2)', () => {
-  it('describes the shipped checkpoint exactly as subjectMatte does', () => {
-    expect(DEFAULT_MATTE_MODEL_ID).toBe(SUBJECT_MATTE_MODEL.id);
+  it('defaults the pipeline to the pinned BiRefNet_lite 1024 checkpoint', () => {
+    expect(DEFAULT_MATTE_MODEL_ID).toBe('birefnet-lite-1024-fp32');
     const spec = resolveMatteModel();
+    expect(spec.id).toBe(DEFAULT_MATTE_MODEL_ID);
+    expect(spec.inputSize).toBe(1024);
+    expect(DEFAULT_MATTE_GRID_SIZE).toBe(1024);
+    expect(spec.output).toBe('logits');
+    expect(spec.mean).toEqual(SUBJECT_MATTE_MODEL.mean);
+    expect(spec.std).toEqual(SUBJECT_MATTE_MODEL.std);
+    expect(spec.weights.bytes).toBe(114_538_221);
+    expect(spec.weights.sha256).toBe(
+      'd39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402',
+    );
+    expect(spec.weights.sameOrigin).toBe('models/birefnet-lite-1024-fp16.onnx');
+    expect(spec.weights.url).toContain('onnx-community/BiRefNet_lite-ONNX');
+    expect(spec.license.spdx).toBe('MIT');
+    expect(spec.license.commercialUse).toBe(true);
+    expect(matteModelMegabytes(spec)).toBe(109);
+  });
+
+  it('still describes the shipped 512 checkpoint exactly as subjectMatte does, and keeps it selectable', () => {
+    const spec = resolveMatteModel(SUBJECT_MATTE_MODEL.id);
+    expect(spec.id).toBe(SUBJECT_MATTE_MODEL.id);
     expect(spec.inputSize).toBe(MATTE_SIZE);
     expect(spec.inputSize).toBe(SUBJECT_MATTE_MODEL.inputSize);
     expect(spec.output).toBe('logits');
@@ -25,21 +48,26 @@ describe('matte model registry (WO-HF-01.2)', () => {
     });
     expect(spec.mean).toEqual(SUBJECT_MATTE_MODEL.mean);
     expect(spec.std).toEqual(SUBJECT_MATTE_MODEL.std);
-    expect(spec.license.spdx).toBe('MIT');
-    expect(spec.license.commercialUse).toBe(true);
+    expect(spec.selectable).toBe(true);
+    expect(spec.blockers).toEqual([]);
     expect(matteModelMegabytes(spec)).toBe(Math.round(SUBJECT_MATTE_MODEL.bytes / (1024 * 1024)));
   });
 
-  it('keeps the model ids unique and every candidate blocked with a reason', () => {
+  it('keeps the model ids unique and every spec honest about selectability', () => {
     const ids = MATTE_MODEL_SPECS.map((spec) => spec.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const spec of MATTE_MODEL_SPECS) {
       expect(spec.inputSize % 32).toBe(0);
       expect(spec.license.spdx.length).toBeGreaterThan(0);
       expect(spec.license.source).toContain('http');
-      if (spec.id !== DEFAULT_MATTE_MODEL_ID) {
-        expect(spec.selectable).toBe(false);
+      if (spec.selectable) {
+        // A loadable spec must be pinned and carry no blocker.
+        expect(spec.weights.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(spec.blockers).toEqual([]);
+        expect(() => resolveMatteModel(spec.id)).not.toThrow();
+      } else {
         expect(spec.blockers.length).toBeGreaterThan(0);
+        expect(() => resolveMatteModel(spec.id)).toThrow(/not selectable/);
       }
     }
   });
@@ -58,6 +86,66 @@ describe('matte model registry (WO-HF-01.2)', () => {
   });
 });
 
+describe('post-processing at the 1024 grid', () => {
+  /** Bright disc on a flat backdrop: the shape both passes must preserve. */
+  const disc = (size: number) => {
+    const guide = new Uint8ClampedArray(size * size * 4);
+    const alpha = new Uint8Array(size * size);
+    const c = (size - 1) / 2;
+    const radius = size * 0.3;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const index = y * size + x;
+        const inside = Math.hypot(x - c, y - c) < radius;
+        alpha[index] = inside ? 255 : 0;
+        const offset = index * 4;
+        guide[offset] = inside ? 230 : 20;
+        guide[offset + 1] = inside ? 200 : 30;
+        guide[offset + 2] = inside ? 180 : 90;
+        guide[offset + 3] = 255;
+      }
+    }
+    return { guide, alpha };
+  };
+
+  it('cleans a 1024 alpha without touching the confident subject', () => {
+    const size = 1024;
+    const { guide, alpha } = disc(size);
+    const out = cleanMatteAlpha(alpha, guide, size);
+    expect(out.length).toBe(size * size);
+    expect(out[(size / 2) * size + size / 2]).toBe(255);
+    expect(out[0]).toBe(0);
+  });
+
+  it('refines a 1024 low alpha onto a working-resolution guide', () => {
+    const size = 1024;
+    const work = 128;
+    const { guide, alpha } = disc(size);
+    const fullGuide = new Uint8ClampedArray(work * work * 4);
+    for (let y = 0; y < work; y++) {
+      for (let x = 0; x < work; x++) {
+        const source = (Math.floor((y / work) * size) * size + Math.floor((x / work) * size)) * 4;
+        const target = (y * work + x) * 4;
+        fullGuide[target] = guide[source];
+        fullGuide[target + 1] = guide[source + 1];
+        fullGuide[target + 2] = guide[source + 2];
+        fullGuide[target + 3] = 255;
+      }
+    }
+    const refined = refineMatteAlpha({
+      guide: fullGuide,
+      width: work,
+      height: work,
+      lowGuide: guide,
+      lowAlpha: alpha,
+      lowSize: size,
+    });
+    expect(refined.length).toBe(work * work);
+    expect(refined[work / 2 * work + work / 2]).toBe(255);
+    expect(refined[0]).toBe(0);
+  });
+});
+
 describe('alphaFromModelOutput size seam', () => {
   it('decodes a grid smaller than MATTE_SIZE when asked', () => {
     const size = 8;
@@ -68,6 +156,22 @@ describe('alphaFromModelOutput size seam', () => {
     expect(alpha.length).toBe(size * size);
     expect(alpha[0]).toBe(128);
     expect(alpha[1]).toBe(0);
+  });
+
+  it('decodes a 1024 grid (the branch default) and takes probability outputs as-is', () => {
+    const size = 1024;
+    const logits = new Float32Array(size * size);
+    expect(alphaFromModelOutput({ data: logits, dims: [1, 1, size, size] }, size).length).toBe(
+      size * size,
+    );
+    const probabilities = new Float32Array(size * size);
+    probabilities.fill(0.25);
+    const alpha = alphaFromModelOutput(
+      { data: probabilities, dims: [1, 1, size, size] },
+      size,
+      'probability',
+    );
+    expect(alpha[0]).toBe(64);
   });
 
   it('still defaults to the 512 grid and rejects a mismatched length', () => {

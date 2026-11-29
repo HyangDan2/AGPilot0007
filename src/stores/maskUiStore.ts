@@ -11,7 +11,7 @@ import {
   normalizeMasksDetailed,
   type MaskData,
 } from '../engine/contracts/masks';
-import { MATTE_SIZE } from '../engine/optical/subjectMatte';
+import { DEFAULT_MATTE_GRID_SIZE } from '../engine/optical/matteModels';
 
 export type MaskKind = MaskData['kind'];
 
@@ -132,8 +132,9 @@ export interface MaskUiStore {
   matteFailure: MatteFailure;
   /** Edge-refined alpha at the editor working resolution. */
   matteAlpha: Uint8Array | null;
-  /** Raw 512 model alpha, the base for recomposition after manual refinement. */
+  /** Raw low-res model alpha, the base for recomposition after manual refinement. */
   matteLowAlpha: Uint8Array | null;
+  /** Working resolution of `matteAlpha` (the guide size, or the model grid without a guide). */
   matteWidth: number;
   matteHeight: number;
   /** Identity counter so previews recompute when a new alpha lands. */
@@ -205,8 +206,8 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
     matteFailure: null,
     matteAlpha: null,
     matteLowAlpha: null,
-    matteWidth: MATTE_SIZE,
-    matteHeight: MATTE_SIZE,
+    matteWidth: DEFAULT_MATTE_GRID_SIZE,
+    matteHeight: DEFAULT_MATTE_GRID_SIZE,
     matteVersion: 0,
     matteZoom: 100,
     matteView: 'cutout',
@@ -220,8 +221,8 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
       set((store) => ({
         matteAlpha: alpha,
         matteLowAlpha: alpha ? (meta?.lowAlpha ?? null) : null,
-        matteWidth: alpha ? (meta?.width ?? MATTE_SIZE) : MATTE_SIZE,
-        matteHeight: alpha ? (meta?.height ?? MATTE_SIZE) : MATTE_SIZE,
+        matteWidth: alpha ? (meta?.width ?? DEFAULT_MATTE_GRID_SIZE) : DEFAULT_MATTE_GRID_SIZE,
+        matteHeight: alpha ? (meta?.height ?? DEFAULT_MATTE_GRID_SIZE) : DEFAULT_MATTE_GRID_SIZE,
         matteStatus: alpha ? 'ready' : 'idle',
         matteProgress: null,
         matteError: null,
@@ -245,8 +246,8 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
         matteFailure: null,
         matteAlpha: null,
         matteLowAlpha: null,
-        matteWidth: MATTE_SIZE,
-        matteHeight: MATTE_SIZE,
+        matteWidth: DEFAULT_MATTE_GRID_SIZE,
+        matteHeight: DEFAULT_MATTE_GRID_SIZE,
         matteInspectorOpen: false,
         matteRefining: false,
       }),

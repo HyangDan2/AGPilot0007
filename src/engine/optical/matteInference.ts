@@ -1,4 +1,5 @@
 import { MATTE_SIZE, SUBJECT_MATTE_MODEL, alphaFromLogits } from './subjectMatte';
+import type { MatteModelOutput } from './matteModels';
 
 /** Subset of the onnxruntime-web API the matte pipeline uses. */
 export interface OrtTensorLike {
@@ -29,16 +30,39 @@ export interface OrtModuleLike {
 }
 
 /**
- * Normalizes RGBA pixels (already resized to `size` x `size`) into the NCHW
- * float32 tensor BiRefNet expects. Pure so it is unit-testable off-browser.
+ * The parts of a `MatteModelSpec` (`matteModels.ts`) the tensor path needs: grid
+ * edge, preprocessing and output semantics. A spec is passed as-is.
  */
-export function prepareInput(pixels: Uint8ClampedArray, size = MATTE_SIZE): Float32Array {
+export interface MatteRunSpec {
+  inputSize: number;
+  output: MatteModelOutput;
+  mean: readonly [number, number, number];
+  std: readonly [number, number, number];
+}
+
+/** The shipped 512 checkpoint, for callers that do not hold a registry spec. */
+export const SUBJECT_MATTE_RUN_SPEC: MatteRunSpec = Object.freeze({
+  inputSize: MATTE_SIZE,
+  output: 'logits',
+  mean: SUBJECT_MATTE_MODEL.mean,
+  std: SUBJECT_MATTE_MODEL.std,
+});
+
+/**
+ * Normalizes RGBA pixels (already resized to `size` x `size`) into the NCHW
+ * float32 tensor the model expects. Pure so it is unit-testable off-browser.
+ */
+export function prepareInput(
+  pixels: Uint8ClampedArray,
+  size = MATTE_SIZE,
+  norm: Pick<MatteRunSpec, 'mean' | 'std'> = SUBJECT_MATTE_MODEL,
+): Float32Array {
   const plane = size * size;
   if (pixels.length !== plane * 4) {
     throw new Error(`Expected ${plane * 4} RGBA bytes, received ${pixels.length}`);
   }
   const input = new Float32Array(3 * plane);
-  const { mean, std } = SUBJECT_MATTE_MODEL;
+  const { mean, std } = norm;
   for (let index = 0; index < plane; index++) {
     const offset = index * 4;
     input[index] = (pixels[offset] / 255 - mean[0]) / std[0];
@@ -48,23 +72,37 @@ export function prepareInput(pixels: Uint8ClampedArray, size = MATTE_SIZE): Floa
   return input;
 }
 
-/** 8-bit soft alpha from the session output (logits for this export). */
-export function alphaFromModelOutput(output: OrtTensorLike, size = MATTE_SIZE): Uint8Array {
+/**
+ * 8-bit soft alpha from the session output. `output` says whether the graph
+ * emits logits (sigmoid applied) or already-sigmoid probabilities.
+ */
+export function alphaFromModelOutput(
+  output: OrtTensorLike,
+  size = MATTE_SIZE,
+  kind: MatteModelOutput = 'logits',
+): Uint8Array {
   const plane = size * size;
   if (output.data.length !== plane) {
     throw new Error(`Unexpected matte output length ${output.data.length}`);
   }
-  return alphaFromLogits(output.data, SUBJECT_MATTE_MODEL.logits);
+  return alphaFromLogits(output.data, kind === 'logits');
 }
 
 export async function runMatte(
   ort: OrtModuleLike,
   session: OrtSessionLike,
   pixels: Uint8ClampedArray,
+  spec: MatteRunSpec = SUBJECT_MATTE_RUN_SPEC,
 ): Promise<Uint8Array> {
-  const tensor = new ort.Tensor('float32', prepareInput(pixels), [1, 3, MATTE_SIZE, MATTE_SIZE]);
+  const { inputSize } = spec;
+  const tensor = new ort.Tensor('float32', prepareInput(pixels, inputSize, spec), [
+    1,
+    3,
+    inputSize,
+    inputSize,
+  ]);
   const outputs = await session.run({ [session.inputNames[0]]: tensor });
-  return alphaFromModelOutput(outputs[session.outputNames[0]]);
+  return alphaFromModelOutput(outputs[session.outputNames[0]], inputSize, spec.output);
 }
 
 /**

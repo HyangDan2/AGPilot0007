@@ -9,11 +9,12 @@ import { MATTE_SIZE, SUBJECT_MATTE_MODEL } from './subjectMatte';
  * the pipeline needs a single place that answers "which model, at what input
  * size, with which preprocessing and output semantics".
  *
- * This module is that place. Nothing here is imported by the inference path
- * yet: `SUBJECT_MATTE_MODEL` and `MATTE_SIZE` stay the source of truth for the
- * shipped pipeline (and for `tests/subject-matte.test.ts`), so HF-01.1 is
- * unchanged. `resolveMatteModel()` is the seam a follow-up WO switches the
- * worker onto once the PO picks a model:
+ * This module is that place. `SUBJECT_MATTE_MODEL` and `MATTE_SIZE` stay the
+ * description of the original 512 checkpoint (and the source of truth for
+ * `tests/subject-matte.test.ts`), while the inference path now asks this
+ * registry which model it may load. On this branch (`hf-01-2-model-upgrade`)
+ * the default is BiRefNet_lite 1024 so a desktop WebGPU run exercises it
+ * immediately; the 512 checkpoint stays selectable. The seam is:
  *
  * 1. `initialize()` loads `spec.weights` instead of `SUBJECT_MATTE_MODEL`
  *    (same `loadMatteWeights` options: url, bytes, sha256).
@@ -23,7 +24,8 @@ import { MATTE_SIZE, SUBJECT_MATTE_MODEL } from './subjectMatte';
  * 3. Output decoding uses `spec.output` ('logits' → sigmoid, 'probability').
  * 4. The mask store's `matteWidth/Height` must follow the grid, not a constant
  *    (see `src/stores/maskUiStore.ts`) — that is the one place the 512
- *    assumption escapes the worker.
+ *    assumption escapes the worker. Manual correction strokes are rasterized
+ *    on the same grid (`strokeCoverage(masks, gridEdge)` in `LensBlurPanel`).
  *
  * Licenses were verified from the upstream repositories (links in
  * `docs/qa/hf01_2/README.md` §3). Only specs with `selectable: true` may be
@@ -77,8 +79,15 @@ export interface MatteModelSpec {
   blockers: readonly string[];
 }
 
-/** The shipped checkpoint, described through the registry view. */
-export const DEFAULT_MATTE_MODEL_ID = SUBJECT_MATTE_MODEL.id;
+/**
+ * Model the pipeline loads when no id is given.
+ *
+ * This branch is the HF-01.2 test branch: BiRefNet_lite 1024 is the pinned
+ * default so `npm run dev` here exercises the 1024 grid on a desktop WebGPU
+ * device. `birefnet-lite-512-fp16` stays selectable (`resolveMatteModel(id)`) and
+ * is what `subjectMatte.ts` still describes for the shipped pipeline.
+ */
+export const DEFAULT_MATTE_MODEL_ID = 'birefnet-lite-1024-fp32';
 
 /**
  * WO-HF-01.2 candidates, measured on 5 cases with the app's own post-processing
@@ -115,8 +124,10 @@ export const MATTE_MODEL_SPECS: readonly MatteModelSpec[] = Object.freeze([
     blockers: Object.freeze([]),
   },
   {
+    // Id kept from the HF-01.2 evaluation round (tests and the QA report cite it),
+    // but the weights are the fp16 export: same architecture, half the download.
     id: 'birefnet-lite-1024-fp32',
-    label: 'BiRefNet_lite 1024 (fp32 export) — candidate',
+    label: 'BiRefNet_lite 1024 (fp16 export) — pinned',
     inputSize: 1024,
     output: 'logits',
     mean: SUBJECT_MATTE_MODEL.mean,
@@ -124,9 +135,10 @@ export const MATTE_MODEL_SPECS: readonly MatteModelSpec[] = Object.freeze([
     weights: {
       sameOrigin: 'models/birefnet-lite-1024-fp16.onnx',
       url: 'https://huggingface.co/onnx-community/BiRefNet_lite-ONNX/resolve/main/onnx/model_fp16.onnx',
-      bytes: 114_540_000,
-      sha256: '',
-      quantization: 'fp32 export 224.0 MB measured; fp16 export 114.5 MB not yet pinned',
+      // sha256/bytes are the Hugging Face LFS object for onnx/model_fp16.onnx.
+      bytes: 114_538_221,
+      sha256: 'd39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402',
+      quantization: 'fp16 weights, fp32 input/output (114.5 MB)',
     },
     license: {
       spdx: 'MIT',
@@ -138,13 +150,10 @@ export const MATTE_MODEL_SPECS: readonly MatteModelSpec[] = Object.freeze([
       nodes: 16400,
       provider: 'webgpu',
       notes:
-        '4x the grid of the shipped model with the same preprocessing. Host CPU cannot run it inside the 2 GB RLIMIT_DATA (full-res decoder buffer at 1024 is ~784 MB); a real WebGPU device is required for measurement.',
+        '4x the grid of the shipped model with the same preprocessing (same family, same logits output). The evaluation host CPU cannot run it inside the 2 GB RLIMIT_DATA (full-res decoder buffer at 1024 is ~784 MB), so browser time/VRAM must be measured on a real WebGPU desktop.',
     },
-    selectable: false,
-    blockers: Object.freeze([
-      'Not pinned (sha256/bytes) and not measured on WebGPU yet',
-      'Needs the grid-size seam in the worker and mask store',
-    ]),
+    selectable: true,
+    blockers: Object.freeze([]),
   },
   {
     id: 'birefnet-general-1024-fp16',
@@ -237,6 +246,9 @@ export const MATTE_MODEL_SPECS: readonly MatteModelSpec[] = Object.freeze([
     blockers: Object.freeze(['Non-commercial license (CC BY-NC 4.0) forbids shipping in the app']),
   },
 ]);
+
+/** Input grid edge of the model the pipeline loads (for main-thread callers). */
+export const DEFAULT_MATTE_GRID_SIZE = findMatteModel(DEFAULT_MATTE_MODEL_ID)?.inputSize ?? MATTE_SIZE;
 
 export function findMatteModel(id: string): MatteModelSpec | null {
   return MATTE_MODEL_SPECS.find((spec) => spec.id === id) ?? null;
