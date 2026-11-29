@@ -1,0 +1,131 @@
+{
+  "fur-animal-01": {
+    "kind": "erase",
+    "auto": {
+      "clickToReadyMs": 3116,
+      "status": "Ready · 2.9% soft edge",
+      "timing": "2.60 s infer · 0.06 s refine · 94 MB"
+    },
+    "correction": {
+      "mode": "erase",
+      "brushRadius": 0.04,
+      "strokeCount": 2,
+      "strokeCountText": "2 refinement strokes",
+      "strokeInputMs": 10551,
+      "timing": "2.60 s infer · 0.06 s refine · 94 MB"
+    },
+    "alpha": {
+      "before": {
+        "size": 1048576,
+        "softPct": 6.58,
+        "opaquePct": 59.32,
+        "clearPct": 34.1,
+        "alphaSum": 168761648,
+        "hash": "d46292ab"
+      },
+      "after": {
+        "size": 1048576,
+        "softPct": 5.57,
+        "opaquePct": 58.78,
+        "clearPct": 35.65,
+        "alphaSum": 165527833,
+        "hash": "c376acf0"
+      },
+      "changed": true
+    },
+    "source": {
+      "width": 1024,
+      "height": 1024
+    },
+    "working": {
+      "width": 1024,
+      "height": 1024
+    }
+  },
+  "object-04": {
+    "kind": "add",
+    "auto": {
+      "clickToReadyMs": 2895,
+      "status": "Ready · 1.6% soft edge",
+      "timing": "2.45 s infer · 0.04 s refine · 94 MB"
+    },
+    "correction": {
+      "mode": "subject",
+      "brushRadius": 0.012,
+      "strokeCount": 1,
+      "strokeCountText": "1 refinement stroke",
+      "strokeInputMs": 699,
+      "timing": "2.45 s infer · 0.04 s refine · 94 MB"
+    },
+    "alpha": {
+      "before": {
+        "size": 786432,
+        "softPct": 6.11,
+        "opaquePct": 9.03,
+        "clearPct": 84.86,
+        "alphaSum": 26174624,
+        "hash": "979fdd45"
+      },
+      "after": {
+        "size": 786432,
+        "softPct": 6.2,
+        "opaquePct": 9.05,
+        "clearPct": 84.76,
+        "alphaSum": 26274318,
+        "hash": "e2a93c2f"
+      },
+      "changed": true
+    },
+    "source": {
+      "width": 1024,
+      "height": 768
+    },
+    "working": {
+      "width": 1024,
+      "height": 768
+    }
+  },
+  "object-02": {
+    "kind": "paint",
+    "auto": {
+      "clickToReadyMs": 2885,
+      "status": "Ready · 0.0% soft edge",
+      "timing": "2.54 s infer · 0.03 s refine · 94 MB"
+    },
+    "correction": {
+      "mode": "subject",
+      "brushRadius": 0.045,
+      "strokeCount": 11,
+      "strokeCountText": "11 refinement strokes",
+      "strokeInputMs": 556516,
+      "timing": "2.54 s infer · 0.03 s refine · 94 MB"
+    },
+    "alpha": {
+      "before": {
+        "size": 786432,
+        "softPct": 0,
+        "opaquePct": 0,
+        "clearPct": 100,
+        "alphaSum": 0,
+        "hash": "df8c9dc5"
+      },
+      "after": {
+        "size": 786432,
+        "softPct": 25.73,
+        "opaquePct": 0,
+        "clearPct": 74.27,
+        "alphaSum": 34806718,
+        "hash": "c03f840b"
+      },
+      "changed": true
+    },
+    "source": {
+      "width": 1024,
+      "height": 768
+    },
+    "working": {
+      "width": 1024,
+      "height": 768
+    }
+  }
+}

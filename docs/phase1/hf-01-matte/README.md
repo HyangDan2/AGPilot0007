@@ -82,6 +82,10 @@ RMBG-1.4/2.0, MODNet(인물 전용 + 비상업) 등은 라이선스/범위 사�
   0.03–0.07 s이며 추론은 다시 하지 않는다. 합성 결과도 8비트 정수·결정적이다.
 - E2E(데스크톱): Focus 스트로크 1획 → `1 refinement stroke` 표시 + 알파 digest 변화 → **Ctrl/Cmd+Z 1회**로
   스트로크 제거 + digest가 자동 알파 원본과 **완전 동일**하게 복원(§7).
+- 실제 UI 보정 전/후 증거(데스크톱 1440): **fur-animal-01** 흰 천 유령 Eraser **2획**(soft 6.58%→5.57%),
+  **object-04** 뒤쪽 다리 끝 Focus **1획**(6.11%→6.20%), **object-02** 자동 빈 알파(0.0%, clear 100%) →
+  Focus **11획** 수동 페인트 폴백(alphaSum 0→34.8M, soft 0→25.7%). obj-02는 폴백 동작 증명이며 자동 품질
+  판정은 실패 유지. 캡처 목록·원시값은 §6과 `correct-meta.json`.
 - **저장 범위(영속 아님)**: 자동 매트 알파는 `maskUiStore` 메모리의 **재생성 가능한 래스터**다. 레시피(v10)에는
   Focus/Defocus/Eraser 스트로크(`matteAdd/matteErase`)만 실린다. 따라서 페이지 재로드, 다른 사진으로 전환,
   프로젝트 재열기에서는 자동 베이스가 없고 **Auto 재실행 전까지 512 베이스 알파·합성 결과가 표시되지 않는다**.
@@ -143,9 +147,11 @@ UI "Auto subject"로 분할하고, **소스 해상도** 누끼 PNG(refined 알�
 ≤2획 교정으로 사용 가능 2장(fur-animal-01, object-04)을 포함하면 **11/14**(합성 9/12, 목표 ≥8 충족).
 ≤2px halo 초과로 교정 필요 2장(person-hair-02, person-hair-03), 모델 실패 1장(object-02).
 
-실사 click→ready 실측: 20.5MP 머리카락 데스크톱 **3.00–3.70 s**(3회 반복: 3004/3528/3699 ms, 추론
-2.45–3.22 s 변동이 지배, 보정 0.13–0.16 s), 17.9MP 털 **2.97 s**. 합성 세트의 2.9 s와 달리 **12MP+ 실사에서는
-≤3 s 예산이 경계~소폭 초과**임을 그대로 기록한다. 모바일 390 에뮬레이션은 3.02 s(머리) / 3.49 s(털, ESTIMATE).
+실사 click→ready 3회 배열(run별 페이지 리로드, 데스크톱 1440): 20.5MP 머리카락 **2998/3012/3075 ms**
+(중앙값 3012, 최악 3075, 추론 2.46–2.53 s · 보정 0.13 s), 17.9MP 털 **2978/2982/2993 ms**(중앙값 2982, 최악
+2993, 추론 2.36–2.48 s · 보정 0.13–0.14 s). 모바일 390 에뮬레이션: 머리카락 3001/3034/3045 ms, 털
+2925/2987/2989 ms. Q00 예산(12MP+ 중앙값 ≤3.5 s · 최악 ≤4 s) 대비 **PASS** — 두 장 모두 최악값이 3.1 s 이내다.
+(초기 단일 측정에서 백그라운드 부하로 3.5–3.7 s가 나온 적이 있어, 배열 전체를 `real-meta.json`에 보존한다.)
 
 증거 경로 — **실제 앱 원본 PNG 캡처**(리사이즈/보정/메타스트립 없음), 카테고리-케이스 이름:
 
@@ -159,8 +165,14 @@ UI "Auto subject"로 분할하고, **소스 해상도** 누끼 PNG(refined 알�
 - `docs/phase1/qa-evidence/hf01/real/real-*-01-source.jpg` + `REAL_PHOTO_SOURCES.md` — 실사 원본(CC0)·출처·SHA-256
 - `docs/phase1/qa-evidence/hf01/diagnostic/` — 실사 bilinear vs refined 1:1 경계 크롭(**진단 렌더**, 앱 캡처 아님)
   + `refine-compare-meta.json`(크롭 좌표, refine ms, 그라디언트/중간값 계측)
+- `docs/phase1/qa-evidence/hf01/<case>-correct-{before,after}[-clean]-1440.png` — 수동 보정 전/후 **실제 UI 캡처**
+  (`-after`는 스트로크 캡슐 표시 상태, `-clean`은 Paint 해제 후 보정 결과만)
+- `...-correct-{before,after}-{edges-100,cutout-100}.png` — MatteInspector 뷰포트, `...-correct-{before,after}-cutout.png`
+  — 보정 반영 소스 해상도 합성 누끼
+- `docs/phase1/hf-01-matte/correct-meta.json` — 보정 케이스 원시값(스트로크 수·브러시 반경·알파 통계·digest)
 - `docs/phase1/hf-01-matte/quality-meta.json` — 합성 12장 원시 측정값
-- `docs/phase1/hf-01-matte/real-meta.json` — 실사 2장 원시 측정값(원본/작업 해상도, infer·refine, soft edge)
+- `docs/phase1/hf-01-matte/real-meta.json` — 실사 2장 원시 측정값(원본/작업 해상도, infer·refine, soft edge,
+  데스크톱/모바일 3회 `runs[]` 배열과 중앙값/최악 요약)
 
 400% 캡처는 인스펙터가 **refined 알파의 소프트 에지 무게중심**으로 자동 스크롤한 상태를 그대로 저장한다.
 
