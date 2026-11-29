@@ -1,4 +1,5 @@
 import { SUBJECT_MATTE_MODEL } from './subjectMatte';
+import { MATTE_ORT_PATH } from './matteInference';
 import type { MatteWorkerProgress, MatteWorkerRequest, MatteWorkerResponse } from './matteProtocol';
 
 export type MatteFailureCode = 'network' | 'integrity' | 'unsupported' | 'runtime';
@@ -53,6 +54,12 @@ function defaultModelUrl(): string {
   return new URL(SUBJECT_MATTE_MODEL.sameOrigin, base).href;
 }
 
+function defaultOrtUrl(): string {
+  const base = typeof document !== 'undefined' ? document.baseURI : undefined;
+  if (!base) return MATTE_ORT_PATH;
+  return new URL(MATTE_ORT_PATH, base).href;
+}
+
 /**
  * Main-thread facade for the segmentation worker. The worker (and therefore
  * onnxruntime-web, the weights and the GPU session) is created only on panel
@@ -65,14 +72,14 @@ export class SubjectMatteRunner {
   private readonly pending = new Map<number, Pending>();
   private queue: Promise<unknown> = Promise.resolve();
   private readonly workerFactory: () => Worker;
-  private readonly ortUrl?: string;
+  private readonly ortUrl: string;
   private readonly modelUrl: string;
 
   constructor(options: RunnerOptions = {}) {
     this.workerFactory =
       options.workerFactory ??
       (() => new Worker(new URL('./matte.worker.ts', import.meta.url), { type: 'module' }));
-    this.ortUrl = options.ortUrl;
+    this.ortUrl = options.ortUrl ?? defaultOrtUrl();
     this.modelUrl = options.modelUrl ?? defaultModelUrl();
   }
 
@@ -204,6 +211,7 @@ export class SubjectMatteRunner {
           guideBitmap,
           guideWidth: width,
           guideHeight: height,
+          ortUrl: this.ortUrl,
           modelUrl: this.modelUrl,
         },
         transfer,

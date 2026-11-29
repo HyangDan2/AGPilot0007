@@ -23,6 +23,8 @@ export type MatteWorkerRequest =
       guideBitmap?: ImageBitmap;
       guideWidth?: number;
       guideHeight?: number;
+      /** Same-origin vendored onnxruntime-web module (set unless prewarmed). */
+      ortUrl?: string;
       modelUrl?: string;
     }
   /** Re-refines an already composed 512 alpha (manual add/erase strokes). */

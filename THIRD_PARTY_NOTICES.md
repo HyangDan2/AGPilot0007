@@ -653,16 +653,18 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 * **Upstream**: https://huggingface.co/ZhengPeng7/BiRefNet_lite (MIT); export is transformers.js-oriented with a fixed 512×512 input and logits output
 * **License source**: model repository README (`license: mit`); upstream repository license metadata (`MIT`)
 * **Distributed copy**: `public/models/birefnet-lite-512-fp16.onnx` is served same-origin by the app (excluded from PWA precache; fetched only when the Lens Blur panel prewarms or Auto is first used)
-* **Runtime**: onnxruntime-web 1.31.1 (WebGPU EP), loaded lazily from a pinned jsDelivr URL on first auto-segmentation
+* **Runtime**: onnxruntime-web 1.31.1 (WebGPU EP), vendored same-origin under `public/ort/1.31.1/` and imported lazily in the module worker on first auto-segmentation (no CDN)
 * **Privacy**: user pixels are processed only in a browser module worker; only the model weights are downloaded, never images
 * **Notice**: subject segmentation is opt-in (the "Auto subject" action). The weight file is verified by size and SHA-256 before the inference session is created and cached locally in Cache Storage. This entry ships with the Step 1 matte feature.
 
-### 6. onnxruntime-web 1.31.1 — referenced at runtime, not bundled
+### 6. onnxruntime-web 1.31.1 — vendored runtime assets
 
 * **License**: MIT License
 * **Copyright**: Copyright (c) Microsoft Corporation
 * **URL**: https://github.com/microsoft/onnxruntime
-* **Notice**: loaded lazily from `https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs` (with its WASM assets from the same pinned directory) only when auto subject segmentation is used. No runtime files are committed to this repository.
+* **Distributed copy**: `public/ort/1.31.1/` — `ort.webgpu.min.mjs` (70,742 B, SHA-256 `329cd956772397a1aedd668e911195d39afefb182f6fc14aafa4f08ac8d8f379`), `ort-wasm-simd-threaded.asyncify.mjs` (53,457 B, SHA-256 `59cf781530e1a16df2a291d78798e3ec1152467edaec402d6f9599d85047c302`), `ort-wasm-simd-threaded.asyncify.wasm` (28,747,738 B, SHA-256 `ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec`) and the upstream `LICENSE` (SHA-256 `2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c`).
+* **Provenance**: extracted unmodified from the npm package `onnxruntime-web@1.31.1` (registry tarball; `license: MIT` in its package.json). The 1.31.1 WebGPU bundle resolves the `asyncify` wasm pair from its own directory, so those are the two wasm assets shipped; the jsep/plain pairs are not referenced by this build.
+* **Notice**: imported lazily inside the subject-matte module worker only when the Lens Blur panel prewarms or Auto is first used; never at boot, never from a CDN. `.mjs/.wasm` files are not in the PWA precache manifest.
 
 ### Not bundled: LibRaw-Wasm
 

@@ -14,8 +14,11 @@ test('auto subject degrades to a clear manual-path message without WebGPU', asyn
   test.setTimeout(120_000);
 
   const modelRequests: string[] = [];
+  const ortRequests: string[] = [];
   page.on('request', (request) => {
-    if (request.url().includes('birefnet-lite-512-fp16')) modelRequests.push(request.url());
+    const url = request.url();
+    if (url.includes('birefnet-lite-512-fp16')) modelRequests.push(url);
+    if (url.includes('/ort/1.31.1/')) ortRequests.push(url);
   });
 
   if ((page.viewportSize()?.width ?? 0) >= 600) {
@@ -56,4 +59,6 @@ test('auto subject degrades to a clear manual-path message without WebGPU', asyn
   await expect(paint).toHaveText('Painting');
 
   expect(modelRequests).toEqual([]);
+  // Same-origin ORT assets are lazy too: no request when WebGPU is absent.
+  expect(ortRequests).toEqual([]);
 });

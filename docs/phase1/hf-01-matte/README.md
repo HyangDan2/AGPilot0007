@@ -1,9 +1,9 @@
 # WO-HF-01 Step 1 — 누끼(알파 매트) 자동 분할 제출 근거
 
 - 담당: Q02 Optical/Local Engineer
-- 브랜치: `feature/hf-01-matting` (base `bd26f4b`, Q01 계약 v11 `bccda0b` 병합 포함)
+- 브랜치: `feature/hf-01-matting` (base `bd26f4b`, Q01 계약 확장(recipe v10 유지, 선택 필드) `bccda0b` 병합 포함)
 - 범위: **Step 1만** — 자동 피사체 분할(8비트 소프트 알파·에지 인식 고해상도 보정) + 알파 검사(100%/400%) + 실패 상태
-  + **수동 add/subtract 보정(계약 v11 배선, 1획당 undo 1엔트리)**.
+  + **수동 add/subtract 보정(계약 확장 배선, recipe v10 유지, 1획당 undo 1엔트리)**.
   PSF/보케 연결, radial 기본값 제거, 프리뷰/익스포트 parity는 이번 단계에서 **건드리지 않았다**.
   `lensBlur` 플래너/렌더러는 수정하지 않았다(계약에는 Q01이 `matteAdd/matteErase` 선택 필드만 추가).
 - 상태: Draft 제출 (main/beta 병합·배포 없음)
@@ -19,7 +19,7 @@
 | 라이선스 | MIT (모델 카드·업스트림 모두 `license: mit`) — 상업용 허용, `THIRD_PARTY_NOTICES.md` 등재 |
 | 가중치 크기 / SHA-256 | 98,451,949 B / `cdcc278ab17011c8507c83f368935527a7cde826dec4dff7f3dc6e18474f4a81` |
 | 호스팅 | **same-origin**: `public/models/birefnet-lite-512-fp16.onnx` (GitHub 100 MiB 한도 내, Pages가 그대로 서빙) |
-| 런타임 | onnxruntime-web 1.31.1 (WebGPU EP), `https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs`에서 지연 로드(버전 고정 URL) |
+| 런타임 | onnxruntime-web 1.31.1 (WebGPU EP), **same-origin 자체 호스팅** `public/ort/1.31.1/ort.webgpu.min.mjs` — CDN 미사용, 프리웜/Auto 시에만 모듈 워커에서 지연 로드 |
 | 양자화 | fp16 가중치 / fp32 입출력, 512×512 입력(비율 무시 스쿼시), ImageNet 정규화, logits→sigmoid |
 | 캐시 | Cache Storage 키 `subject-matte-<sha 앞 12자>` + URL#sha, 크기+SHA-256 검증 통과분만 사용 |
 
@@ -27,6 +27,12 @@
   프리캐시 매니페스트에 가중치가 들어가지 않는 것을 확인했다. 요청은 렌즈 블러 패널 프리웜(또는 최초 Auto)에서만 발생한다.
 - 세션 생성 전에 항상 `crypto.subtle` SHA-256을 다시 검증하며, 불일치 시 integrity 실패로 중단한다.
 - 원본 HF URL은 문서/고지용 핀 리비전 URL로만 보관하고, 앱은 same-origin 복사본만 가져온다(무핀 URL fetch 없음).
+- ORT 런타임 자산도 same-origin: `public/ort/1.31.1/ort.webgpu.min.mjs` + `ort-wasm-simd-threaded.asyncify.mjs/.wasm`
+  (1.31.1 WebGPU 번들이 실제로 해석하는 쌍) + `LICENSE`. CDN 요청은 없다. `.mjs/.wasm`은 VitePWA `globPatterns`
+  (`js,css,html,ico,png,svg,cube,json,txt`)에 없어 프리캐시에 포함되지 않는다(빌드 `sw.js`에서 `ort/1.31.1`·`birefnet`
+  각 0건 확인). 워커는 세 파일을 Cache Storage `ort-web-1.31.1`에 캐시한 뒤 **캐시 바이트로 모듈을 blob import +
+  `env.wasm.wasmBinary`로 wasm 주입**하므로 두 번째 사용은 네트워크 없이 동작한다. 크기·SHA-256은
+  `THIRD_PARTY_NOTICES.md` 6항에 기록.
 
 RMBG-1.4/2.0, MODNet(인물 전용 + 비상업) 등은 라이선스/범위 사유로 제외했다.
 
@@ -58,7 +64,7 @@ RMBG-1.4/2.0, MODNet(인물 전용 + 비상업) 등은 라이선스/범위 사�
 - 400% 검사는 인스펙터 캔버스가 작업 해상도 알파를 그대로 그린다(캡션 `W×H refined alpha · 512² model matte`).
   익스포트 패리티(원본 24MP 타일 보정)는 Step 1 범위 밖이며 후속 단계 과제로 남긴다.
 
-## 4. 수동 보정 (계약 v11)
+## 4. 수동 보정 (recipe v10 선택 필드)
 
 - 합성식은 계약 그대로 **composed = clamp(auto + added − erased)** 이며, 512 해상도에서 합성한 뒤 **같은 조인트
   바이리랄 보정을 재적용**해 작업 해상도 알파를 갱신한다(추론 재실행 없음).
@@ -69,7 +75,12 @@ RMBG-1.4/2.0, MODNet(인물 전용 + 비상업) 등은 라이선스/범위 사�
 - 프레임마다 커밋되는 스트로크를 150 ms 디바운스로 모아 재보정 1회. 재보정 비용은 §3의 자동 경로와 동일한
   0.03–0.07 s이며 추론은 다시 하지 않는다. 합성 결과도 8비트 정수·결정적이다.
 - E2E(데스크톱): Focus 스트로크 1획 → `1 refinement stroke` 표시 + 알파 digest 변화 → **Ctrl/Cmd+Z 1회**로
-  스트로크 제거 + digest가 자동 알파 원본과 **완전 동일**하게 복원(§6).
+  스트로크 제거 + digest가 자동 알파 원본과 **완전 동일**하게 복원(§7).
+- **저장 범위(영속 아님)**: 자동 매트 알파는 `maskUiStore` 메모리의 **재생성 가능한 래스터**다. 레시피(v10)에는
+  Focus/Defocus/Eraser 스트로크(`matteAdd/matteErase`)만 실린다. 따라서 페이지 재로드, 다른 사진으로 전환,
+  프로젝트 재열기에서는 자동 베이스가 없고 **Auto 재실행 전까지 512 베이스 알파·합성 결과가 표시되지 않는다**.
+  반대로 같은 세션에서 패널을 닫았다 열면 메모리 상태가 유지된다. 수동 스트로크는 베이스 없이도 그 자체로
+  paint-only 합성이 가능하지만, 이 패널은 자동 베이스가 있을 때만 합성 표시를 갱신한다.
 
 ## 5. 측정 (Apple Silicon, Chromium + Metal WebGPU, 실제 앱 dev server)
 
@@ -132,9 +143,10 @@ ImageGen으로 만든 실사풍 테스트 사진 12장(인물 머리카락 4 / �
 ## 7. 게이트
 
 - `npx tsc --noEmit` → 0
-- 유닛 32 PASS(마스킹 관련): `tests/subject-matte.test.ts`(12) + `tests/matte-refine.test.ts`(4)
-  + `tests/matte-model.test.ts`(8) + `tests/matte-inference.test.ts`(5) + `tests/matte-client.test.ts`(3, refine 왕복)
-- 전체 프로젝트 유닛: 69 파일 593 PASS / 19 skip (Q01 계약·`lensBlurHistory` 테스트 포함, 병합 후 재실행)
+- 유닛 34 PASS(마스킹 관련): `tests/subject-matte.test.ts`(12) + `tests/matte-refine.test.ts`(4)
+  + `tests/matte-model.test.ts`(8) + `tests/matte-inference.test.ts`(7, same-origin ORT 경로 포함)
+  + `tests/matte-client.test.ts`(3, refine 왕복)
+- 전체 프로젝트 유닛: 69 파일 595 PASS / 19 skip (Q01 계약·`lensBlurHistory` 테스트 포함, 병합 후 재실행)
 - E2E:
   - `tests/e2e/lens-matte-app.spec.ts` — `chromium-webgpu`(1440×900) PASS ×2:
     (a) 프리웜 대기 → Auto → refined 알파(>512×512) 검사 → 100/400/에지 → 재생성 SHA 동일 → Clear;
@@ -142,24 +154,31 @@ ImageGen으로 만든 실사풍 테스트 사진 12장(인물 머리카락 4 / �
     digest가 자동 알파와 동일 복원.
     `mobile-chromium-webgpu`(390×844) PASS(auto) / skip(수동 스트로크는 모바일 시트가 캔버스를 가려 데스크톱 전용).
   - `tests/e2e/lens-matte-fallback.spec.ts` — `chromium`·`mobile-chromium`(WebGPU 없음) PASS: 명확한 수동 경로
-    메시지, Auto 비활성, 크기 고지/Cancel 미표시, 모델 요청 0건, Paint subject 활성. WebGPU 프로젝트에서는 skip.
+    메시지, Auto 비활성, 크기 고지/Cancel 미표시, 모델/ORT 요청 0건, Paint subject 활성. WebGPU 프로젝트에서는 skip.
     (모바일은 프리웜 규칙상 GPU probe가 섹션 가시 후 시작되므로 테스트가 섹션으로 스크롤한다.)
   - 기존 프로젝트 설정은 변경하지 않고 WebGPU 프로젝트만 추가했다.
-- `npx vite build` OK, precache 54 entries — `dist/sw.js`에 `birefnet` 0건(가중치 프리캐시 제외), `dist/models/`에
-  same-origin 가중치 복사 확인.
+- `npx vite build` OK — 진입 청크 **740,480 B raw / 209,276 B gzip**(68ce68b 기준 734,739/207,417 대비 +5,741/+1,859,
+  수동 보정·ORT 경로 코드분), ORT URL 문자열은 워커 청크(11,959 B)에 위치, 부팅 시 ORT·모델 요청 0건(E2E).
+  precache 54 entries — `dist/sw.js`에 `birefnet` 0건·`ort/1.31.1` 0건(가중치/런타임 프리캐시 제외).
+- 오프라인 재사용(프로덕션 preview 실측): 온라인 프리웜 후 오프라인 새로고침 → `Model ready`, 자산 요청 0건(§8-3).
 - 실행: `E2E_PORT=5273 PW_REUSE_SERVER=1 PW_PROJECT=chromium-webgpu,mobile-chromium-webgpu npx playwright test tests/e2e/lens-matte-app.spec.ts`
 
 ## 8. 이번 단계에서 하지 않은 것 / 후속 단계
 
-1. **수동 add/subtract 교정 — Step 1 완료** (계약 v11 `bccda0b` 병합). Focus/Defocus/Eraser 스트로크가
+1. **수동 add/subtract 교정 — Step 1 완료** (Q01 계약 확장 `bccda0b` 병합, recipe 스키마 v10 유지). Focus/Defocus/Eraser 스트로크가
    `matteAdd/matteErase`에 쌓이고, 512 합성(clamp(auto+added−erased)) 후 재보정되어 알파/프리뷰에 반영된다.
    스트로크당 undo 1엔트리는 Viewport 커밋 훅으로 동작(데스크톱 E2E 검증). 남은 후속:
    - 보정 스트로크는 **매트 표시 전용**이다. 렌즈 블러 플래너에 매트를 연결하는 PSF 단계에서 `subjectMask` 대체/합성
      경로를 정해야 한다(이번 단계 범위 밖).
    - 익스포트 알파는 여전히 자동 결과 기준이며, 수동 보정 반영은 프리뷰/익스포트 parity 단계 과제다.
 2. **PSF/보케 연결 없음** — radial 기본값/플래너/렌더러 그대로.
-3. **onnxruntime-web 로딩 정책** — 핀 고정 jsDelivr CDN에서 지연 로드(부팅 요청 불변). 로컬 벤더링 여부는
-   Q01/Q00 승인 사항. 오프라인 동작은 미지원(캐시 후 가중치/모델은 로컬).
+3. **onnxruntime-web 로딩 정책 — 자체 호스팅 + 오프라인 재사용 검증 완료** (CDN 미사용). `public/ort/1.31.1/`의
+   pinned 자산을 워커에서 지연 로드하며 부팅 요청은 그대로 0건. 가중치(Cache Storage `subject-matte-…`)와 ORT
+   자산(Cache Storage `ort-web-1.31.1`, 3개)을 모두 캐시하므로 재사용은 오프라인에서도 된다.
+   - 검증(프로덕션 `vite preview`, 실제 Chromium+Metal): 온라인 1회 프리웜 → `Model ready`, 이후
+     `context.setOffline(true)` + 새로고침(서비스 워커가 앱 서빙) → 프리웜이 **`Model ready` 도달, 자산 요청 0건**.
+     캐시 상태: `workbox-precache…: 54, ort-web-1.31.1: 3, subject-matte-…: 1`.
+   - 스크립트: `.private/q02-verify/offline-ort.mjs` (컨피덴셜, 미커밋).
 4. **실기기 성능·힙** — 모바일 수치는 390 뷰포트 에뮬레이션이다. 첫 실행 네트워크 포함 실기기 재측정이 필요하다.
 5. **익스포트 해상도 보정** — refined 알파는 편집기 작업 해상도(≤2048) 기준이다. 원본 24MP 익스포트용
    타일/멀티스케일 보정은 프리뷰/익스포트 parity 단계 과제다.

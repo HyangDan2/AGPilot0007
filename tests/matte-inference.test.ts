@@ -1,10 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MATTE_ORT_PATH,
   alphaFromModelOutput,
   prepareInput,
+  wasmPathsFor,
   type OrtTensorLike,
 } from '../src/engine/optical/matteInference';
 import { MATTE_SIZE, SUBJECT_MATTE_MODEL } from '../src/engine/optical/subjectMatte';
+
+describe('vendored onnxruntime-web assets', () => {
+  it('imports a pinned same-origin build, never a CDN', () => {
+    expect(MATTE_ORT_PATH).toBe('ort/1.31.1/ort.webgpu.min.mjs');
+    expect(MATTE_ORT_PATH).not.toMatch(/^https?:/);
+  });
+
+  it('resolves the wasm directory next to the module URL', () => {
+    expect(wasmPathsFor('https://example.test/app/ort/1.31.1/ort.webgpu.min.mjs')).toBe(
+      'https://example.test/app/ort/1.31.1/',
+    );
+    expect(wasmPathsFor('http://localhost:5273/ort/1.31.1/ort.webgpu.min.mjs?x=1#y')).toBe(
+      'http://localhost:5273/ort/1.31.1/',
+    );
+  });
+});
 
 describe('prepareInput', () => {
   it('writes ImageNet-normalized NCHW planes from RGBA pixels', () => {

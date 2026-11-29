@@ -14,7 +14,12 @@ export interface OrtSessionLike {
 
 export interface OrtModuleLike {
   env: {
-    wasm: { wasmPaths: string; numThreads: number; simd: boolean };
+    wasm: {
+      wasmPaths: string | { mjs?: string; wasm?: string };
+      numThreads: number;
+      simd: boolean;
+      wasmBinary?: ArrayBuffer;
+    };
     webgpu?: { powerPreference?: 'low-power' | 'high-performance' };
   };
   Tensor: new (type: 'float32', data: Float32Array, dims: readonly number[]) => unknown;
@@ -63,13 +68,19 @@ export async function runMatte(
 }
 
 /**
- * Pinned onnxruntime-web 1.31.1 WebGPU build. Fetched lazily in the worker on
- * first use (same moment as the weights), never at boot. A local /ort/ copy can
- * be swapped in by passing `ortUrl` (worker init message) if the host prefers
- * vendored assets.
+ * Vendored onnxruntime-web 1.31.1 WebGPU build. Served same-origin from the
+ * app (public/ort/1.31.1/), imported lazily in the worker on first use — never
+ * at boot and never from a CDN. This build resolves its WASM assets
+ * (ort-wasm-simd-threaded.asyncify.mjs/.wasm) from the same directory.
  */
-export const MATTE_ORT_URL =
-  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs';
+export const MATTE_ORT_PATH = 'ort/1.31.1/ort.webgpu.min.mjs';
+
+/** WASM pair this pinned WebGPU build resolves from the module directory. */
+export const MATTE_ORT_WASM_MJS = 'ort-wasm-simd-threaded.asyncify.mjs';
+export const MATTE_ORT_WASM = 'ort-wasm-simd-threaded.asyncify.wasm';
+
+/** Cache Storage bucket for the vendored runtime, so a second use works offline. */
+export const MATTE_ORT_CACHE = 'ort-web-1.31.1';
 
 export function wasmPathsFor(ortUrl: string): string {
   const resolved = new URL(ortUrl, typeof location === 'undefined' ? 'http://localhost/' : location.href);
@@ -78,13 +89,43 @@ export function wasmPathsFor(ortUrl: string): string {
   return resolved.href.replace(/[^/]*$/, '');
 }
 
-export async function importOrt(url = MATTE_ORT_URL): Promise<OrtModuleLike> {
-  const module = (await import(/* @vite-ignore */ url)) as unknown as OrtModuleLike & {
+async function fetchCached(url: string): Promise<Response> {
+  const storage = (self as unknown as { caches?: CacheStorage }).caches;
+  const cache = storage ? await storage.open(MATTE_ORT_CACHE) : null;
+  const hit = cache ? await cache.match(url) : undefined;
+  if (hit) return hit;
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`Failed to load onnxruntime-web asset (${response.status}): ${url}`);
+  }
+  if (cache) await cache.put(url, response.clone());
+  return response;
+}
+
+/**
+ * Loads the vendored runtime through Cache Storage and imports it from a blob,
+ * with the wasm supplied in memory. This keeps the second use working offline
+ * without relying on HTTP cache or a service-worker route.
+ */
+export async function importOrt(url: string): Promise<OrtModuleLike> {
+  if (!url) throw new Error('onnxruntime-web URL was not provided');
+  const base = wasmPathsFor(url);
+  const moduleResponse = await fetchCached(url);
+  const mjsResponse = await fetchCached(new URL(MATTE_ORT_WASM_MJS, base).href);
+  const wasmResponse = await fetchCached(new URL(MATTE_ORT_WASM, base).href);
+  const wasmBinary = await wasmResponse.arrayBuffer();
+  const moduleUrl = URL.createObjectURL(
+    new Blob([await moduleResponse.text()], { type: 'text/javascript' }),
+  );
+  const mjsUrl = URL.createObjectURL(new Blob([await mjsResponse.text()], { type: 'text/javascript' }));
+
+  const module = (await import(/* @vite-ignore */ moduleUrl)) as unknown as OrtModuleLike & {
     default?: OrtModuleLike;
   };
   const ort = (module.default ?? module) as OrtModuleLike;
   if (!ort?.InferenceSession) throw new Error('onnxruntime-web module did not load');
-  ort.env.wasm.wasmPaths = wasmPathsFor(url);
+  ort.env.wasm.wasmPaths = { mjs: mjsUrl };
+  ort.env.wasm.wasmBinary = wasmBinary;
   ort.env.wasm.numThreads = 1;
   ort.env.wasm.simd = true;
   return ort;

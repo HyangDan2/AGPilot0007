@@ -52,6 +52,7 @@ async function initialize(id: number, ortUrl?: string, modelUrl?: string): Promi
     if (!(scope.navigator as Navigator & { gpu?: unknown }).gpu) {
       throw new MatteModelError('unsupported', 'WebGPU is not available in this browser');
     }
+    if (!initOrtUrl) throw new Error('onnxruntime-web URL was not provided');
     progress(id, { phase: 'module' });
     const ort = await importOrt(initOrtUrl);
     progress(id, { phase: 'download', loaded: 0, total: SUBJECT_MATTE_MODEL.bytes });
@@ -118,10 +119,11 @@ async function handleRun(
   id: number,
   bitmap: ImageBitmap,
   guide: { bitmap: ImageBitmap; width: number; height: number } | null,
+  ortUrl?: string,
   modelUrl?: string,
 ): Promise<void> {
   try {
-    const state = await initialize(id, undefined, modelUrl);
+    const state = await initialize(id, ortUrl, modelUrl);
     progress(id, { phase: 'infer' });
     const started = performance.now();
     const lowAlpha = await runMatte(state.ort, state.session, squareRgba(bitmap));
@@ -213,7 +215,7 @@ scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
       message.guideBitmap && message.guideWidth && message.guideHeight
         ? { bitmap: message.guideBitmap, width: message.guideWidth, height: message.guideHeight }
         : null;
-    void handleRun(message.id, message.bitmap, guide, message.modelUrl);
+    void handleRun(message.id, message.bitmap, guide, message.ortUrl, message.modelUrl);
     return;
   }
   if (message.type === 'init') {
