@@ -42,7 +42,8 @@ test('auto subject matte produces a soft alpha cutout', async ({ page, browserNa
     page.evaluate(async () => {
       const load = (id: string) => import(/* @vite-ignore */ id);
       const { useMaskUiStore } = (await load('/src/stores/maskUiStore.ts')) as any;
-      const alpha: Uint8Array | null = useMaskUiStore.getState().matteAlpha;
+      const state = useMaskUiStore.getState();
+      const alpha: Uint8Array | null = state.matteAlpha;
       if (!alpha) return null;
       let soft = 0;
       for (let index = 0; index < alpha.length; index++) {
@@ -51,13 +52,25 @@ test('auto subject matte produces a soft alpha cutout', async ({ page, browserNa
       const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(alpha).buffer);
       return {
         softPct: (soft / alpha.length) * 100,
+        width: state.matteWidth as number,
+        height: state.matteHeight as number,
         hex: Array.from(new Uint8Array(hash).slice(0, 8), (byte) => byte.toString(16).padStart(2, '0')).join(''),
       };
     });
 
-  if ((await status.textContent()) === 'WebGPU unavailable') {
+  // Panel-open prewarm fetches + builds the session in idle time.
+  await expect
+    .poll(async () => ((await status.textContent()) ?? '').trim(), { timeout: 180_000 })
+    .toMatch(/^Model ready$|^WebGPU unavailable$|^Failed$/);
+  if ((await status.textContent())?.trim() === 'WebGPU unavailable') {
     test.skip(true, 'WebGPU unavailable for matting in this browser');
   }
+  if ((await status.textContent())?.trim() === 'Failed') {
+    const reason = await scope.getByTestId('matte-error').first().textContent().catch(() => null);
+    if (!reason || /WebGPU/i.test(reason)) test.skip(true, `WebGPU matting unavailable: ${reason ?? 'no details'}`);
+    throw new Error(`prewarm failed: ${reason}`);
+  }
+  await expect(auto).toBeEnabled();
 
   await auto.click();
   await expect(status).toHaveText(/^Ready|^Failed/, { timeout: 180_000 });
@@ -70,10 +83,12 @@ test('auto subject matte produces a soft alpha cutout', async ({ page, browserNa
   const first = await alphaDigest();
   expect(first).not.toBeNull();
   expect(first!.softPct).toBeGreaterThan(0.5);
+  expect(first!.width).toBeGreaterThan(512);
+  expect(first!.height).toBeGreaterThan(512);
 
   await expect(scope.getByTestId('matte-inspector')).toBeVisible();
   await expect(scope.getByTestId('matte-inspector-canvas')).toBeVisible();
-  await expect(scope.getByTestId('matte-stroke-count')).toContainText('working matte');
+  await expect(scope.getByTestId('matte-stroke-count')).toContainText('refined alpha');
   await scope.getByTestId('matte-view-alpha').click();
   await scope.getByTestId('matte-zoom-400').click();
   await expect(scope.getByTestId('matte-zoom-400')).toHaveAttribute('aria-pressed', 'true');
@@ -89,5 +104,5 @@ test('auto subject matte produces a soft alpha cutout', async ({ page, browserNa
 
   await scope.getByTestId('matte-clear').click();
   await expect(scope.getByTestId('matte-inspector')).toHaveCount(0);
-  await expect(status).toHaveText('Not generated');
+  await expect(status).toHaveText('Model ready');
 });

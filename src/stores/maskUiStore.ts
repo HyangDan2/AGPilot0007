@@ -11,6 +11,7 @@ import {
   normalizeMasksDetailed,
   type MaskData,
 } from '../engine/contracts/masks';
+import { MATTE_SIZE } from '../engine/optical/subjectMatte';
 
 export type MaskKind = MaskData['kind'];
 
@@ -129,7 +130,12 @@ export interface MaskUiStore {
   matteProgress: number | null;
   matteError: string | null;
   matteFailure: MatteFailure;
+  /** Edge-refined alpha at the editor working resolution. */
   matteAlpha: Uint8Array | null;
+  /** Raw 512 model alpha, the base for recomposition after manual refinement. */
+  matteLowAlpha: Uint8Array | null;
+  matteWidth: number;
+  matteHeight: number;
   /** Identity counter so previews recompute when a new alpha lands. */
   matteVersion: number;
   matteZoom: 100 | 400;
@@ -140,7 +146,10 @@ export interface MaskUiStore {
   beginMatte: () => void;
   setMatteProgress: (progress: number | null) => void;
   setMatteRunning: () => void;
-  setMatteAlpha: (alpha: Uint8Array | null) => void;
+  setMatteAlpha: (
+    alpha: Uint8Array | null,
+    meta?: { width: number; height: number; lowAlpha?: Uint8Array | null },
+  ) => void;
   setMatteFailure: (failure: MatteFailure, message: string) => void;
   clearMatte: () => void;
   setMatteZoom: (zoom: 100 | 400) => void;
@@ -195,6 +204,9 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
     matteError: null,
     matteFailure: null,
     matteAlpha: null,
+    matteLowAlpha: null,
+    matteWidth: MATTE_SIZE,
+    matteHeight: MATTE_SIZE,
     matteVersion: 0,
     matteZoom: 100,
     matteView: 'cutout',
@@ -204,9 +216,12 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
       set({ matteStatus: 'loading', matteProgress: null, matteError: null, matteFailure: null }),
     setMatteProgress: (progress) => set({ matteProgress: progress }),
     setMatteRunning: () => set({ matteStatus: 'running', matteProgress: null }),
-    setMatteAlpha: (alpha) =>
+    setMatteAlpha: (alpha, meta) =>
       set((store) => ({
         matteAlpha: alpha,
+        matteLowAlpha: alpha ? (meta?.lowAlpha ?? null) : null,
+        matteWidth: alpha ? (meta?.width ?? MATTE_SIZE) : MATTE_SIZE,
+        matteHeight: alpha ? (meta?.height ?? MATTE_SIZE) : MATTE_SIZE,
         matteStatus: alpha ? 'ready' : 'idle',
         matteProgress: null,
         matteError: null,
@@ -229,6 +244,9 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
         matteError: null,
         matteFailure: null,
         matteAlpha: null,
+        matteLowAlpha: null,
+        matteWidth: MATTE_SIZE,
+        matteHeight: MATTE_SIZE,
         matteInspectorOpen: false,
         matteRefining: false,
       }),

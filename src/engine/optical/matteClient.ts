@@ -1,3 +1,4 @@
+import { SUBJECT_MATTE_MODEL } from './subjectMatte';
 import type { MatteWorkerProgress, MatteWorkerRequest, MatteWorkerResponse } from './matteProtocol';
 
 export type MatteFailureCode = 'network' | 'integrity' | 'unsupported' | 'runtime';
@@ -13,13 +14,25 @@ export class MatteRunError extends Error {
 }
 
 export interface MatteRunResult {
+  /** Refined alpha at width x height (working resolution). */
   alpha: Uint8Array;
+  width: number;
+  height: number;
+  /** Raw 512 model alpha, input to future recomposition after manual refinement. */
+  lowAlpha: Uint8Array;
   inferMs: number;
+  refineMs: number;
   createMs: number;
   warmupMs: number;
 }
 
 export type MatteProgressHandler = (progress: MatteWorkerProgress) => void;
+
+export interface MatteGuide {
+  source: CanvasImageSource;
+  width: number;
+  height: number;
+}
 
 interface Pending {
   resolve: (result: MatteRunResult) => void;
@@ -30,12 +43,21 @@ interface Pending {
 interface RunnerOptions {
   workerFactory?: () => Worker;
   ortUrl?: string;
+  /** Test seam; production resolves the same-origin weight under document.baseURI. */
+  modelUrl?: string;
+}
+
+function defaultModelUrl(): string {
+  const base = typeof document !== 'undefined' ? document.baseURI : undefined;
+  if (!base) return SUBJECT_MATTE_MODEL.url;
+  return new URL(SUBJECT_MATTE_MODEL.sameOrigin, base).href;
 }
 
 /**
  * Main-thread facade for the segmentation worker. The worker (and therefore
- * onnxruntime-web, the weights and the GPU session) is created only on the
- * first call, so app boot requests stay unchanged.
+ * onnxruntime-web, the weights and the GPU session) is created only on panel
+ * prewarm or the first auto-segmentation call, so app boot requests stay
+ * unchanged.
  */
 export class SubjectMatteRunner {
   private worker: Worker | null = null;
@@ -44,12 +66,14 @@ export class SubjectMatteRunner {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly workerFactory: () => Worker;
   private readonly ortUrl?: string;
+  private readonly modelUrl: string;
 
   constructor(options: RunnerOptions = {}) {
     this.workerFactory =
       options.workerFactory ??
       (() => new Worker(new URL('./matte.worker.ts', import.meta.url), { type: 'module' }));
     this.ortUrl = options.ortUrl;
+    this.modelUrl = options.modelUrl ?? defaultModelUrl();
   }
 
   private ensureWorker(): Worker {
@@ -79,12 +103,29 @@ export class SubjectMatteRunner {
       pending.reject(new MatteRunError(message.code, message.message));
       return;
     }
-    pending.resolve({
-      alpha: message.type === 'result' ? message.alpha : new Uint8Array(0),
-      inferMs: message.type === 'result' ? message.inferMs : 0,
-      createMs: message.createMs,
-      warmupMs: message.warmupMs,
-    });
+    pending.resolve(
+      message.type === 'result'
+        ? {
+            alpha: message.alpha,
+            width: message.width,
+            height: message.height,
+            lowAlpha: message.lowAlpha,
+            inferMs: message.inferMs,
+            refineMs: message.refineMs,
+            createMs: message.createMs,
+            warmupMs: message.warmupMs,
+          }
+        : {
+            alpha: new Uint8Array(0),
+            width: 0,
+            height: 0,
+            lowAlpha: new Uint8Array(0),
+            inferMs: 0,
+            refineMs: 0,
+            createMs: message.createMs,
+            warmupMs: message.warmupMs,
+          },
+    );
   }
 
   private send(
@@ -107,11 +148,21 @@ export class SubjectMatteRunner {
 
   /** Loads module + weights and builds the GPU session before the user asks. */
   prewarm(onProgress?: MatteProgressHandler): Promise<MatteRunResult> {
-    return this.serialize(() => this.send({ id: this.nextId++, type: 'init', ortUrl: this.ortUrl }, [], onProgress));
+    return this.serialize(() =>
+      this.send({ id: this.nextId++, type: 'init', ortUrl: this.ortUrl, modelUrl: this.modelUrl }, [], onProgress),
+    );
   }
 
-  /** Runs auto segmentation on the given image source (never leaves the device). */
-  segment(source: CanvasImageSource, onProgress?: MatteProgressHandler): Promise<MatteRunResult> {
+  /**
+   * Runs auto segmentation on the given image source (never leaves the device).
+   * The optional guide (editor preview canvas) drives edge-aware upsampling of
+   * the 512 model alpha to the working resolution.
+   */
+  segment(
+    source: CanvasImageSource,
+    onProgress?: MatteProgressHandler,
+    guide?: CanvasImageSource | null,
+  ): Promise<MatteRunResult> {
     return this.serialize(async () => {
       let bitmap: ImageBitmap;
       try {
@@ -119,8 +170,43 @@ export class SubjectMatteRunner {
       } catch (error) {
         throw new MatteRunError('runtime', `Could not read the image: ${(error as Error).message}`);
       }
-      return this.send({ id: this.nextId++, type: 'run', bitmap }, [bitmap], onProgress);
+      const guideSize = guide as { width?: number; height?: number } | null | undefined;
+      const width = guideSize?.width ?? 0;
+      const height = guideSize?.height ?? 0;
+      let guideBitmap: ImageBitmap | undefined;
+      if (guide && width > 0 && height > 0) {
+        try {
+          guideBitmap = await createImageBitmap(guide);
+        } catch {
+          guideBitmap = undefined;
+        }
+      }
+      const transfer: Transferable[] = [bitmap];
+      if (guideBitmap) transfer.push(guideBitmap);
+      return this.send(
+        {
+          id: this.nextId++,
+          type: 'run',
+          bitmap,
+          guideBitmap,
+          guideWidth: width,
+          guideHeight: height,
+          modelUrl: this.modelUrl,
+        },
+        transfer,
+        onProgress,
+      );
     });
+  }
+
+  /** Aborts an in-flight download/session build (e.g. the user cancels prewarm). */
+  cancel(): void {
+    this.worker?.terminate();
+    this.worker = null;
+    this.queue = Promise.resolve();
+    const error = new MatteRunError('runtime', 'Cancelled');
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
   }
 
   dispose(): void {

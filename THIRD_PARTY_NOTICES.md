@@ -645,16 +645,17 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### 5. BiRefNet_lite 512 ONNX (Subject Matting) — referenced at runtime, not bundled
+### 5. BiRefNet_lite 512 ONNX (Subject Matting) — model weights distributed with the app
 
 * **License**: MIT License
 * **Model**: `birefnet-lite-512-fp16` — BiRefNet_lite 512 px ONNX export, fp16 weights with fp32 IO
-* **Source**: https://huggingface.co/shozebDev/birefnet-lite-512-onnx (`onnx/model_fp16.onnx`, 98,451,949 bytes, SHA-256 `cdcc278ab17011c8507c83f368935527a7cde826dec4dff7f3dc6e18474f4a81`)
-* **Upstream**: https://github.com/ZhengPeng7/BiRefNet_lite (MIT)
+* **Pinned source**: https://huggingface.co/shozebDev/birefnet-lite-512-onnx at revision `a1ef059c89d8982b4b5f801915024d8e2d55ea87` (`onnx/model_fp16.onnx`, 98,451,949 bytes, SHA-256 `cdcc278ab17011c8507c83f368935527a7cde826dec4dff7f3dc6e18474f4a81`)
+* **Upstream**: https://huggingface.co/ZhengPeng7/BiRefNet_lite (MIT); export is transformers.js-oriented with a fixed 512×512 input and logits output
 * **License source**: model repository README (`license: mit`); upstream repository license metadata (`MIT`)
+* **Distributed copy**: `public/models/birefnet-lite-512-fp16.onnx` is served same-origin by the app (excluded from PWA precache; fetched only when the Lens Blur panel prewarms or Auto is first used)
 * **Runtime**: onnxruntime-web 1.31.1 (WebGPU EP), loaded lazily from a pinned jsDelivr URL on first auto-segmentation
 * **Privacy**: user pixels are processed only in a browser module worker; only the model weights are downloaded, never images
-* **Notice**: subject segmentation is opt-in (the "Auto subject" action). No weights or runtime files are bundled in this repository; the weights are fetched lazily on first use and cached locally (Cache Storage), verified by size and SHA-256 before use. This entry becomes a shipped notice only if the Step 1 matte feature is approved and merged.
+* **Notice**: subject segmentation is opt-in (the "Auto subject" action). The weight file is verified by size and SHA-256 before the inference session is created and cached locally in Cache Storage. This entry ships with the Step 1 matte feature.
 
 ### 6. onnxruntime-web 1.31.1 — referenced at runtime, not bundled
 

@@ -6,13 +6,24 @@ export const MATTE_SIZE = 512;
 
 /**
  * WO-HF-01 Step 1 segmentation model: BiRefNet_lite (MIT) ONNX export with a
- * fixed 512x512 input. Weights are fetched lazily at first auto-segmentation
- * use and verified against this SHA-256; pixels never leave the device.
+ * fixed 512x512 input. Weights are served same-origin from public/models (not
+ * precached, fetched only when the Lens Blur panel warms up) and verified
+ * against this SHA-256 before the session is created; pixels never leave the
+ * device.
+ *
+ * Upstream provenance, pinned revision a1ef059c... (2026-10-22): an ONNX
+ * export of ZhengPeng7/BiRefNet_lite for transformers.js with a squashed
+ * 512x512 input; the exporter reports fp16/fp32 outputs matching the PyTorch
+ * model within 3e-6, and the graph emits logits (sigmoid applied here).
  */
 export const SUBJECT_MATTE_MODEL = Object.freeze({
   id: 'birefnet-lite-512-fp16',
   source: 'https://huggingface.co/shozebDev/birefnet-lite-512-onnx',
-  url: 'https://huggingface.co/shozebDev/birefnet-lite-512-onnx/resolve/main/onnx/model_fp16.onnx',
+  revision: 'a1ef059c89d8982b4b5f801915024d8e2d55ea87',
+  /** Same-origin path, resolved against document.baseURI by the client. */
+  sameOrigin: 'models/birefnet-lite-512-fp16.onnx',
+  /** Pinned upstream URL, provenance only; the app fetches the same-origin copy. */
+  url: 'https://huggingface.co/shozebDev/birefnet-lite-512-onnx/resolve/a1ef059c89d8982b4b5f801915024d8e2d55ea87/onnx/model_fp16.onnx',
   upstream: 'https://huggingface.co/ZhengPeng7/BiRefNet_lite',
   license: 'MIT',
   licenseSource: 'https://huggingface.co/shozebDev/birefnet-lite-512-onnx (card: license: mit; upstream card: license: mit)',
@@ -81,15 +92,19 @@ export function strokeCoverage(masks: MaskData[] | null | undefined, size = MATT
  * Edge strength (0..1) of the composed alpha, used by the inspection overlay to
  * show hair/fur detail. Central difference on the 8-bit alpha.
  */
-export function matteEdgeStrength(alpha: Uint8Array, size = MATTE_SIZE): Float32Array {
-  const edges = new Float32Array(size * size);
-  for (let y = 0; y < size; y++) {
-    const row = y * size;
-    const up = (y > 0 ? y - 1 : y) * size;
-    const down = (y < size - 1 ? y + 1 : y) * size;
-    for (let x = 0; x < size; x++) {
+export function matteEdgeStrength(
+  alpha: Uint8Array,
+  width = MATTE_SIZE,
+  height = width,
+): Float32Array {
+  const edges = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    const up = (y > 0 ? y - 1 : y) * width;
+    const down = (y < height - 1 ? y + 1 : y) * width;
+    for (let x = 0; x < width; x++) {
       const left = x > 0 ? x - 1 : x;
-      const right = x < size - 1 ? x + 1 : x;
+      const right = x < width - 1 ? x + 1 : x;
       const dx = (alpha[row + right] - alpha[row + left]) / 255;
       const dy = (alpha[down + x] - alpha[up + x]) / 255;
       const magnitude = Math.sqrt(dx * dx + dy * dy);

@@ -31,6 +31,13 @@ describe('subject matte model metadata', () => {
     expect(SUBJECT_MATTE_MODEL.inputSize).toBe(MATTE_SIZE);
     expect(SUBJECT_MATTE_MODEL.logits).toBe(true);
   });
+
+  it('serves the verified bytes same-origin from a pinned revision', () => {
+    expect(SUBJECT_MATTE_MODEL.sameOrigin).toBe('models/birefnet-lite-512-fp16.onnx');
+    expect(SUBJECT_MATTE_MODEL.revision).toMatch(/^[0-9a-f]{40}$/);
+    expect(SUBJECT_MATTE_MODEL.url).toContain(SUBJECT_MATTE_MODEL.revision);
+    expect(SUBJECT_MATTE_MODEL.url).not.toContain('/resolve/main/');
+  });
 });
 
 describe('alphaFromLogits', () => {

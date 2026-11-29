@@ -2,116 +2,147 @@
 
 - 담당: Q02 Optical/Local Engineer
 - 브랜치: `feature/hf-01-matting` (base `bd26f4b`)
-- 범위: **Step 1만** — 자동 피사체 분할(8비트 소프트 알파) + 알파 검사(100%/400%) + 실패 상태.
+- 범위: **Step 1만** — 자동 피사체 분할(8비트 소프트 알파·에지 인식 고해상도 보정) + 알파 검사(100%/400%) + 실패 상태.
   PSF/보케 연결, radial 기본값 제거, 프리뷰/익스포트 parity는 이번 단계에서 **건드리지 않았다**.
   `lensBlur` 플래너/렌더러/계약 파일은 수정하지 않았다.
 - 상태: Draft 제출 (main/beta 병합·배포 없음)
 
-## 1. 모델 결정 메모 (재확인)
+## 1. 모델 결정 메모 (Q00 승인 반영)
 
 | 항목 | 값 |
 |------|-----|
 | 모델 | `birefnet-lite-512-fp16` — BiRefNet_lite 512px ONNX export (fp16 가중치, fp32 IO) |
-| 출처 | https://huggingface.co/shozebDev/birefnet-lite-512-onnx `onnx/model_fp16.onnx` |
-| 업스트림 | https://github.com/ZhengPeng7/BiRefNet_lite |
-| 라이선스 | MIT (모델 저장소 README `license: mit`, 업스트림 MIT) — 상업용 허용 |
+| 업스트림 | https://huggingface.co/ZhengPeng7/BiRefNet_lite (MIT) |
+| 핀 리비전 | `shozebDev/birefnet-lite-512-onnx@a1ef059c89d8982b4b5f801915024d8e2d55ea87` (2026-10-22) |
+| 익스포트 근거 | transformers.js용 ONNX export, 512×512 고정 입력, fp16/fp32 출력이 PyTorch 대비 ≤3e-6, 그래프는 logits 출력 |
+| 라이선스 | MIT (모델 카드·업스트림 모두 `license: mit`) — 상업용 허용, `THIRD_PARTY_NOTICES.md` 등재 |
 | 가중치 크기 / SHA-256 | 98,451,949 B / `cdcc278ab17011c8507c83f368935527a7cde826dec4dff7f3dc6e18474f4a81` |
-| 런타임 | onnxruntime-web 1.31.1 (WebGPU EP), `https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs`에서 지연 로드 |
-| 양자화 | fp16 가중치 / fp32 입출력, 512×512 입력, ImageNet 정규화, logits→sigmoid |
-| 캐시 | Cache Storage 키 `subject-matte-<sha 앞 12자>`, 크기+SHA-256 검증 통과분만 사용 |
+| 호스팅 | **same-origin**: `public/models/birefnet-lite-512-fp16.onnx` (GitHub 100 MiB 한도 내, Pages가 그대로 서빙) |
+| 런타임 | onnxruntime-web 1.31.1 (WebGPU EP), `https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.mjs`에서 지연 로드(버전 고정 URL) |
+| 양자화 | fp16 가중치 / fp32 입출력, 512×512 입력(비율 무시 스쿼시), ImageNet 정규화, logits→sigmoid |
+| 캐시 | Cache Storage 키 `subject-matte-<sha 앞 12자>` + URL#sha, 크기+SHA-256 검증 통과분만 사용 |
+
+- 가중치는 부팅/프리캐시에 포함되지 않는다. VitePWA `workbox.globIgnores`에 `models/**`를 추가했고, 산출물
+  프리캐시 매니페스트에 가중치가 들어가지 않는 것을 확인했다. 요청은 렌즈 블러 패널 프리웜(또는 최초 Auto)에서만 발생한다.
+- 세션 생성 전에 항상 `crypto.subtle` SHA-256을 다시 검증하며, 불일치 시 integrity 실패로 중단한다.
+- 원본 HF URL은 문서/고지용 핀 리비전 URL로만 보관하고, 앱은 same-origin 복사본만 가져온다(무핀 URL fetch 없음).
 
 RMBG-1.4/2.0, MODNet(인물 전용 + 비상업) 등은 라이선스/범위 사유로 제외했다.
 
-**프라이버시**: 추론은 브라우저 모듈 워커에서만 수행한다. 네트워크로 나가는 것은 모델 가중치 다운로드뿐이며
-사용자 픽셀은 업로드되지 않는다. 앱 부팅 시 새 요청은 없다 — 모델/런타임은 "Auto subject" 최초 사용 시에만
-불러오고, 이후 로컬 캐시로 재사용한다.
+**프라이버시**: 추론은 브라우저 모듈 워커에서만 수행하며 사용자 픽셀은 업로드되지 않는다.
 
-## 2. 측정 (이 머신: Apple Silicon, Chromium + Metal WebGPU)
+## 2. 프리웜 UX (Q00 승인안)
 
-측정 방법: 실제 앱(dev server)에서 UI "Auto subject" 클릭 → 상태 `Ready`까지 wall clock. 추론 시간은 워커가
-보고한 `inferMs`(세션 run만). 콜드 측정은 새 브라우저 컨텍스트(= Cache Storage 비어 있음) 사용.
+- 렌즈 블러 패널이 **사용자에게 처음 보이게 되는 순간**(데스크톱: 패널 표시 / 모바일: 시트에서 해당 섹션이
+  뷰포트에 들어옴) `IntersectionObserver`가 발동하고, `requestIdleCallback(timeout 1500)`로 가중치 fetch +
+  SHA 검증 + GPU 세션 생성 + 워밍업을 시작한다. 부팅 시에는 GPU probe조차 하지 않는다.
+- `navigator.gpu.requestAdapter()` probe는 패널이 보인 뒤에만 수행한다. 어댑터가 없으면 모델 요청 0건 상태로
+  `Auto subject needs WebGPU here. Paint the subject manually.` 메시지를 표시하고 Auto를 비활성화하며 기존 수동
+  브러시 경로는 그대로 유지한다(E2E로 메시지·비활성·모델 요청 0건 검증).
+- 로딩 중 표시: `Preparing model N%` + 진행 바, 1회성 크기 고지(`~94 MB` 다운로드/기기 캐시, OK로 닫으면
+  localStorage에 기억), **Cancel** 버튼(워커 terminate, 부분 다운로드 폐기). 준비 전까지 Auto 비활성.
+- 패널을 열지 않으면 모델 요청은 발생하지 않는다(모바일에서 패널 열기 전 모델 요청 0건 실측).
 
-| 단계 | 데스크톱 1440×900 | 모바일 390×844 (Pixel 7 에뮬레이션) |
+## 3. 알파 고해상도 보정 (Q00 필수 추가)
+
+- 모델 출력 512² 8비트 알파를 **조인트 바이리랄 업샘플링**(3×3 탭, 컬러 LUT + 공간 가우시안)으로 편집기
+  작업 해상도(프리뷰, 긴 변 ≤2048)까지 보정한다. 가이드는 프리뷰 RGBA, 저해상 가이드는 모델 입력과 동일한
+  스쿼시 512 매핑이라 색 정합이 맞는다. 단순 bilinear와 달리 색 경계를 넘나드는 알파를 섞지 않아 머리카락/
+  털 경계가 4작업픽셀 폭으로 번지지 않는다.
+- 구현: `src/engine/optical/matteRefine.ts` (순수 함수, 워커에서 실행). 내부 평탄 영역은 9탭 값이 동일하면
+  즉시 확정하는 고속 경로. 출력은 8비트 정수이며 동일 입력에 대해 결정적이다.
+- 실측 보정 비용: 1024px 프리뷰 기준 **0.03–0.07 s**(12장), 1200×900 기준 0.06 s — 추론(2.4–2.6 s) 대비 무시 가능.
+- 단위 테스트: `tests/matte-refine.test.ts` — 가이드 경계에서 bilinear(중간값 60–220)와 달리 refined는 경계 1픽셀
+  안에서 0→255로 붙고, 중간값 픽셀 수가 bilinear보다 적음 / 평탄 영역 보존 / 8비트·크기 / 결정성 / 버퍼 검증.
+- 400% 검사는 인스펙터 캔버스가 작업 해상도 알파를 그대로 그린다(캡션 `W×H refined alpha · 512² model matte`).
+  익스포트 패리티(원본 24MP 타일 보정)는 Step 1 범위 밖이며 후속 단계 과제로 남긴다.
+
+## 4. 측정 (Apple Silicon, Chromium + Metal WebGPU, 실제 앱 dev server)
+
+측정 스크립트: `.private/q02-verify/prewarm-timing.mjs` (데스크톱/모바일을 별도 브라우저 프로세스로 실행 — ORT
+WebGPU 세션 2개 동시 상주 시 서로 절반 속도가 되는 간섭 회피).
+
+| 구간 | 데스크톱 1440×900 | 모바일 390×844 (Pixel 7 에뮬레이션) |
 |------|------------------|-------------------------------------|
-| 최초 클릭 (가중치 다운로드+검증+세션생성+워밍업+추론) | 14.49 s | 13.98 s |
-| 가중치 캐시 후 첫 클릭 (세션생성+워밍업+추론) | **9.39 s** | **9.42 s** |
-| 워밍 클릭→Ready (세션 유지) | 2.91 s | 2.90 s |
-| 추론만 (12장 세트, 워밍) | 2.33–2.66 s | 2.35–2.48 s |
+| 부팅 시 모델 요청 | 0건 | 0건 (패널 열기 전에도 0건) |
+| 패널 열림 → `Model ready` (로컬 same-origin, 콜드 캐시) | 7.92 s | 7.67 s |
+| 패널 열림 → `Model ready` (가중치 캐시) | 7.14 s | 7.25 s |
+| **Auto 클릭 → 알파 Ready** (프리웜 완료 후) | **2.62 s** | **2.67 s** |
+| 추론만 | 2.51 s | 2.61 s |
+| 알파 보정(refine)만 | 0.06 s | 0.06 s |
 
-예산 판정:
+- 위 콜드 수치는 **로컬 dev server** 기준이라 98 MB 전송이 사실상 무료다. Pages 첫 실행은 네트워크 전송이
+  더해지며 Q00 지침대로 **첫 실행 한정** 추정치로만 표기한다: 데스크톱 ≈10 s, 모바일 12–25 s **(ESTIMATE,
+  실기기 미검증)**. 캐시 이후에는 위 표 값이 상한이다.
+- 프리웜 도입으로 "캐시 후 첫 자동 분할 ≤3 s" 예산이 **PASS(2.62 s)**로 바뀌었다(직전 제출은 9.4 s FAIL —
+  세션 생성+워밍업이 클릭 경로에 있었음).
+- 동일 입력 → 동일 출력: 1200×900 refined 알파 SHA-256 접두 `626351fc6b2c5651`이 재생성 간 동일(E2E 재생성
+  비교도 통과). 8비트 정수 출력 유지.
+- 힙: 렌더러 JS 힙 증가 ≤약 20 MB(CDP), ORT 세션 자체는 주 스레드 프로토타입 측정 112.1 MB. 보정은 가이드
+  프리뷰 + 출력 알파(작업 해상도 1~4 MB급)만 추가한다. 모바일 실기기 힙은 여전히 **미검증**.
 
-| 예산 | 결과 |
-|------|------|
-| 캐시 후 첫 자동 분할 ≤3 s (데스크톱) | **FAIL 9.4 s** — `createMs 4.6 s + warmup 2.2 s`가 지배. 워밍 클릭은 2.9 s로 PASS |
-| 모바일 ≤8 s | **FAIL 9.4 s**(에뮬레이션) — 동일 원인 |
-| 피크 추가 힙 ≤200 MB (데스크톱) | PASS 추정 — 앱 렌더러 JS 힙 증가 ≤약 20 MB(CDP), ORT 세션 자체는 주 스레드 프로토타입에서 JS 힙 112.1 MB(기준 2.2 MB, +110 MB) 측정 |
-| 피크 추가 힙 ≤150 MB (모바일) | **미검증** — 실기기 측정 필요(에뮬레이션 수치만 존재) |
-| 동일 입력 → 동일 출력 | PASS — 알파 SHA-256 접두 `f81c9b8e7b202bc6`가 세션/반복 간 동일, E2E 재생성 비교 통과 |
-
-> `matte-timing`(패널 우측 "2.4 s · 94 MB")의 94 MB는 **모델 가중치 크기**(98,451,949 B)이지 힙이 아니다.
-> 워커 힙/GPU 메모리는 CDP page metrics에 노출되지 않아, 위 힙 수치는 렌더러 힙과 프로토타입 측정값을 병기했다.
-
-예산 미달 원인은 모델 추론이 아니라 매 페이지 로드 후 GPU 세션 재생성(4.6 s)+워밍업(2.2 s)이다.
-`PREWARM_ON_PANEL_OPEN` 플래그(현재 `false`, Q00 판정 대기)를 켜면 패널을 여는 동안 세션을 만들어
-첫 클릭을 ≈3 s로 맞출 수 있다. Q00 판정 전에는 문자 그대로의 lazy 정책을 유지한다.
-
-## 3. 품질 세트 (12장, 실제 UI 경유)
+## 5. 품질 세트 (12장, 실제 UI 경유)
 
 ImageGen으로 만든 실사풍 테스트 사진 12장(인물 머리카락 4 / 털 동물 4 / 복잡한 윤곽 물체 4). 각 장을 실제 앱에
-로드해 UI "Auto subject"로 분할하고, 전해상도 누끼 PNG와 알파 100%/400%/에지 400% 스크린샷을 저장했다.
+로드해 프리웜 후 UI "Auto subject"로 분할하고, 전해상도 누끼 PNG와 알파 100%/400%/에지 400% 스크린샷을 저장했다.
 
-| # | 파일 | 분류 | 소프트 에지 | 워밍 추론 | 판정 |
-|---|------|------|------------|-----------|------|
-| 1 | qa-hair-01 | 인물(바람에 날리는 금발) | 9.5% | 2.41 s | 사용 가능 — 잔머리 스트랜드 보존 |
-| 2 | qa-hair-02 | 인물(아프로/수염) | 9.8% | 2.48 s | 사용 가능 |
-| 3 | qa-hair-03 | 인물(긴 흑발) | 4.9% | 2.38 s | 사용 가능 |
-| 4 | qa-hair-04 | 인물(앞머리) | 3.4% | 2.33 s | 사용 가능 |
-| 5 | qa-fur-01 | 고양이(긴 털) | 6.4% | 2.65 s | 교정 ≤2획 — 배경 천 조각이 유령으로 남음(지우기) |
-| 6 | qa-fur-02 | 개(곱슬 털) | 4.5% | 2.50 s | 사용 가능 |
-| 7 | qa-fur-03 | 개(흰 털) | 5.3% | 2.62 s | 사용 가능 |
-| 8 | qa-fur-04 | 토끼 | 3.3% | 2.55 s | 사용 가능 |
-| 9 | qa-obj-01 | 자전거(스포크/프레임) | 9.1% | 2.66 s | 사용 가능 |
-| 10 | qa-obj-02 | 화분 식물(잎 윤곽) | 0.0% | 2.43 s | **실패** — 알파 전체 0(빈 결과). 수동 페인트 폴백 |
-| 11 | qa-obj-03 | 마른 꽃(가는 줄기) | 7.9% | 2.50 s | 사용 가능 |
-| 12 | qa-obj-04 | 의자(가는 다리) | 5.3% | 2.49 s | 교정 ≤2획 — 뒤쪽 다리 하단 유실(추가) |
+| # | 파일 | 분류 | 소프트 에지 | 추론·보정 | 작업 해상도 | 판정 |
+|---|------|------|------------|----------|------------|------|
+| 1 | person-hair-01 | 인물(바람에 날리는 금발) | 9.8% | 2.56 s · 0.07 s | 1024×1280 | 사용 가능 — 잔머리 스트랜드 보존 |
+| 2 | person-hair-02 | 인물(아프로/수염) | 10.0% | 2.41 s · 0.07 s | 1024×1280 | 사용 가능 |
+| 3 | person-hair-03 | 인물(긴 흑발) | 5.2% | 2.43 s · 0.06 s | 1024×1280 | 사용 가능 |
+| 4 | person-hair-04 | 인물(앞머리) | 3.7% | 2.57 s · 0.06 s | 1024×1280 | 사용 가능 |
+| 5 | fur-animal-01 | 고양이(긴 털) | 6.6% | 2.49 s · 0.05 s | 1024×1024 | 교정 ≤2획 — 배경 천 조각이 유령으로 남음(지우기) |
+| 6 | fur-animal-02 | 개(곱슬 털) | 4.7% | 2.45 s · 0.04 s | 1024×1024 | 사용 가능 |
+| 7 | fur-animal-03 | 개(흰 털) | 5.6% | 2.49 s · 0.04 s | 1024×1024 | 사용 가능 |
+| 8 | fur-animal-04 | 토끼 | 3.7% | 2.53 s · 0.04 s | 1024×1024 | 사용 가능 |
+| 9 | object-01 | 자전거(스포크/프레임) | 10.3% | 2.55 s · 0.03 s | 1024×768 | 사용 가능 |
+| 10 | object-02 | 화분 식물(잎 윤곽) | 0.0% | 2.55 s · 0.03 s | 1024×768 | **실패** — 알파 전체 0(빈 결과). 수동 페인트 폴백 |
+| 11 | object-03 | 마른 꽃(가는 줄기) | 8.7% | 2.44 s · 0.03 s | 1024×768 | 사용 가능 |
+| 12 | object-04 | 의자(가는 다리) | 6.1% | 2.54 s · 0.03 s | 1024×768 | 교정 ≤2획 — 뒤쪽 다리 하단 유실(추가) |
 
-집계: **사용 가능 9/12 (목표 ≥8 충족)**, 2획 이내 교정 2장, 실패 1장(qa-obj-02).
+집계: **사용 가능 9/12 (목표 ≥8 충족)**, 2획 이내 교정 2장, 실패 1장(object-02).
 
 증거 경로 — **실제 앱 원본 PNG 캡처**(리사이즈/보정/메타스트립 없음), 카테고리-케이스 이름:
 
 - `docs/phase1/qa-evidence/hf01/<category>-<NN>-1440.png` — 데스크톱 1440×900 앱 화면
-- `docs/phase1/qa-evidence/hf01/<category>-<NN>-390.png` — 모바일 390×844 앱 화면(패널 열림)
-- `docs/phase1/qa-evidence/hf01/<category>-<NN>-cutout.png` — 원본 해상도 누끼(투명 PNG)
+- `docs/phase1/qa-evidence/hf01/<category>-<NN>-390.png` — 모바일 390×844 앱 화면(시트 열림)
+- `docs/phase1/qa-evidence/hf01/<category>-<NN>-cutout.png` — 원본 해상도 누끼(투명 PNG, refined 알파 업스케일)
 - `docs/phase1/qa-evidence/hf01/<category>-<NN>-cutout-100.png` — 체커보드 위 누끼 100%
 - `docs/phase1/qa-evidence/hf01/<category>-<NN>-edges-100.png` / `-edges-400.png` — 소프트 에지 오버레이 100%/400%
-- `docs/phase1/qa-evidence/hf01/interim/` — PO 조기 검수용 2케이스 배치(커밋 5d2b389)
+- `docs/phase1/qa-evidence/hf01/interim/` — PO 조기 검수용 2케이스 배치(refined 알파로 재캡처)
 - `docs/phase1/hf-01-matte/quality-meta.json` — 위 표의 원시 측정값
 
-카테고리 이름 매핑: `qa-hair-0N` → `person-hair-0N`, `qa-fur-0N` → `fur-animal-0N`, `qa-obj-0N` → `object-0N`.
-400% 캡처는 인스펙터가 소프트 에지 중심으로 자동 스크롤한 상태를 그대로 저장한다.
+400% 캡처는 인스펙터가 **refined 알파의 소프트 에지 무게중심**으로 자동 스크롤한 상태를 그대로 저장한다.
 
-## 4. 게이트
+## 6. 게이트
 
 - `npx tsc --noEmit` → 0
-- 신규 유닛: `tests/subject-matte.test.ts`(11) + `tests/matte-model.test.ts`(8) + `tests/matte-inference.test.ts`(5) = 24 PASS
-- E2E: `tests/e2e/lens-matte-app.spec.ts`
-  - `chromium-webgpu`(1440×900) PASS, `mobile-chromium-webgpu`(390×844) PASS — 최초 로드+자동 분할+알파 검사+재생성 결정성+Clear
-  - 기본 `chromium` 프로젝트(WebGPU 없음)에서는 `WebGPU unavailable` 사유로 skip — 가짜 통과 없음
-  - WebGPU 프로젝트는 `playwright.config.ts`에 추가만 했다(기존 프로젝트 동작 불변)
+- 유닛 29 PASS: `tests/subject-matte.test.ts`(12) + `tests/matte-refine.test.ts`(4) + `tests/matte-model.test.ts`(8)
+  + `tests/matte-inference.test.ts`(5)
+- E2E:
+  - `tests/e2e/lens-matte-app.spec.ts` — `chromium-webgpu`(1440×900) PASS, `mobile-chromium-webgpu`(390×844) PASS.
+    프리웜 대기 → Auto → refined 알파(>512×512) 검사 → 100/400/에지 → 재생성 SHA 동일 → Clear.
+  - `tests/e2e/lens-matte-fallback.spec.ts` — 기본 `chromium`(WebGPU 없음) PASS: 명확한 수동 경로 메시지,
+    Auto 비활성, 크기 고지/Cancel 미표시, 모델 요청 0건, Paint subject 활성. WebGPU가 있는 프로젝트에서는 skip.
+  - 기존 프로젝트 설정은 변경하지 않고 WebGPU 프로젝트만 추가했다.
 - 실행: `E2E_PORT=5273 PW_REUSE_SERVER=1 PW_PROJECT=chromium-webgpu,mobile-chromium-webgpu npx playwright test tests/e2e/lens-matte-app.spec.ts`
 
-## 5. 이번 단계에서 하지 않은 것 / Q01 요청
+## 7. 이번 단계에서 하지 않은 것 / Q01 요청
 
-1. **수동 add/subtract 교정 UI 미구현** — 엔진 합성(`composeMatteAlpha(base, add, erase)`)과
-   `maskUiStore` 상태(matting/refine)는 준비됐지만, 실제 브러시 입력은 Q01 소유 파일 배선이 필요하다:
+1. **수동 add/subtract 교정 UI 미구현** — 엔진 합성(`composeMatteAlpha(base, add, erase)`)과 `maskUiStore`
+   상태(matting/refine, refined 알파 + `matteLowAlpha` 512 베이스 보관)는 준비됐지만, 실제 브러시 입력은 Q01
+   소유 파일 배선이 필요하다:
    - 계약 v11(제안): `LensBlurState`에 선택 필드 `matteAdd?: MaskData[] | null`, `matteErase?: MaskData[] | null`
      추가 + normalize/validate. 플래너는 이 필드를 무시해야 한다.
-   - `Viewport.tsx:838-855`의 `LensBlurOverlay`에 `matteAdd/matteErase` + 콜백을 전달해 기존 Focus/Defocus/Eraser
+   - `Viewport.tsx`의 `LensBlurOverlay`에 `matteAdd/matteErase` + 콜백을 전달해 기존 Focus/Defocus/Eraser
      브러시 모델을 재사용. 스트로크당 undo 1엔트리는 editorStore 히스토리 배선 필요.
-   - 자동 결과는 베이스 레이어(스토어 보관, 영속화하지 않음), 합성 알파 = clamp(auto + added − erased).
+   - 수동 스트로크 합성은 `matteLowAlpha`(512)에서 수행하고 refined 단계를 재적용하는 경로로 연결한다.
 2. **PSF/보케 연결 없음** — radial 기본값/플래너/렌더러 그대로.
-3. **onnxruntime-web 로딩 정책** — 현재 핀 고정 jsDelivr CDN에서 지연 로드(부팅 요청 불변). 의존성 추가 또는
-   로컬 벤더링 여부는 Q01/Q00 승인 사항. 오프라인 동작은 미지원(캐시 후 가중치는 로컬).
-4. **실기기 성능** — 모바일 수치는 390 뷰포트 에뮬레이션이다. 실제 폰 GPU에서 예산 재측정이 필요하다.
-5. qa-obj-02(실내 화분) 실패 케이스는 모델 한계로 남긴다. 실패 시 UI는 명확한 실패 상태를 보여주고 수동 페인트를
+3. **onnxruntime-web 로딩 정책** — 핀 고정 jsDelivr CDN에서 지연 로드(부팅 요청 불변). 로컬 벤더링 여부는
+   Q01/Q00 승인 사항. 오프라인 동작은 미지원(캐시 후 가중치/모델은 로컬).
+4. **실기기 성능·힙** — 모바일 수치는 390 뷰포트 에뮬레이션이다. 첫 실행 네트워크 포함 실기기 재측정이 필요하다.
+5. **익스포트 해상도 보정** — refined 알파는 편집기 작업 해상도(≤2048) 기준이다. 원본 24MP 익스포트용
+   타일/멀티스케일 보정은 프리뷰/익스포트 parity 단계 과제다.
+6. object-02(실내 화분) 실패 케이스는 모델 한계로 남긴다. 실패 시 UI는 명확한 실패 상태를 보이고 수동 페인트를
    폴백으로 안내한다.

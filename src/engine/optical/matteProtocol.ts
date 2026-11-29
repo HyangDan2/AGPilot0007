@@ -1,4 +1,11 @@
-export type MatteWorkerPhase = 'module' | 'download' | 'verify' | 'create' | 'warmup' | 'infer';
+export type MatteWorkerPhase =
+  | 'module'
+  | 'download'
+  | 'verify'
+  | 'create'
+  | 'warmup'
+  | 'infer'
+  | 'refine';
 
 export interface MatteWorkerProgress {
   phase: MatteWorkerPhase;
@@ -7,8 +14,17 @@ export interface MatteWorkerProgress {
 }
 
 export type MatteWorkerRequest =
-  | { id: number; type: 'init'; ortUrl?: string }
-  | { id: number; type: 'run'; bitmap: ImageBitmap }
+  | { id: number; type: 'init'; ortUrl?: string; modelUrl?: string }
+  | {
+      id: number;
+      type: 'run';
+      bitmap: ImageBitmap;
+      /** Editor working-resolution guide used for edge-aware alpha refinement. */
+      guideBitmap?: ImageBitmap;
+      guideWidth?: number;
+      guideHeight?: number;
+      modelUrl?: string;
+    }
   | { id: number; type: 'dispose' };
 
 export type MatteWorkerResponse =
@@ -17,8 +33,14 @@ export type MatteWorkerResponse =
   | {
       id: number;
       type: 'result';
+      /** Refined alpha at width x height (working resolution). */
       alpha: Uint8Array;
+      width: number;
+      height: number;
+      /** The raw 512 model alpha, kept for refinement recomposition. */
+      lowAlpha: Uint8Array;
       inferMs: number;
+      refineMs: number;
       createMs: number;
       warmupMs: number;
     }

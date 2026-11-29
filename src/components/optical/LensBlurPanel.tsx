@@ -30,12 +30,36 @@ const chipClass =
 const percent = (value: number): string => `${Math.round(value * 100)}%`;
 
 /**
- * WO-HF-01: load the model + build the GPU session when the panel opens
- * (user-initiated, still no boot request) so the first "Auto subject" click is
- * warm. Pending Q00 ruling on the cold-start budget this can be flipped off;
- * Auto subject always lazily initializes on click either way.
+ * WO-HF-01 (Q00-approved): when the Lens Blur panel first becomes visible the
+ * weights download and the WebGPU session warm up in idle time, so the first
+ * "Auto subject" click is warm. User-initiated only — never at boot, never if
+ * the panel stays unopened — and cancellable from the panel.
  */
-const PREWARM_ON_PANEL_OPEN = false;
+const MATTE_NOTICE_KEY = 'agpilot0007.matte.notice.v1';
+const MATTE_NOTICE_TEXT = `First use downloads the ~${Math.round(SUBJECT_MATTE_MODEL.bytes / (1024 * 1024))} MB model once and caches it on this device.`;
+
+type WebGpuState = 'unknown' | 'ready' | 'unavailable';
+
+const probeWebGpu = (): Promise<boolean> => {
+  const gpu = (navigator as { gpu?: { requestAdapter(): Promise<unknown> } }).gpu;
+  if (!gpu) return Promise.resolve(false);
+  try {
+    return gpu.requestAdapter().then(
+      (adapter) => Boolean(adapter),
+      () => false,
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+};
+
+const readNoticeDismissed = (): boolean => {
+  try {
+    return window.localStorage.getItem(MATTE_NOTICE_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
 
 const BOKEH_PRESETS: { value: 'circular' | '5' | '6' | '7' | '8' | '9'; label: string; blades: number }[] = [
   { value: 'circular', label: 'Circular', blades: 9 },
@@ -79,6 +103,8 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const matteError = useMaskUiStore((store) => store.matteError);
   const matteFailure = useMaskUiStore((store) => store.matteFailure);
   const matteAlpha = useMaskUiStore((store) => store.matteAlpha);
+  const matteWidth = useMaskUiStore((store) => store.matteWidth);
+  const matteHeight = useMaskUiStore((store) => store.matteHeight);
   const matteVersion = useMaskUiStore((store) => store.matteVersion);
   const matteZoom = useMaskUiStore((store) => store.matteZoom);
   const matteView = useMaskUiStore((store) => store.matteView);
@@ -90,26 +116,90 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const clearMatte = useMaskUiStore((store) => store.clearMatte);
   const setMatteZoom = useMaskUiStore((store) => store.setMatteZoom);
   const setMatteView = useMaskUiStore((store) => store.setMatteView);
-  const [matteTimings, setMatteTimings] = useState<{ inferMs: number; createMs: number } | null>(null);
+  const [matteTimings, setMatteTimings] = useState<{ inferMs: number; refineMs: number; createMs: number } | null>(null);
   const [prewarmState, setPrewarmState] = useState<'idle' | 'warming' | 'ready'>('idle');
+  const [prewarmProgress, setPrewarmProgress] = useState<number | null>(null);
+  const [gpuState, setGpuState] = useState<WebGpuState>('unknown');
+  const [visible, setVisible] = useState(false);
+  const [noticeDismissed, setNoticeDismissed] = useState(readNoticeDismissed);
   const prewarmStarted = useRef(false);
-  const webgpuAvailable = typeof navigator !== 'undefined' && Boolean((navigator as { gpu?: unknown }).gpu);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!PREWARM_ON_PANEL_OPEN || !webgpuAvailable || !image || prewarmStarted.current) return;
+    const node = panelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setVisible(true);
+      },
+      { threshold: 0.05 },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  // Adapter probe only after the panel is visible: no GPU work at boot.
+  useEffect(() => {
+    if (!visible || gpuState !== 'unknown') return;
+    let cancelled = false;
+    void probeWebGpu().then((ok) => {
+      if (!cancelled) setGpuState(ok ? 'ready' : 'unavailable');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, gpuState]);
+
+  // User-initiated idle prewarm: fetch + session create + warmup off the click path.
+  useEffect(() => {
+    if (!visible || !image || gpuState !== 'ready' || prewarmStarted.current) return;
     prewarmStarted.current = true;
     setPrewarmState('warming');
-    getSubjectMatteRunner()
-      .prewarm()
-      .then(() => setPrewarmState('ready'))
-      .catch((error: unknown) => {
-        prewarmStarted.current = false;
-        setPrewarmState('idle');
-        if (error instanceof MatteRunError && error.code === 'unsupported') {
-          setMatteFailure('unsupported', error.message);
-        }
-      });
-  }, [image, webgpuAvailable, setMatteFailure]);
+    setPrewarmProgress(0);
+    let started = false;
+    const start = () => {
+      if (started) return;
+      started = true;
+      getSubjectMatteRunner()
+        .prewarm((progress) => {
+          if (progress.phase === 'download' && progress.total) {
+            setPrewarmProgress(Math.min(1, (progress.loaded ?? 0) / progress.total));
+          } else if (progress.phase !== 'module') {
+            setPrewarmProgress(1);
+          }
+        })
+        .then(() => {
+          setPrewarmState('ready');
+          setPrewarmProgress(null);
+        })
+        .catch((error: unknown) => {
+          prewarmStarted.current = false;
+          setPrewarmState('idle');
+          setPrewarmProgress(null);
+          if (error instanceof MatteRunError && error.message !== 'Cancelled') {
+            setMatteFailure(error.code, error.message);
+          }
+        });
+    };
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    let idleHandle: number | null = null;
+    let timeoutHandle: number | null = null;
+    if (idleWindow.requestIdleCallback) {
+      idleHandle = idleWindow.requestIdleCallback(start, { timeout: 1500 });
+    } else {
+      timeoutHandle = window.setTimeout(start, 200);
+    }
+    return () => {
+      if (idleHandle != null) idleWindow.cancelIdleCallback?.(idleHandle);
+      if (timeoutHandle != null) window.clearTimeout(timeoutHandle);
+    };
+  }, [visible, image, gpuState, setMatteFailure]);
 
   useEffect(() => {
     if (!matteAlpha) return;
@@ -118,10 +208,29 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image?.sourceUrl]);
 
-  const softRatio = useMemo(() => (matteAlpha ? softEdgeRatio(matteAlpha) : 0), [matteAlpha, matteVersion]);
+  const softRatio = useMemo(
+    () => (matteAlpha ? softEdgeRatio(matteAlpha) : 0),
+    [matteAlpha, matteVersion],
+  );
+
+  const cancelPrewarm = useCallback(() => {
+    getSubjectMatteRunner().cancel();
+    prewarmStarted.current = false;
+    setPrewarmState('idle');
+    setPrewarmProgress(null);
+  }, []);
+
+  const dismissNotice = useCallback(() => {
+    setNoticeDismissed(true);
+    try {
+      window.localStorage.setItem(MATTE_NOTICE_KEY, '1');
+    } catch {
+      // Private mode: the notice simply reappears next session.
+    }
+  }, []);
 
   const runAutoSubject = useCallback(() => {
-    if (!image || disabled) return;
+    if (!image || disabled || gpuState !== 'ready') return;
     beginMatte();
     let phaseShown = false;
     const onProgress = (progress: MatteWorkerProgress) => {
@@ -135,18 +244,33 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
       }
     };
     getSubjectMatteRunner()
-      .segment(image.originalElement, onProgress)
+      .segment(image.originalElement, onProgress, image.previewCanvas)
       .then((result) => {
-        setMatteAlpha(result.alpha);
-        setMatteTimings({ inferMs: result.inferMs, createMs: result.createMs });
+        setMatteAlpha(result.alpha, {
+          width: result.width,
+          height: result.height,
+          lowAlpha: result.lowAlpha,
+        });
+        setMatteTimings({ inferMs: result.inferMs, refineMs: result.refineMs, createMs: result.createMs });
+        setPrewarmState('ready');
       })
       .catch((error: unknown) => {
         const code = error instanceof MatteRunError ? error.code : 'runtime';
         setMatteFailure(code, (error as Error).message);
       });
-  }, [image, disabled, beginMatte, setMatteProgress, setMatteRunning, setMatteAlpha, setMatteFailure]);
+  }, [
+    image,
+    disabled,
+    gpuState,
+    beginMatte,
+    setMatteProgress,
+    setMatteRunning,
+    setMatteAlpha,
+    setMatteFailure,
+  ]);
 
   const matteFailureText = (() => {
+    if (gpuState === 'unavailable') return 'Auto subject needs WebGPU here. Paint the subject manually.';
     switch (matteFailure) {
       case 'network':
         return 'Model download failed. Check the connection and retry.';
@@ -168,8 +292,11 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     if (matteStatus === 'running') return 'Analyzing subject…';
     if (matteStatus === 'ready') return `Ready · ${(softRatio * 100).toFixed(1)}% soft edge`;
     if (matteStatus === 'error') return 'Failed';
-    if (!webgpuAvailable) return 'WebGPU unavailable';
-    if (prewarmState === 'warming') return 'Preparing model…';
+    if (gpuState === 'unavailable') return 'WebGPU unavailable';
+    if (gpuState === 'unknown') return 'Checking WebGPU…';
+    if (prewarmState === 'warming') {
+      return prewarmProgress != null ? `Preparing model ${Math.round(prewarmProgress * 100)}%` : 'Preparing model…';
+    }
     if (prewarmState === 'ready') return 'Model ready';
     return 'Not generated';
   })();
@@ -217,7 +344,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   };
 
   return (
-    <div className={`flex flex-col gap-3 p-3 ${className}`} data-testid="lens-blur-panel">
+    <div ref={panelRef} className={`flex flex-col gap-3 p-3 ${className}`} data-testid="lens-blur-panel">
       <div className={rowClass}>
         <span className={labelClass}>Lens blur</span>
         <label className="flex items-center gap-2 text-[11px] text-[color:var(--ui-text-c8cfda)]">
@@ -284,6 +411,26 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
             {matteStatusText}
           </span>
         </div>
+        {!noticeDismissed &&
+          gpuState === 'ready' &&
+          (prewarmState === 'warming' || prewarmState === 'ready' || matteStatus === 'loading') && (
+            <div
+              className="flex items-start gap-2 rounded border border-[color:var(--ui-border-1e2430)] px-2 py-1"
+              data-testid="matte-size-notice"
+            >
+              <span className="flex-1 text-[10px] leading-snug text-[color:var(--ui-text-8a94a6)]">
+                {MATTE_NOTICE_TEXT}
+              </span>
+              <button
+                type="button"
+                data-testid="matte-notice-dismiss"
+                onClick={dismissNotice}
+                className={chipClass}
+              >
+                OK
+              </button>
+            </div>
+          )}
         <div className={rowClass}>
           <button
             type="button"
@@ -291,7 +438,8 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
             disabled={
               disabled ||
               !image ||
-              !webgpuAvailable ||
+              gpuState !== 'ready' ||
+              prewarmState === 'warming' ||
               matteStatus === 'loading' ||
               matteStatus === 'running'
             }
@@ -300,6 +448,16 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
           >
             {matteAlpha ? 'Regenerate' : 'Auto subject'}
           </button>
+          {prewarmState === 'warming' && (
+            <button
+              type="button"
+              data-testid="matte-cancel"
+              onClick={cancelPrewarm}
+              className={`${chipClass} border-[color:var(--ui-border-1e2430)] text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]`}
+            >
+              Cancel
+            </button>
+          )}
           {matteAlpha && (
             <button
               type="button"
@@ -317,19 +475,25 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
           <span className="flex-1" />
           {matteAlpha && matteTimings && (
             <span className="text-[11px] tabular-nums text-[color:var(--ui-text-8a94a6)]" data-testid="matte-timing">
-              {(matteTimings.inferMs / 1000).toFixed(2)} s ·{' '}
+              {(matteTimings.inferMs / 1000).toFixed(2)} s infer
+              {matteTimings.refineMs > 0 && ` · ${(matteTimings.refineMs / 1000).toFixed(2)} s refine`}
+              {' · '}
               {(SUBJECT_MATTE_MODEL.bytes / (1024 * 1024)).toFixed(0)} MB
             </span>
           )}
         </div>
-        {(matteStatus === 'loading' || matteStatus === 'running') && (
+        {(matteStatus === 'loading' || matteStatus === 'running' || prewarmState === 'warming') && (
           <div
             className="h-1 w-full overflow-hidden rounded bg-[var(--ui-bg-11141a)]"
             data-testid="matte-progress"
           >
             <div
               className="h-full bg-[var(--ui-accent)] transition-[width] duration-150"
-              style={{ width: `${Math.round((matteProgress ?? 0) * 100)}%` }}
+              style={{
+                width: `${Math.round(
+                  (matteStatus === 'loading' || matteStatus === 'running' ? matteProgress : prewarmProgress) ?? 0,
+                ) * 100}%`,
+              }}
             />
           </div>
         )}
@@ -345,7 +509,9 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
         {matteAlpha && (
           <MatteInspector
             alpha={matteAlpha}
-            image={image?.originalElement ?? null}
+            width={matteWidth}
+            height={matteHeight}
+            image={image?.previewCanvas ?? null}
             view={matteView}
             zoom={matteZoom}
             strokes={0}
