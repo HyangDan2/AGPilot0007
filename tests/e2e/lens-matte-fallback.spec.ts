@@ -33,6 +33,9 @@ test('auto subject degrades to a clear manual-path message without WebGPU', asyn
   const scope: Page | ReturnType<Page['getByTestId']> = mobile ? page.getByTestId('mobile-tools-panel') : page;
   const status = scope.getByTestId('matte-status').first();
   await expect(status).toBeVisible();
+  // WebGPU probe starts only when the matte section enters the viewport (no
+  // GPU work at boot); on mobile the sheet needs to scroll to it first.
+  await status.scrollIntoViewIfNeeded();
 
   await expect
     .poll(async () => ((await status.textContent()) ?? '').trim(), { timeout: 60_000 })

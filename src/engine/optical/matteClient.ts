@@ -103,29 +103,42 @@ export class SubjectMatteRunner {
       pending.reject(new MatteRunError(message.code, message.message));
       return;
     }
-    pending.resolve(
-      message.type === 'result'
-        ? {
-            alpha: message.alpha,
-            width: message.width,
-            height: message.height,
-            lowAlpha: message.lowAlpha,
-            inferMs: message.inferMs,
-            refineMs: message.refineMs,
-            createMs: message.createMs,
-            warmupMs: message.warmupMs,
-          }
-        : {
-            alpha: new Uint8Array(0),
-            width: 0,
-            height: 0,
-            lowAlpha: new Uint8Array(0),
-            inferMs: 0,
-            refineMs: 0,
-            createMs: message.createMs,
-            warmupMs: message.warmupMs,
-          },
-    );
+    if (message.type === 'result') {
+      pending.resolve({
+        alpha: message.alpha,
+        width: message.width,
+        height: message.height,
+        lowAlpha: message.lowAlpha,
+        inferMs: message.inferMs,
+        refineMs: message.refineMs,
+        createMs: message.createMs,
+        warmupMs: message.warmupMs,
+      });
+      return;
+    }
+    if (message.type === 'refined') {
+      pending.resolve({
+        alpha: message.alpha,
+        width: message.width,
+        height: message.height,
+        lowAlpha: new Uint8Array(0),
+        inferMs: 0,
+        refineMs: 0,
+        createMs: 0,
+        warmupMs: 0,
+      });
+      return;
+    }
+    pending.resolve({
+      alpha: new Uint8Array(0),
+      width: 0,
+      height: 0,
+      lowAlpha: new Uint8Array(0),
+      inferMs: 0,
+      refineMs: 0,
+      createMs: message.createMs,
+      warmupMs: message.warmupMs,
+    });
   }
 
   private send(
@@ -195,6 +208,40 @@ export class SubjectMatteRunner {
         },
         transfer,
         onProgress,
+      );
+    });
+  }
+
+  /**
+   * Re-refines a composed 512 alpha (auto + manual add/erase) against the
+   * working-resolution guide, reusing the already-created GPU session.
+   */
+  refine(lowAlpha: Uint8Array, guide: CanvasImageSource): Promise<MatteRunResult> {
+    const guideSize = guide as { width?: number; height?: number };
+    const width = guideSize.width ?? 0;
+    const height = guideSize.height ?? 0;
+    if (width <= 0 || height <= 0) {
+      return Promise.reject(new MatteRunError('runtime', 'Refinement needs a sized guide'));
+    }
+    return this.serialize(async () => {
+      let guideBitmap: ImageBitmap;
+      try {
+        guideBitmap = await createImageBitmap(guide);
+      } catch (error) {
+        throw new MatteRunError('runtime', `Could not read the guide: ${(error as Error).message}`);
+      }
+      // Copy: the transferred buffer is detached and callers keep the store copy.
+      const low = new Uint8Array(lowAlpha);
+      return this.send(
+        {
+          id: this.nextId++,
+          type: 'refine',
+          lowAlpha: low,
+          guideBitmap,
+          guideWidth: width,
+          guideHeight: height,
+        },
+        [low.buffer as ArrayBuffer, guideBitmap],
       );
     });
   }

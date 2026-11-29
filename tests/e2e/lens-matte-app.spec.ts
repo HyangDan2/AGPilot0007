@@ -106,3 +106,77 @@ test('auto subject matte produces a soft alpha cutout', async ({ page, browserNa
   await expect(scope.getByTestId('matte-inspector')).toHaveCount(0);
   await expect(status).toHaveText('Model ready');
 });
+
+/**
+ * Contract v11 manual refinement: a Focus stroke lands in matteAdd, the panel
+ * recomposes clamp(auto + added − erased) and re-refines it, and one undo
+ * removes exactly that stroke (restoring the deterministic auto alpha).
+ * Desktop only — the mobile tools sheet covers the paint surface.
+ */
+test('manual refinement strokes recompose the alpha and one undo restores it', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'WebGPU matting runs in Chromium');
+  test.skip((page.viewportSize()?.width ?? 0) < 600, 'Manual stroke gate runs on desktop');
+  test.setTimeout(240_000);
+
+  const digest = () =>
+    page.evaluate(async () => {
+      const load = (id: string) => import(/* @vite-ignore */ id);
+      const { useMaskUiStore } = (await load('/src/stores/maskUiStore.ts')) as any;
+      const alpha: Uint8Array | null = useMaskUiStore.getState().matteAlpha;
+      if (!alpha) return null;
+      const hash = await crypto.subtle.digest('SHA-256', new Uint8Array(alpha).buffer);
+      return Array.from(new Uint8Array(hash).slice(0, 8), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  await page.locator('input[type=file]').first().setInputFiles(FIXTURE);
+  await expect(page.getByTestId('image-workspace')).toBeVisible();
+  await expect.poll(async () => (await page.evaluate(async () => {
+    const load = (id: string) => import(/* @vite-ignore */ id);
+    const { useEditorStore } = (await load('/src/stores/editorStore.ts')) as any;
+    return useEditorStore.getState().image !== null;
+  }))).toBe(true);
+  await page.waitForTimeout(500);
+
+  const auto = page.getByTestId('matte-auto').first();
+  const status = page.getByTestId('matte-status').first();
+  await auto.scrollIntoViewIfNeeded();
+  await expect
+    .poll(async () => ((await status.textContent()) ?? '').trim(), { timeout: 180_000 })
+    .toMatch(/^Model ready$|^WebGPU unavailable$|^Failed$/);
+  if ((await status.textContent())?.trim() !== 'Model ready') {
+    test.skip(true, 'WebGPU matting unavailable in this browser');
+  }
+  await auto.click();
+  await expect(status).toHaveText(/^Ready|^Failed/, { timeout: 180_000 });
+  if ((await status.textContent())?.startsWith('Failed')) {
+    test.skip(true, 'matting failed in this browser');
+  }
+
+  const before = await digest();
+  expect(before).not.toBeNull();
+  await expect(page.getByTestId('matte-stroke-count')).toContainText('refined alpha');
+
+  await page.getByTestId('lens-subject-paint').click();
+  const overlay = page.getByTestId('lens-blur-overlay');
+  await expect(overlay).toBeVisible();
+  const box = await overlay.boundingBox();
+  if (!box) throw new Error('paint overlay has no box');
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx - 40, cy);
+  await page.mouse.down();
+  for (let step = 1; step <= 8; step++) {
+    await page.mouse.move(cx - 40 + step * 10, cy + step * 2);
+  }
+  await page.mouse.up();
+
+  await expect(page.getByTestId('matte-stroke-count')).toContainText('1 refinement stroke');
+  await expect.poll(digest, { timeout: 30_000 }).not.toBe(before);
+  await expect(status).toHaveText(/^Ready/);
+
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('matte-stroke-count')).toContainText('refined alpha');
+  await expect.poll(digest, { timeout: 30_000 }).toBe(before);
+});

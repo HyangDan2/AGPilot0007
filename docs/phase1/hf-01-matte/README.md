@@ -1,10 +1,11 @@
 # WO-HF-01 Step 1 — 누끼(알파 매트) 자동 분할 제출 근거
 
 - 담당: Q02 Optical/Local Engineer
-- 브랜치: `feature/hf-01-matting` (base `bd26f4b`)
-- 범위: **Step 1만** — 자동 피사체 분할(8비트 소프트 알파·에지 인식 고해상도 보정) + 알파 검사(100%/400%) + 실패 상태.
+- 브랜치: `feature/hf-01-matting` (base `bd26f4b`, Q01 계약 v11 `bccda0b` 병합 포함)
+- 범위: **Step 1만** — 자동 피사체 분할(8비트 소프트 알파·에지 인식 고해상도 보정) + 알파 검사(100%/400%) + 실패 상태
+  + **수동 add/subtract 보정(계약 v11 배선, 1획당 undo 1엔트리)**.
   PSF/보케 연결, radial 기본값 제거, 프리뷰/익스포트 parity는 이번 단계에서 **건드리지 않았다**.
-  `lensBlur` 플래너/렌더러/계약 파일은 수정하지 않았다.
+  `lensBlur` 플래너/렌더러는 수정하지 않았다(계약에는 Q01이 `matteAdd/matteErase` 선택 필드만 추가).
 - 상태: Draft 제출 (main/beta 병합·배포 없음)
 
 ## 1. 모델 결정 메모 (Q00 승인 반영)
@@ -57,7 +58,20 @@ RMBG-1.4/2.0, MODNet(인물 전용 + 비상업) 등은 라이선스/범위 사�
 - 400% 검사는 인스펙터 캔버스가 작업 해상도 알파를 그대로 그린다(캡션 `W×H refined alpha · 512² model matte`).
   익스포트 패리티(원본 24MP 타일 보정)는 Step 1 범위 밖이며 후속 단계 과제로 남긴다.
 
-## 4. 측정 (Apple Silicon, Chromium + Metal WebGPU, 실제 앱 dev server)
+## 4. 수동 보정 (계약 v11)
+
+- 합성식은 계약 그대로 **composed = clamp(auto + added − erased)** 이며, 512 해상도에서 합성한 뒤 **같은 조인트
+  바이리랄 보정을 재적용**해 작업 해상도 알파를 갱신한다(추론 재실행 없음).
+- 배선: Q01(`bccda0b`)이 `LensBlurState.matteAdd/matteErase`, Viewport 오버레이(Focus→add, Defocus/Eraser→erase,
+  `lens-matte-add`/`lens-matte-erase` 마스크), 스트로크당 undo 1엔트리(`onDragStart` setLensBlur({},false) /
+  `onDragEnd` setLensBlur({},true))를 제공. Q02는 `LensBlurPanel`에서 `strokeCoverage`(512) +
+  `composeMatteAlpha` + 워커 `refine` 요청으로 합성·재보정하고, MatteInspector에 스트로크 수를 표시한다.
+- 프레임마다 커밋되는 스트로크를 150 ms 디바운스로 모아 재보정 1회. 재보정 비용은 §3의 자동 경로와 동일한
+  0.03–0.07 s이며 추론은 다시 하지 않는다. 합성 결과도 8비트 정수·결정적이다.
+- E2E(데스크톱): Focus 스트로크 1획 → `1 refinement stroke` 표시 + 알파 digest 변화 → **Ctrl/Cmd+Z 1회**로
+  스트로크 제거 + digest가 자동 알파 원본과 **완전 동일**하게 복원(§6).
+
+## 5. 측정 (Apple Silicon, Chromium + Metal WebGPU, 실제 앱 dev server)
 
 측정 스크립트: `.private/q02-verify/prewarm-timing.mjs` (데스크톱/모바일을 별도 브라우저 프로세스로 실행 — ORT
 WebGPU 세션 2개 동시 상주 시 서로 절반 속도가 되는 간섭 회피).
@@ -81,7 +95,7 @@ WebGPU 세션 2개 동시 상주 시 서로 절반 속도가 되는 간섭 회�
 - 힙: 렌더러 JS 힙 증가 ≤약 20 MB(CDP), ORT 세션 자체는 주 스레드 프로토타입 측정 112.1 MB. 보정은 가이드
   프리뷰 + 출력 알파(작업 해상도 1~4 MB급)만 추가한다. 모바일 실기기 힙은 여전히 **미검증**.
 
-## 5. 품질 세트 (12장, 실제 UI 경유)
+## 6. 품질 세트 (12장, 실제 UI 경유)
 
 ImageGen으로 만든 실사풍 테스트 사진 12장(인물 머리카락 4 / 털 동물 4 / 복잡한 윤곽 물체 4). 각 장을 실제 앱에
 로드해 프리웜 후 UI "Auto subject"로 분할하고, 전해상도 누끼 PNG와 알파 100%/400%/에지 400% 스크린샷을 저장했다.
@@ -115,29 +129,34 @@ ImageGen으로 만든 실사풍 테스트 사진 12장(인물 머리카락 4 / �
 
 400% 캡처는 인스펙터가 **refined 알파의 소프트 에지 무게중심**으로 자동 스크롤한 상태를 그대로 저장한다.
 
-## 6. 게이트
+## 7. 게이트
 
 - `npx tsc --noEmit` → 0
-- 유닛 29 PASS: `tests/subject-matte.test.ts`(12) + `tests/matte-refine.test.ts`(4) + `tests/matte-model.test.ts`(8)
-  + `tests/matte-inference.test.ts`(5)
+- 유닛 32 PASS(마스킹 관련): `tests/subject-matte.test.ts`(12) + `tests/matte-refine.test.ts`(4)
+  + `tests/matte-model.test.ts`(8) + `tests/matte-inference.test.ts`(5) + `tests/matte-client.test.ts`(3, refine 왕복)
+- 전체 프로젝트 유닛: 69 파일 593 PASS / 19 skip (Q01 계약·`lensBlurHistory` 테스트 포함, 병합 후 재실행)
 - E2E:
-  - `tests/e2e/lens-matte-app.spec.ts` — `chromium-webgpu`(1440×900) PASS, `mobile-chromium-webgpu`(390×844) PASS.
-    프리웜 대기 → Auto → refined 알파(>512×512) 검사 → 100/400/에지 → 재생성 SHA 동일 → Clear.
-  - `tests/e2e/lens-matte-fallback.spec.ts` — 기본 `chromium`(WebGPU 없음) PASS: 명확한 수동 경로 메시지,
-    Auto 비활성, 크기 고지/Cancel 미표시, 모델 요청 0건, Paint subject 활성. WebGPU가 있는 프로젝트에서는 skip.
+  - `tests/e2e/lens-matte-app.spec.ts` — `chromium-webgpu`(1440×900) PASS ×2:
+    (a) 프리웜 대기 → Auto → refined 알파(>512×512) 검사 → 100/400/에지 → 재생성 SHA 동일 → Clear;
+    (b) Focus 스트로크 1획 → `1 refinement stroke` + 알파 digest 변화 → Ctrl/Cmd+Z 1회로 스트로크 제거 +
+    digest가 자동 알파와 동일 복원.
+    `mobile-chromium-webgpu`(390×844) PASS(auto) / skip(수동 스트로크는 모바일 시트가 캔버스를 가려 데스크톱 전용).
+  - `tests/e2e/lens-matte-fallback.spec.ts` — `chromium`·`mobile-chromium`(WebGPU 없음) PASS: 명확한 수동 경로
+    메시지, Auto 비활성, 크기 고지/Cancel 미표시, 모델 요청 0건, Paint subject 활성. WebGPU 프로젝트에서는 skip.
+    (모바일은 프리웜 규칙상 GPU probe가 섹션 가시 후 시작되므로 테스트가 섹션으로 스크롤한다.)
   - 기존 프로젝트 설정은 변경하지 않고 WebGPU 프로젝트만 추가했다.
+- `npx vite build` OK, precache 54 entries — `dist/sw.js`에 `birefnet` 0건(가중치 프리캐시 제외), `dist/models/`에
+  same-origin 가중치 복사 확인.
 - 실행: `E2E_PORT=5273 PW_REUSE_SERVER=1 PW_PROJECT=chromium-webgpu,mobile-chromium-webgpu npx playwright test tests/e2e/lens-matte-app.spec.ts`
 
-## 7. 이번 단계에서 하지 않은 것 / Q01 요청
+## 8. 이번 단계에서 하지 않은 것 / 후속 단계
 
-1. **수동 add/subtract 교정 UI 미구현** — 엔진 합성(`composeMatteAlpha(base, add, erase)`)과 `maskUiStore`
-   상태(matting/refine, refined 알파 + `matteLowAlpha` 512 베이스 보관)는 준비됐지만, 실제 브러시 입력은 Q01
-   소유 파일 배선이 필요하다:
-   - 계약 v11(제안): `LensBlurState`에 선택 필드 `matteAdd?: MaskData[] | null`, `matteErase?: MaskData[] | null`
-     추가 + normalize/validate. 플래너는 이 필드를 무시해야 한다.
-   - `Viewport.tsx`의 `LensBlurOverlay`에 `matteAdd/matteErase` + 콜백을 전달해 기존 Focus/Defocus/Eraser
-     브러시 모델을 재사용. 스트로크당 undo 1엔트리는 editorStore 히스토리 배선 필요.
-   - 수동 스트로크 합성은 `matteLowAlpha`(512)에서 수행하고 refined 단계를 재적용하는 경로로 연결한다.
+1. **수동 add/subtract 교정 — Step 1 완료** (계약 v11 `bccda0b` 병합). Focus/Defocus/Eraser 스트로크가
+   `matteAdd/matteErase`에 쌓이고, 512 합성(clamp(auto+added−erased)) 후 재보정되어 알파/프리뷰에 반영된다.
+   스트로크당 undo 1엔트리는 Viewport 커밋 훅으로 동작(데스크톱 E2E 검증). 남은 후속:
+   - 보정 스트로크는 **매트 표시 전용**이다. 렌즈 블러 플래너에 매트를 연결하는 PSF 단계에서 `subjectMask` 대체/합성
+     경로를 정해야 한다(이번 단계 범위 밖).
+   - 익스포트 알파는 여전히 자동 결과 기준이며, 수동 보정 반영은 프리뷰/익스포트 parity 단계 과제다.
 2. **PSF/보케 연결 없음** — radial 기본값/플래너/렌더러 그대로.
 3. **onnxruntime-web 로딩 정책** — 핀 고정 jsDelivr CDN에서 지연 로드(부팅 요청 불변). 로컬 벤더링 여부는
    Q01/Q00 승인 사항. 오프라인 동작은 미지원(캐시 후 가중치/모델은 로컬).

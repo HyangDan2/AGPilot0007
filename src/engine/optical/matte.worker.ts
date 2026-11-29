@@ -173,8 +173,41 @@ async function handleRun(
   }
 }
 
+function handleRefine(
+  id: number,
+  lowAlpha: Uint8Array,
+  guide: { bitmap: ImageBitmap; width: number; height: number },
+): void {
+  try {
+    progress(id, { phase: 'refine' });
+    const refined = refineMatteAlpha({
+      guide: nativeRgba(guide.bitmap, guide.width, guide.height),
+      width: guide.width,
+      height: guide.height,
+      lowGuide: squareRgba(guide.bitmap),
+      lowAlpha,
+      lowSize: MATTE_SIZE,
+    });
+    post({ id, type: 'refined', alpha: refined, width: guide.width, height: guide.height }, [
+      refined.buffer as ArrayBuffer,
+    ]);
+  } catch (error) {
+    fail(id, error);
+  } finally {
+    guide.bitmap.close();
+  }
+}
+
 scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
   const message = event.data;
+  if (message.type === 'refine') {
+    handleRefine(message.id, message.lowAlpha, {
+      bitmap: message.guideBitmap,
+      width: message.guideWidth,
+      height: message.guideHeight,
+    });
+    return;
+  }
   if (message.type === 'run') {
     const guide =
       message.guideBitmap && message.guideWidth && message.guideHeight

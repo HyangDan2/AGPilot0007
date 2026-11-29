@@ -4,7 +4,7 @@ import { useEditorStore } from '../../stores/editorStore';
 import { useMaskUiStore, type LensPaintMode } from '../../stores/maskUiStore';
 import { MatteRunError, getSubjectMatteRunner } from '../../engine/optical/matteClient';
 import type { MatteWorkerProgress } from '../../engine/optical/matteProtocol';
-import { SUBJECT_MATTE_MODEL, softEdgeRatio } from '../../engine/optical/subjectMatte';
+import { SUBJECT_MATTE_MODEL, composeMatteAlpha, softEdgeRatio, strokeCoverage } from '../../engine/optical/subjectMatte';
 import { MatteInspector } from './MatteInspector';
 
 export interface LensBlurPanelProps {
@@ -103,6 +103,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const matteError = useMaskUiStore((store) => store.matteError);
   const matteFailure = useMaskUiStore((store) => store.matteFailure);
   const matteAlpha = useMaskUiStore((store) => store.matteAlpha);
+  const matteLowAlpha = useMaskUiStore((store) => store.matteLowAlpha);
   const matteWidth = useMaskUiStore((store) => store.matteWidth);
   const matteHeight = useMaskUiStore((store) => store.matteHeight);
   const matteVersion = useMaskUiStore((store) => store.matteVersion);
@@ -124,6 +125,9 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const [noticeDismissed, setNoticeDismissed] = useState(readNoticeDismissed);
   const prewarmStarted = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
+  // 512 alpha the displayed composition was last refined from (auto base or
+  // composed stroke result); dedupes the effect when nothing changed.
+  const compositionBaseRef = useRef<Uint8Array | null>(null);
 
   useEffect(() => {
     const node = panelRef.current;
@@ -205,6 +209,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     if (!matteAlpha) return;
     clearMatte();
     setMatteTimings(null);
+    compositionBaseRef.current = null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [image?.sourceUrl]);
 
@@ -252,6 +257,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
           lowAlpha: result.lowAlpha,
         });
         setMatteTimings({ inferMs: result.inferMs, refineMs: result.refineMs, createMs: result.createMs });
+        compositionBaseRef.current = result.lowAlpha;
         setPrewarmState('ready');
       })
       .catch((error: unknown) => {
@@ -268,6 +274,48 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     setMatteAlpha,
     setMatteFailure,
   ]);
+
+  // Manual refinement (contract v11): Focus/Defocus/Eraser strokes land in
+  // matteAdd/matteErase with one undo entry per stroke. Composed alpha is
+  // clamp(auto + added − erased) at 512, then re-refined edge-aware so the
+  // inspector and preview show the correction at working resolution.
+  const matteAdd = state.matteAdd ?? null;
+  const matteErase = state.matteErase ?? null;
+  const refineStrokes = useMemo(
+    () =>
+      [...(matteAdd ?? []), ...(matteErase ?? [])].reduce(
+        (count, mask) => count + (mask.enabled && mask.kind === 'brush' ? mask.strokes.length : 0),
+        0,
+      ),
+    [matteAdd, matteErase],
+  );
+
+  useEffect(() => {
+    if (!matteLowAlpha || !image) return;
+    const add = strokeCoverage(matteAdd);
+    const erase = strokeCoverage(matteErase);
+    if (!add && !erase && compositionBaseRef.current === matteLowAlpha) return;
+    let cancelled = false;
+    // Debounce: a stroke commits per pointer frame; refine once it settles.
+    const timer = window.setTimeout(() => {
+      const low = composeMatteAlpha(matteLowAlpha, add, erase);
+      getSubjectMatteRunner()
+        .refine(low, image.previewCanvas)
+        .then((result) => {
+          if (cancelled) return;
+          compositionBaseRef.current = low;
+          setMatteAlpha(result.alpha, { width: result.width, height: result.height, lowAlpha: matteLowAlpha });
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          setMatteFailure(error instanceof MatteRunError ? error.code : 'runtime', (error as Error).message);
+        });
+    }, 150);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [matteAdd, matteErase, matteLowAlpha, image, setMatteAlpha, setMatteFailure]);
 
   const matteFailureText = (() => {
     if (gpuState === 'unavailable') return 'Auto subject needs WebGPU here. Paint the subject manually.';
@@ -514,7 +562,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
             image={image?.previewCanvas ?? null}
             view={matteView}
             zoom={matteZoom}
-            strokes={0}
+            strokes={refineStrokes}
             onViewChange={setMatteView}
             onZoomChange={setMatteZoom}
           />

@@ -25,6 +25,15 @@ export type MatteWorkerRequest =
       guideHeight?: number;
       modelUrl?: string;
     }
+  /** Re-refines an already composed 512 alpha (manual add/erase strokes). */
+  | {
+      id: number;
+      type: 'refine';
+      lowAlpha: Uint8Array;
+      guideBitmap: ImageBitmap;
+      guideWidth: number;
+      guideHeight: number;
+    }
   | { id: number; type: 'dispose' };
 
 export type MatteWorkerResponse =
@@ -44,4 +53,5 @@ export type MatteWorkerResponse =
       createMs: number;
       warmupMs: number;
     }
+  | { id: number; type: 'refined'; alpha: Uint8Array; width: number; height: number }
   | { id: number; type: 'error'; code: 'network' | 'integrity' | 'unsupported' | 'runtime'; message: string };
