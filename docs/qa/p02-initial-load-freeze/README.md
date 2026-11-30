@@ -83,7 +83,15 @@ self.addEventListener('activate', (event) => {
 | 집중 Vitest (`pwa-sw-handover`, `device-profile`, `matte-mobile-policy`, `lens-panel-mobile-prewarm`, `maskBridge`) | 5파일 33테스트 전부 통과 |
 | 전체 Vitest | 85파일 중 80 통과 / 680테스트 통과. 실패 5파일은 `raw*.test.ts`의 **기존 환경 실패**(`node_modules` 심볼릭 링크 → Vite fs deny, P0/P0.1 문서에 이미 기록된 것과 동일) |
 | `npm run build:beta` | 통과 (21.75s, precache 55 entries) |
-| 라이브 beta (수정 배포 후) | §5 참조 |
+| 라이브 beta (수정 배포 `9298a86` 후) | §4.1 참조 — 최초 설치·배포 갱신 두 경로 모두 프리징 없음 |
+
+### 4.1 라이브 대조 (원격 Chrome, 같은 URL·같은 조건)
+
+| 경로 | 수정 전 `dd05992` | 수정 후 `9298a86` |
+| --- | --- | --- |
+| 최초 설치(등록 SW 없음) | 홈은 그려진 뒤 탭이 `Loading …`으로 바뀌고 **20초+ 무응답**, 새로고침해야 복구 | 문서 로드 **0.56초**, 워커가 활성화되어도 **리로드 없음**(`navigationType: navigate`), 17초 뒤에도 응답 정상 |
+| 배포 갱신(구 빌드 페이지가 열려 있음) | 같은 교착으로 정지 | 새 워커 활성화 → 페이지가 **스스로 1회 리로드**(`navigationType: reload`) → 새 빌드(`index-CigFZOcB.js`)로 전환, 프리징 없음 |
+| 앱 기능 | — | 샘플 사진 로드 → 에디터·필름 패널·조정 패널 정상, 메뉴 표시 빌드 `9298a86-beta` |
 
 ---
 
