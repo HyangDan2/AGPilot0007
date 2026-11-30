@@ -1,3 +1,5 @@
+import type { MaskData } from '../contracts/masks';
+
 export type MatteWorkerPhase =
   | 'cache'
   | 'module'
@@ -96,15 +98,26 @@ export type MatteWorkerRequest =
       releaseAfterRun?: boolean;
     }
   /**
-   * Re-refines an already composed low-res alpha (manual add/erase strokes).
-   * `lowSize` is the model grid edge the alpha was composed on (512 or 1024);
-   * the worker derives it from the buffer length when it is omitted.
+   * Re-refines a low-res alpha (manual add/erase strokes).
+   *
+   * Two payloads are accepted:
+   *  - `lowAlpha`: an already composed alpha (legacy callers);
+   *  - `baseAlpha` + `add`/`erase`: the model alpha plus the brush stacks. The
+   *    worker rasterizes the strokes and composes (WO-HF-02 · WO-01) so the
+   *    main thread never runs the coverage rasterization that used to block the
+   *    brush for hundreds of ms per stroke.
+   *
+   * `lowSize` is the model grid edge the alpha lives on (derived from the buffer
+   * length when omitted).
    */
   | {
       id: number;
       type: 'refine';
-      lowAlpha: Uint8Array;
+      lowAlpha?: Uint8Array;
+      baseAlpha?: Uint8Array;
       lowSize?: number;
+      add?: MaskData[] | null;
+      erase?: MaskData[] | null;
       guideBitmap: ImageBitmap;
       guideWidth: number;
       guideHeight: number;
@@ -153,7 +166,19 @@ export type MatteWorkerResponse =
       sessionReused?: boolean;
       timings?: MatteStageTimings;
     }
-  | { id: number; type: 'refined'; alpha: Uint8Array; width: number; height: number }
+  | {
+      id: number;
+      type: 'refined';
+      alpha: Uint8Array;
+      width: number;
+      height: number;
+      /** Composed low-res alpha this refinement was built from (when composed here). */
+      lowAlpha?: Uint8Array;
+      lowSize?: number;
+      /** Composition + refinement time in the worker. */
+      refineMs?: number;
+      composeMs?: number;
+    }
   | {
       id: number;
       type: 'error';

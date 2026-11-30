@@ -1,0 +1,42 @@
+[
+  {
+    "case": "case1-person-chair",
+    "korean": "인물 + 의자",
+    "width": 640,
+    "height": 429,
+    "matteCoverage": 0.1545,
+    "focusDepth": 0.297,
+    "maxCocPx": 19.1,
+    "taps": 36
+  },
+  {
+    "case": "case2-person-hand-object",
+    "korean": "인물 + 손에 든 사물",
+    "width": 428,
+    "height": 640,
+    "matteCoverage": 0.3018,
+    "focusDepth": 0.624,
+    "maxCocPx": 19,
+    "taps": 36
+  },
+  {
+    "case": "case3-portrait-foreground",
+    "korean": "전경 사물이 있는 인물 사진",
+    "width": 427,
+    "height": 640,
+    "matteCoverage": 0.49,
+    "focusDepth": 0.741,
+    "maxCocPx": 19,
+    "taps": 36
+  },
+  {
+    "case": "case4-multi-distance",
+    "korean": "여러 거리에 사물이 있는 일반 사진",
+    "width": 427,
+    "height": 640,
+    "matteCoverage": 0.0336,
+    "focusDepth": 0.773,
+    "maxCocPx": 19,
+    "taps": 36
+  }
+]

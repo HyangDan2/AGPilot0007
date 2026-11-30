@@ -1,6 +1,7 @@
 import { resolveMatteModel } from './matteModels';
 import { MATTE_ORT_PATH } from './matteInference';
 import { shouldPrewarmMatte } from '../platform/deviceProfile';
+import type { MaskData } from '../contracts/masks';
 import {
   matteRuntimeModeOverride,
   planMatteRuntime,
@@ -51,6 +52,23 @@ export interface MatteRunResult {
 }
 
 export type MatteProgressHandler = (progress: MatteWorkerProgress) => void;
+
+/**
+ * One brush-refinement request. `baseAlpha` + `add`/`erase` compose inside the
+ * worker (WO-HF-02 · WO-01); `lowAlpha` is the legacy pre-composed form.
+ */
+export interface MatteRefineInput {
+  baseAlpha?: Uint8Array;
+  lowAlpha?: Uint8Array;
+  add?: MaskData[] | null;
+  erase?: MaskData[] | null;
+  guide: CanvasImageSource;
+}
+
+interface RefineWaiter {
+  resolve: (result: MatteRunResult) => void;
+  reject: (error: Error) => void;
+}
 
 export interface MatteGuide {
   source: CanvasImageSource;
@@ -127,6 +145,14 @@ export class SubjectMatteRunner {
   private readonly sessionIdleMs: number;
   private inflightSegment: Promise<MatteRunResult> | null = null;
   private inflightPrewarm: Promise<MatteRunResult> | null = null;
+  /**
+   * Brush refinement is latest-wins: while one refinement runs, a newer request
+   * replaces the waiting payload (and inherits its waiters) instead of queueing
+   * another full-resolution pass. Painting quickly used to build a backlog of
+   * stale refinements that kept the worker busy for seconds.
+   */
+  private refineWaiting: { input: MatteRefineInput; waiters: RefineWaiter[] } | null = null;
+  private refineRunning: Promise<void> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private ready = false;
 
@@ -211,17 +237,17 @@ export class SubjectMatteRunner {
         alpha: message.alpha,
         width: message.width,
         height: message.height,
-        lowAlpha: new Uint8Array(0),
-        lowSize: 0,
+        lowAlpha: message.lowAlpha ?? new Uint8Array(0),
+        lowSize: message.lowSize ?? 0,
         retryCrops: 0,
         inferMs: 0,
-        refineMs: 0,
+        refineMs: message.refineMs ?? 0,
         createMs: 0,
         warmupMs: 0,
         modelId: this.expectedModelId,
         provider: 'wasm',
         sessionReused: true,
-        timings: { ...EMPTY_MATTE_TIMINGS },
+        timings: { ...EMPTY_MATTE_TIMINGS, refineMs: message.refineMs ?? 0 },
       });
       return;
     }
@@ -405,42 +431,114 @@ export class SubjectMatteRunner {
   }
 
   /**
-   * Re-refines a composed low-res alpha (auto + manual add/erase) against the
-   * working-resolution guide. Pure CPU work in the worker; it does not need the
-   * model session, so it costs no inference memory.
+   * Re-refines a composed low-res alpha against the working-resolution guide.
+   * Pure CPU work in the worker; it does not need the model session, so it costs
+   * no inference memory. Kept for callers that already composed the strokes;
+   * `refineMatte` is the main-thread-free form.
    */
   refine(lowAlpha: Uint8Array, guide: CanvasImageSource): Promise<MatteRunResult> {
-    const guideSize = guide as { width?: number; height?: number };
-    const width = guideSize.width ?? 0;
-    const height = guideSize.height ?? 0;
-    if (width <= 0 || height <= 0) {
-      return Promise.reject(new MatteRunError('runtime', 'Refinement needs a sized guide'));
-    }
     const lowSize = Math.round(Math.sqrt(lowAlpha.length));
     if (lowSize <= 0 || lowSize * lowSize !== lowAlpha.length) {
       return Promise.reject(new MatteRunError('runtime', 'Refinement needs a square low-res alpha'));
     }
-    return this.serialize(async () => {
+    return this.submitRefine({ lowAlpha, guide });
+  }
+
+  /**
+   * Composes the brush stacks onto the model alpha and re-refines, all in the
+   * worker. Latest-wins: the promise resolves with the result of the most
+   * recently submitted payload, so a burst of strokes never builds a backlog.
+   */
+  refineMatte(input: MatteRefineInput): Promise<MatteRunResult> {
+    const base = input.baseAlpha;
+    if (base && base.length > 0) {
+      this.validateSquare(base);
+    } else if (input.lowAlpha && input.lowAlpha.length > 0) {
+      this.validateSquare(input.lowAlpha);
+    } else {
+      return Promise.reject(new MatteRunError('runtime', 'Refinement needs a low-res alpha'));
+    }
+    const guideSize = input.guide as { width?: number; height?: number };
+    const width = guideSize?.width ?? 0;
+    const height = guideSize?.height ?? 0;
+    if (width <= 0 || height <= 0) {
+      return Promise.reject(new MatteRunError('runtime', 'Refinement needs a sized guide'));
+    }
+    return this.submitRefine(input);
+  }
+
+  private validateSquare(alpha: Uint8Array): void {
+    const edge = Math.round(Math.sqrt(alpha.length));
+    if (edge <= 0 || edge * edge !== alpha.length) {
+      throw new MatteRunError('runtime', 'Refinement needs a square low-res alpha');
+    }
+  }
+
+  /** Coalescing queue: at most one refinement runs, and only the newest waits. */
+  private submitRefine(input: MatteRefineInput): Promise<MatteRunResult> {
+    const guideSize = input.guide as { width?: number; height?: number } | null | undefined;
+    if ((guideSize?.width ?? 0) <= 0 || (guideSize?.height ?? 0) <= 0) {
+      return Promise.reject(new MatteRunError('runtime', 'Refinement needs a sized guide'));
+    }
+    return new Promise<MatteRunResult>((resolve, reject) => {
+      if (this.refineWaiting) {
+        // Supersede the payload; the earlier callers receive the newer result.
+        this.refineWaiting.input = input;
+        this.refineWaiting.waiters.push({ resolve, reject });
+      } else {
+        this.refineWaiting = { input, waiters: [{ resolve, reject }] };
+      }
+      this.pumpRefine();
+    });
+  }
+
+  private pumpRefine(): void {
+    if (this.refineRunning || !this.refineWaiting) return;
+    const batch = this.refineWaiting;
+    this.refineWaiting = null;
+    const run = this.serialize(async () => {
+      const { input } = batch;
+      const guideSize = input.guide as { width?: number; height?: number };
+      const width = guideSize.width ?? 0;
+      const height = guideSize.height ?? 0;
       let guideBitmap: ImageBitmap;
       try {
-        guideBitmap = await createImageBitmap(guide);
+        guideBitmap = await createImageBitmap(input.guide);
       } catch (error) {
         throw new MatteRunError('runtime', `Could not read the guide: ${(error as Error).message}`);
       }
-      // Copy: the transferred buffer is detached and callers keep the store copy.
-      const low = new Uint8Array(lowAlpha);
+      // Copies: the buffers are transferred, and callers keep their own copies.
+      const baseAlpha = input.baseAlpha && input.baseAlpha.length > 0 ? new Uint8Array(input.baseAlpha) : undefined;
+      const lowAlpha = input.lowAlpha && input.lowAlpha.length > 0 ? new Uint8Array(input.lowAlpha) : undefined;
+      const transfer: Transferable[] = [guideBitmap];
+      if (baseAlpha) transfer.push(baseAlpha.buffer as ArrayBuffer);
+      if (lowAlpha) transfer.push(lowAlpha.buffer as ArrayBuffer);
       return this.send(
         {
           id: this.nextId++,
           type: 'refine',
-          lowAlpha: low,
-          lowSize,
+          lowAlpha,
+          baseAlpha,
+          add: input.add ?? null,
+          erase: input.erase ?? null,
           guideBitmap,
           guideWidth: width,
           guideHeight: height,
         },
-        [low.buffer as ArrayBuffer, guideBitmap],
+        transfer,
       );
+    });
+    this.refineRunning = run.then(
+      (result) => {
+        for (const waiter of batch.waiters) waiter.resolve(result);
+      },
+      (error) => {
+        for (const waiter of batch.waiters) waiter.reject(error);
+      },
+    );
+    void this.refineRunning.finally(() => {
+      this.refineRunning = null;
+      this.pumpRefine();
     });
   }
 
@@ -449,7 +547,7 @@ export class SubjectMatteRunner {
    * Weights stay in Cache Storage, so the next run rebuilds without a download
    * and without paying the runtime-module evaluation again.
    */
-  releaseSession(reason: 'idle' | 'clear' | 'photo-change' | 'manual' = 'manual'): Promise<void> {
+  releaseSession(reason: 'idle' | 'clear' | 'photo-change' | 'manual' | 'hidden' = 'manual'): Promise<void> {
     this.clearIdleTimer();
     if (!this.worker || !this.ready) return Promise.resolve();
     this.ready = false;
@@ -500,8 +598,15 @@ export class SubjectMatteRunner {
     this.inflightSegment = null;
     this.inflightPrewarm = null;
     const error = new MatteRunError('runtime', 'Cancelled');
+    this.rejectRefineWaiters(error);
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
+  }
+
+  private rejectRefineWaiters(error: Error): void {
+    const waiting = this.refineWaiting;
+    this.refineWaiting = null;
+    waiting?.waiters.forEach((waiter) => waiter.reject(error));
   }
 
   /** True when no worker is alive. */
@@ -511,6 +616,12 @@ export class SubjectMatteRunner {
 
   dispose(): void {
     this.clearIdleTimer();
+    const error = new MatteRunError('runtime', 'Disposed');
+    this.rejectRefineWaiters(error);
+    // Settle everything still in flight: a terminated worker never answers, and
+    // a pending promise that never rejects leaves the panel "running" forever.
+    for (const pending of this.pending.values()) pending.reject(error);
+    this.pending.clear();
     if (this.worker) {
       try {
         this.worker.postMessage({ id: this.nextId++, type: 'dispose' } satisfies MatteWorkerRequest);
@@ -522,7 +633,6 @@ export class SubjectMatteRunner {
     }
     this.ready = false;
     this.queue = Promise.resolve();
-    this.pending.clear();
   }
 }
 

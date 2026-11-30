@@ -10,7 +10,8 @@ import {
   writeMatteResult,
 } from '../../engine/optical/matteResultCache';
 import { planMatteRuntime, matteRuntimeModeOverride } from '../../engine/optical/matteRuntimePolicy';
-import { composeMatteAlpha, softEdgeRatio, strokeCoverage } from '../../engine/optical/subjectMatte';
+import { installMatteSessionRelease } from '../../engine/optical/matteLifecycle';
+import { softEdgeRatio } from '../../engine/optical/subjectMatte';
 import { isMobileDevice, shouldPrewarmMatte } from '../../engine/platform/deviceProfile';
 import { MatteInspector } from './MatteInspector';
 
@@ -162,9 +163,12 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const mobile = useMemo(() => isMobileDevice(), []);
   const prewarmStarted = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
-  // Low-res alpha the displayed composition was last refined from (auto base or
-  // composed stroke result); dedupes the effect when nothing changed.
+  // Composition state the displayed alpha was last refined from: the model base
+  // and how many strokes were in the stack. Together they dedupe the effect
+  // when nothing changed — including the case where the last stroke was removed,
+  // which must re-refine so the brush result stops being displayed.
   const compositionBaseRef = useRef<Uint8Array | null>(null);
+  const compositionStrokesRef = useRef(0);
 
   useEffect(() => {
     const node = panelRef.current;
@@ -259,10 +263,18 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     activateMattePhoto(photoKey);
     setMatteTimings(null, null);
     compositionBaseRef.current = null;
+    compositionStrokesRef.current = 0;
     // P0.1: a photo switch is a natural release point — the next press rebuilds
     // one session instead of holding the previous photo's arenas next to it.
     if (mobile) void getSubjectMatteRunner().releaseSession('photo-change');
   }, [photoKey, activateMattePhoto, mobile, setMatteTimings]);
+
+  // WO-HF-02 · WO-01: a backgrounded/navigated-away phone tab releases the
+  // session instead of carrying it into the next visit (see matteLifecycle.ts).
+  useEffect(
+    () => installMatteSessionRelease(getSubjectMatteRunner(), { mobile }),
+    [mobile],
+  );
 
   const softRatio = useMemo(
     () => (matteAlpha ? softEdgeRatio(matteAlpha) : 0),
@@ -414,20 +426,33 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
 
   useEffect(() => {
     if (!matteLowAlpha || !image) return;
-    // Strokes are normalized; rasterize them on the grid the model alpha uses.
-    const gridSize = Math.round(Math.sqrt(matteLowAlpha.length)) || undefined;
-    const add = strokeCoverage(matteAdd, gridSize);
-    const erase = strokeCoverage(matteErase, gridSize);
-    if (!add && !erase && compositionBaseRef.current === matteLowAlpha) return;
+    const strokeCount =
+      (matteAdd?.reduce((total, mask) => total + (mask.kind === 'brush' ? mask.strokes.length : 0), 0) ?? 0) +
+      (matteErase?.reduce((total, mask) => total + (mask.kind === 'brush' ? mask.strokes.length : 0), 0) ?? 0);
+    if (
+      strokeCount === 0 &&
+      compositionBaseRef.current === matteLowAlpha &&
+      compositionStrokesRef.current === 0
+    ) {
+      return;
+    }
     let cancelled = false;
     // Debounce: a stroke commits per pointer frame; refine once it settles.
     const timer = window.setTimeout(() => {
-      const low = composeMatteAlpha(matteLowAlpha, add, erase);
+      // Composition (stroke rasterization) and the edge-aware upsample both run
+      // in the worker: a brush action no longer blocks the UI thread — the 512
+      // grid cost 1.7 s per 200-point stroke on the main thread.
       getSubjectMatteRunner()
-        .refine(low, image.previewCanvas)
+        .refineMatte({
+          baseAlpha: matteLowAlpha,
+          add: matteAdd,
+          erase: matteErase,
+          guide: image.previewCanvas,
+        })
         .then((result) => {
           if (cancelled) return;
-          compositionBaseRef.current = low;
+          compositionBaseRef.current = matteLowAlpha;
+          compositionStrokesRef.current = strokeCount;
           setMatteAlpha(result.alpha, { width: result.width, height: result.height, lowAlpha: matteLowAlpha });
         })
         .catch((error: unknown) => {
@@ -550,6 +575,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     clearMatte();
     setMatteTimings(null, null);
     compositionBaseRef.current = null;
+    compositionStrokesRef.current = 0;
     dropMatteResults(photoKey);
     if (mobile) void getSubjectMatteRunner().releaseSession('clear');
     committed({ matteAdd: null, matteErase: null });
