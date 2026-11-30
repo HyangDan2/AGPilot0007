@@ -16,8 +16,10 @@ import type { MatteWorkerProgress, MatteWorkerRequest, MatteWorkerResponse } fro
  * WO-HF-01.2 removed the 3.5 s click-to-alpha budget, so the pipeline is free to
  * trade time for quality. The model, its grid, its preprocessing and its output
  * semantics come from `matteModels.ts` (`resolveMatteModel()`); nothing here
- * assumes 512 any more. On the `hf-01-2-model-upgrade` branch the default spec is
- * BiRefNet_lite 1024, and the 512 checkpoint stays selectable.
+ * assumes 512 any more. The default spec is the shipped 512 FP16 checkpoint
+ * (`DEFAULT_MATTE_MODEL_ID`); `selectRuntimeMatteModel` steps down to the 512
+ * FP32 browser graph on adapters without `shader-f16`, and U2-Netp 320 on WASM
+ * is the last candidate if neither 512 graph builds.
  *
  * Grid-sized work (`squareRgba` / `cropRgba` / `mergeCropAlpha` canvases, the
  * `lowSize` passed to `cleanMatteAlpha` / `refineMatteAlpha`, and the warm-up

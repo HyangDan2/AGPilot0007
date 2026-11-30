@@ -12,9 +12,17 @@ import { MATTE_SIZE, SUBJECT_MATTE_MODEL } from './subjectMatte';
  * This module is that place. `SUBJECT_MATTE_MODEL` and `MATTE_SIZE` stay the
  * description of the original 512 checkpoint (and the source of truth for
  * `tests/subject-matte.test.ts`), while the inference path now asks this
- * registry which model it may load. On this branch (`hf-01-2-model-upgrade`)
- * the default is BiRefNet_lite 1024 so a desktop WebGPU run exercises it
- * immediately; the 512 checkpoint stays selectable. The seam is:
+ * registry which model it may load. That checkpoint is also the default
+ * (`DEFAULT_MATTE_MODEL_ID`), so registry, worker grid and `maskUiStore` all
+ * agree on 512. The runtime chain the worker actually walks is:
+ *
+ *   1. 512 FP16 (`SUBJECT_MATTE_MODEL`, the default) on a `shader-f16` adapter
+ *   2. 512 FP32 (`birefnet-lite-512-fp32-compat`) when the adapter cannot run fp16 weights
+ *   3. U2-Netp 320 (`u2netp-320-fp32-compat`) on WASM if neither 512 graph builds
+ *
+ * The measured 1024 exports stay in the registry as selectable candidates for a
+ * later, qualified swap, but none of them is loaded unless a caller asks for it
+ * by id. The seam is:
  *
  * 1. `initialize()` loads `spec.weights` instead of `SUBJECT_MATTE_MODEL`
  *    (same `loadMatteWeights` options: url, bytes, sha256).
@@ -80,14 +88,14 @@ export interface MatteModelSpec {
 }
 
 /**
- * Model the pipeline loads when no id is given.
- *
- * This branch is the HF-01.2 test branch: BiRefNet_lite 1024 is the pinned
- * default so `npm run dev` here exercises the 1024 grid on a desktop WebGPU
- * device. `birefnet-lite-512-fp16` stays selectable (`resolveMatteModel(id)`) and
- * is what `subjectMatte.ts` still describes for the shipped pipeline.
+ * Model the pipeline loads when no id is given: the shipped 512 FP16 checkpoint
+ * that `subjectMatte.ts` describes. `selectRuntimeMatteModel` keeps it as the
+ * first runtime choice and only steps down to 512 FP32 / U2-Netp 320 when the
+ * adapter cannot run it, so the default here is the primary model, not the
+ * last resort. The 1024 exports of the HF-01.2 round are reachable by id
+ * (`resolveMatteModel('birefnet-lite-1024-fp32')`) but are not the default.
  */
-export const DEFAULT_MATTE_MODEL_ID = 'birefnet-lite-1024-fp32';
+export const DEFAULT_MATTE_MODEL_ID = SUBJECT_MATTE_MODEL.id;
 
 /**
  * WO-HF-01.2 candidates, measured on 5 cases with the app's own post-processing
@@ -126,6 +134,7 @@ export const MATTE_MODEL_SPECS: readonly MatteModelSpec[] = Object.freeze([
   {
     // Id kept from the HF-01.2 evaluation round (tests and the QA report cite it),
     // but the weights are the fp16 export: same architecture, half the download.
+    // Selectable candidate only — the pipeline default is the 512 checkpoint.
     id: 'birefnet-lite-1024-fp32',
     label: 'BiRefNet_lite 1024 (fp16 export) — pinned',
     inputSize: 1024,
@@ -336,7 +345,11 @@ export function matteModelMegabytes(spec: MatteModelSpec = resolveMatteModel()):
   return Math.round(spec.weights.bytes / (1024 * 1024));
 }
 
-/** Use browser-oriented exports rather than the stock 1024 graph. */
+/**
+ * First model the worker tries: 512 FP16 on a `shader-f16` adapter, otherwise the
+ * 512 FP32 browser graph. Never the stock 1024 export (`matte.worker.ts` falls
+ * back to U2-Netp 320 on WASM if this one cannot build).
+ */
 export function selectRuntimeMatteModel(hasShaderF16: boolean): MatteModelSpec {
   return resolveMatteModel(hasShaderF16 ? SUBJECT_MATTE_MODEL.id : 'birefnet-lite-512-fp32-compat');
 }

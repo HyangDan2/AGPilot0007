@@ -14,24 +14,27 @@ import { cleanMatteAlpha } from '../src/engine/optical/matteCleanup';
 import { refineMatteAlpha } from '../src/engine/optical/matteRefine';
 
 describe('matte model registry (WO-HF-01.2)', () => {
-  it('defaults the pipeline to the pinned BiRefNet_lite 1024 checkpoint', () => {
-    expect(DEFAULT_MATTE_MODEL_ID).toBe('birefnet-lite-1024-fp32');
+  it('defaults the pipeline to the shipped 512 FP16 checkpoint', () => {
+    expect(DEFAULT_MATTE_MODEL_ID).toBe(SUBJECT_MATTE_MODEL.id);
+    expect(DEFAULT_MATTE_MODEL_ID).toBe('birefnet-lite-512-fp16');
     const spec = resolveMatteModel();
     expect(spec.id).toBe(DEFAULT_MATTE_MODEL_ID);
-    expect(spec.inputSize).toBe(1024);
-    expect(DEFAULT_MATTE_GRID_SIZE).toBe(1024);
+    expect(spec.inputSize).toBe(MATTE_SIZE);
+    expect(spec.inputSize).toBe(512);
+    expect(DEFAULT_MATTE_GRID_SIZE).toBe(512);
     expect(spec.output).toBe('logits');
     expect(spec.mean).toEqual(SUBJECT_MATTE_MODEL.mean);
     expect(spec.std).toEqual(SUBJECT_MATTE_MODEL.std);
-    expect(spec.weights.bytes).toBe(114_538_221);
-    expect(spec.weights.sha256).toBe(
-      'd39b897ceb16ae654c1731f3dba0cf9b368d9cae74b5a57459b455cc8bfec402',
-    );
-    expect(spec.weights.sameOrigin).toBe('models/birefnet-lite-1024-fp16.onnx');
-    expect(spec.weights.url).toContain('onnx-community/BiRefNet_lite-ONNX');
+    expect(spec.weights.bytes).toBe(98_451_949);
+    expect(spec.weights.sha256).toBe(SUBJECT_MATTE_MODEL.sha256);
+    expect(spec.weights.sameOrigin).toBe('models/birefnet-lite-512-fp16.onnx');
+    expect(spec.weights.url).toContain('birefnet-lite-512-onnx');
     expect(spec.license.spdx).toBe('MIT');
     expect(spec.license.commercialUse).toBe(true);
-    expect(matteModelMegabytes(spec)).toBe(109);
+    expect(matteModelMegabytes(spec)).toBe(94);
+    // The measured 1024 exports stay selectable, but they are not the default.
+    expect(resolveMatteModel('birefnet-lite-1024-fp32').inputSize).toBe(1024);
+    expect(DEFAULT_MATTE_MODEL_ID).not.toBe('birefnet-lite-1024-fp32');
   });
 
   it('selects FP32 compatibility on adapters without shader-f16', () => {
@@ -169,7 +172,7 @@ describe('alphaFromModelOutput size seam', () => {
     expect(alpha[1]).toBe(0);
   });
 
-  it('decodes a 1024 grid (the branch default) and takes probability outputs as-is', () => {
+  it('decodes a 1024 grid (a registered spec grid, not the default) and takes probability outputs as-is', () => {
     const size = 1024;
     const logits = new Float32Array(size * size);
     expect(alphaFromModelOutput({ data: logits, dims: [1, 1, size, size] }, size).length).toBe(
