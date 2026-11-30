@@ -114,6 +114,19 @@ export type MatteFailure =
   | 'runtime'
   | null;
 
+/** Per-photo matte kept in memory so switching photos never leaks a matte. */
+export interface MatteSnapshot {
+  alpha: Uint8Array;
+  lowAlpha: Uint8Array | null;
+  width: number;
+  height: number;
+  view: MatteView;
+  zoom: 100 | 400;
+}
+
+/** Photos whose matte stays cached; oldest is dropped first. */
+export const MATTE_CACHE_LIMIT = 8;
+
 export interface MaskUiStore {
   local: LocalAdjustmentState;
   selectedGroupId: string | null;
@@ -144,6 +157,13 @@ export interface MaskUiStore {
   matteInspectorOpen: boolean;
   /** While refining, Focus/Defocus/Eraser strokes edit the matte, not the depth guide. */
   matteRefining: boolean;
+  /** Photo key owning the live matte (`workspaceKey` or `sourceUrl`). */
+  mattePhotoKey: string | null;
+  /** Matte per photo; independent of the lens blur state that lives in history. */
+  matteByPhoto: Record<string, MatteSnapshot>;
+  mattePhotoOrder: string[];
+  activateMattePhoto: (key: string | null) => void;
+  forgetMattePhoto: (key: string) => void;
   beginMatte: () => void;
   setMatteProgress: (progress: number | null) => void;
   setMatteRunning: () => void;
@@ -213,6 +233,78 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
     matteView: 'cutout',
     matteInspectorOpen: false,
     matteRefining: false,
+    mattePhotoKey: null,
+    matteByPhoto: {},
+    mattePhotoOrder: [],
+    activateMattePhoto: (key) =>
+      set((store) => {
+        if (store.mattePhotoKey === key) return {};
+        // Stash the live matte under the photo that produced it, then restore
+        // or clear for the photo being opened: no mask may cross photos.
+        let matteByPhoto = store.matteByPhoto;
+        let mattePhotoOrder = store.mattePhotoOrder;
+        const previous = store.mattePhotoKey;
+        if (previous && store.matteAlpha) {
+          matteByPhoto = {
+            ...matteByPhoto,
+            [previous]: {
+              alpha: store.matteAlpha,
+              lowAlpha: store.matteLowAlpha,
+              width: store.matteWidth,
+              height: store.matteHeight,
+              view: store.matteView,
+              zoom: store.matteZoom,
+            },
+          };
+          mattePhotoOrder = [...mattePhotoOrder.filter((entry) => entry !== previous), previous];
+          while (mattePhotoOrder.length > MATTE_CACHE_LIMIT) {
+            const dropped = mattePhotoOrder[0];
+            mattePhotoOrder = mattePhotoOrder.slice(1);
+            const trimmed = { ...matteByPhoto };
+            delete trimmed[dropped];
+            matteByPhoto = trimmed;
+          }
+        }
+        if (!key) {
+          return {
+            matteByPhoto,
+            mattePhotoOrder,
+            mattePhotoKey: null,
+            matteAlpha: null,
+            matteLowAlpha: null,
+            matteStatus: 'idle' as MatteStatus,
+            matteProgress: null,
+            matteError: null,
+            matteFailure: null,
+            matteInspectorOpen: false,
+          };
+        }
+        const restored = matteByPhoto[key];
+        const next: Partial<MaskUiStore> = {
+          matteByPhoto,
+          mattePhotoOrder,
+          mattePhotoKey: key,
+          matteAlpha: restored?.alpha ?? null,
+          matteLowAlpha: restored?.lowAlpha ?? null,
+          matteWidth: restored?.width ?? DEFAULT_MATTE_GRID_SIZE,
+          matteHeight: restored?.height ?? DEFAULT_MATTE_GRID_SIZE,
+          matteView: restored?.view ?? store.matteView,
+          matteZoom: restored?.zoom ?? store.matteZoom,
+          matteStatus: restored ? ('ready' as MatteStatus) : ('idle' as MatteStatus),
+          matteProgress: null,
+          matteError: null,
+          matteFailure: null,
+          matteInspectorOpen: !!restored,
+          matteRefining: false,
+        };
+        return next;
+      }),
+    forgetMattePhoto: (key) =>
+      set((store) => {
+        const matteByPhoto = { ...store.matteByPhoto };
+        delete matteByPhoto[key];
+        return { matteByPhoto, mattePhotoOrder: store.mattePhotoOrder.filter((entry) => entry !== key) };
+      }),
     beginMatte: () =>
       set({ matteStatus: 'loading', matteProgress: null, matteError: null, matteFailure: null }),
     setMatteProgress: (progress) => set({ matteProgress: progress }),

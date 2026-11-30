@@ -252,3 +252,12 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - 수동 교정 재보정(`refine` 메시지)은 클린업을 다시 적용하지 않는다. 합성 알파에는 이미 클린업된 베이스와 사용자 스트로크가 들어 있어, 재적용하면 브러시 결과가 깎이기 때문이다.
 - 업샘플 구현(`matteRefine.ts`)은 9151d7e와 같다. 대체 업샘플(Guided filter)·색선 기반 알파·전역 바이리랄 샤프닝은 `docs/qa/hf01_1/README.md` §9에서 실측 비교 후 기각했다. 다시 시도하려면 같은 지표(soft edge·경계 전이·피복)를 전 케이스에서 비교해야 한다.
 - 검사: `npx vitest run tests/matte-cleanup.test.ts tests/matte-refine.test.ts tests/subject-matte.test.ts tests/matte-client.test.ts`.
+
+## WO-HF-01.3 Alpha × PSF 통합과 UAT 하네스 (2026-11-30)
+
+- 레거시 Geometry·Local Masks UI는 `PhaseTools`에서, 캔버스 오버레이는 `Viewport`의 `LEGACY_*_UI` 상수에서 숨긴다. 엔진·계약·레시피 필드는 그대로이므로 되살릴 때는 상수와 섹션만 복원한다.
+- Lens Blur는 **서브젝트 매트가 있을 때만** 동작한다(`planLensBlur(state, size, capability, alpha)`). 매트도 레거시 depth 가이드도 없으면 `null`이므로 radial 자동 폴백을 다시 넣지 않는다.
+- 합성은 `배경판(정규화 컨볼루션) → PSF 게더 → 알파 합성` 순서다. `LENS_PLATE_FRAGMENT`(시드 1회 + 정제 3회, 하프 해상도)와 `LENS_BLUR_FRAGMENT`의 `u_q02_lens_alpha_mode` 경로를 함께 고쳐야 한다. 타일 내보내기는 `LensBlurPlan.alphaRect`(프레임 UV)로 크롭과 매트를 맞춘다.
+- 검사: `npx vitest run tests/alpha-psf.test.ts tests/lens-photo-state.test.ts tests/lens-blur.test.ts tests/lens-tiled.test.ts`.
+- UAT 하네스: `npx vite build` → `node tools/qa/hf013-serve.mjs --root dist --port 4173` → `node tools/qa/hf013-uat.mjs --phase blur|inspect|mobile|ui ...`. 가중치는 `public/models/`(로컬 제외)에 둔다. 게이트웨이 호스트에서 BiRefNet WebGPU는 GPU 프로세스를 죽여 WebGL 프리뷰까지 잃으므로 하네스가 기본으로 그 가중치만 차단하고(`HF013_ALLOW_WEBGPU_MODEL=1`로 해제) 앱의 WASM 폴백으로 검증한다. 근거와 수치는 `docs/qa/hf01_3/README.md`.
+- 갤러리·지표: `python3 tools/qa/hf013-gallery.py --raw <raw> --out docs/qa/hf01_3`.

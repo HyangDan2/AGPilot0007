@@ -8,6 +8,7 @@ import type { OpticalTransform } from '../contracts/optical';
 import type { MaskData } from '../contracts/masks';
 import type { LocalAdjustmentState } from '../contracts/localAdjustments';
 import type { LensBlurState, LensBlurPlan } from '../contracts/lensBlur';
+import type { AlphaMatte } from '../optical/alphaMatte';
 import type { LocalStagePlan } from './localStageSeam';
 
 export type CompareMode = 'none' | 'original' | 'split';
@@ -38,6 +39,11 @@ export interface RenderSettings {
   lensBlur?: LensBlurState;
   /** Planned lens blur for the current render size; null/undefined bypasses the pass. */
   lensStage?: LensBlurPlan | null;
+  /**
+   * WO-HF-01.3 subject matte shared by preview and export so both run the same
+   * alpha × PSF contract. Null/absent keeps the legacy depth-guide behaviour.
+   */
+  alphaMatte?: AlphaMatte | null;
 }
 
 /**

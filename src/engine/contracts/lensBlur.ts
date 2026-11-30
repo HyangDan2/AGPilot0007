@@ -1,4 +1,5 @@
 import { normalizeMasks, validateMasks, type MaskData } from './masks';
+import type { AlphaMatte } from '../optical/alphaMatte';
 
 export interface LensBlurState {
   enabled: boolean;
@@ -75,6 +76,15 @@ export interface LensBlurPlan {
    * when `halfRes`), not output resolution; null = procedural depth.
    */
   depth: Float32Array | null;
+  /**
+   * WO-HF-01.3 subject matte driving the FG/BG separation (alpha 1 = subject).
+   * Present only on the matte path; the renderer uploads it once per object.
+   */
+  alpha?: AlphaMatte | null;
+  /** True when the gather reads the background plate and composites by alpha. */
+  alphaMode?: boolean;
+  /** Frame-space UV rect (`x0,y0,x1,y1`) the gather scene covers (tiled crops). */
+  alphaRect?: [number, number, number, number];
 }
 
 /** Q02 implements this in `src/engine/optical/lensBlur*`; null keeps the byte-equal path. */

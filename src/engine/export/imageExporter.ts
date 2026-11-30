@@ -227,6 +227,7 @@ export async function prepareExportImage(
       { ...settings.lensBlur, quality: 'export' },
       { width: exportWidth, height: exportHeight },
       { maxTextureSize: maxTexSize },
+      settings.alphaMatte ?? null,
     );
   }
   const pipelineSettings = lensStage ? { ...settings, lensStage } : settings;

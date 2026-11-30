@@ -35,7 +35,10 @@ const state = (extra: Partial<LensBlurState> = {}): LensBlurState =>
     rotationDeg: 0,
     quality: 'export',
     highlightBoost: 0,
-    depthMask: null,
+    // WO-HF-01.3: the radial fallback is gone, so a plan needs a depth source.
+    // These tests exercise the legacy painted-depth path; the alpha path has its
+    // own suite (tests/alpha-psf.test.ts).
+    depthMask: [linearMask()],
     ...extra,
   });
 
@@ -116,19 +119,21 @@ const bilinearUpsample = (
 };
 
 
-const linearMask = (extra: Partial<LinearMask> = {}): LinearMask => ({
-  id: 'depth-linear',
-  name: 'Depth',
-  enabled: true,
-  blend: 'add',
-  opacity: 1,
-  inverted: false,
-  kind: 'linear',
-  start: { x: 0, y: 0.5 },
-  end: { x: 1, y: 0.5 },
-  feather: 0,
-  ...extra,
-});
+function linearMask(extra: Partial<LinearMask> = {}): LinearMask {
+  return {
+    id: 'depth-linear',
+    name: 'Depth',
+    enabled: true,
+    blend: 'add',
+    opacity: 1,
+    inverted: false,
+    kind: 'linear',
+    start: { x: 0, y: 0.5 },
+    end: { x: 1, y: 0.5 },
+    feather: 0,
+    ...extra,
+  };
+}
 
 describe('lens blur CoC model', () => {
   it('is zero inside the focus band and monotonic outside it', () => {
@@ -241,6 +246,18 @@ describe('lens blur plan', () => {
     );
     expect(plain).not.toBeNull();
     expect(refined).toEqual(plain);
+  });
+
+  it('stays inert without a subject matte or a legacy depth guide (no radial fallback)', () => {
+    // WO-HF-01.3: enabling the panel must never blur an arbitrary frame.
+    expect(planLensBlur(state({ depthMask: null }), { width: 320, height: 240 }, CAPABILITY)).toBeNull();
+    expect(
+      planLensBlur(state({ depthMask: null, subjectMask: null }), { width: 320, height: 240 }, CAPABILITY),
+    ).toBeNull();
+    // A disabled guide is the same as none.
+    expect(
+      planLensBlur(state({ depthMask: [linearMask({ enabled: false })] }), { width: 320, height: 240 }, CAPABILITY),
+    ).toBeNull();
   });
 
   it('uses half resolution for preview and clamps to the texture limit', () => {

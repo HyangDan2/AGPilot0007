@@ -4,7 +4,6 @@ import type { LinearMask, RadialMask } from '../src/engine/contracts/masks';
 import {
   MAX_TAPS,
   planLensBlur,
-  proceduralDepth,
   rasterizeDepthMask,
 } from '../src/engine/optical/lensBlur';
 import {
@@ -32,7 +31,8 @@ const state = (extra: Partial<LensBlurState> = {}): LensBlurState =>
     rotationDeg: 0,
     quality: 'export',
     highlightBoost: 0,
-    depthMask: null,
+    // WO-HF-01.3: no radial fallback — every tile test carries a depth source.
+    depthMask: [linear()],
     ...extra,
   });
 
@@ -45,23 +45,27 @@ const base = {
   inverted: false,
 };
 
-const radial = (centerX: number, centerY: number): RadialMask => ({
-  ...base,
-  kind: 'radial',
-  center: { x: centerX, y: centerY },
-  radiusX: 0.22,
-  radiusY: 0.16,
-  rotation: 0,
-  feather: 0.05,
-});
+function radial(centerX: number, centerY: number): RadialMask {
+  return {
+    ...base,
+    kind: 'radial',
+    center: { x: centerX, y: centerY },
+    radiusX: 0.22,
+    radiusY: 0.16,
+    rotation: 0,
+    feather: 0.05,
+  };
+}
 
-const linear = (): LinearMask => ({
-  ...base,
-  kind: 'linear',
-  start: { x: 0.1, y: 0.2 },
-  end: { x: 0.9, y: 0.8 },
-  feather: 0.08,
-});
+function linear(): LinearMask {
+  return {
+    ...base,
+    kind: 'linear',
+    start: { x: 0.1, y: 0.2 },
+    end: { x: 0.9, y: 0.8 },
+    feather: 0.08,
+  };
+}
 
 const regionSlice = (full: Float32Array, frameWidth: number, tile: { x: number; y: number; width: number; height: number }): Float32Array => {
   const out = new Float32Array(tile.width * tile.height);
@@ -187,14 +191,36 @@ describe('planLensTileStage', () => {
     }
   });
 
-  it('disables the depth tap guard for the unguarded procedural field', () => {
+  it('keeps the depth tap guard on painted depth and drops it on the matte path', () => {
     if (!template) throw new Error('template missing');
-    expect(template.paintedDepth).toBe(false);
-    const procedural = planLensTileStage(template, frame, { x: 0, y: 0, width: 300, height: 200 });
-    expect(procedural.guardStrength).toBe(0);
-    const masks = [radial(0.5, 0.5)];
-    const painted = { ...template, paintedDepth: true, state: { ...template.state, depthMask: masks } };
-    expect(planLensTileStage(painted, frame, { x: 0, y: 0, width: 300, height: 200 }).guardStrength).toBe(1);
+    expect(template.paintedDepth).toBe(true);
+    expect(planLensTileStage(template, frame, { x: 0, y: 0, width: 300, height: 200 }).guardStrength).toBe(1);
+    // The matte path separates foreground colour before the gather, so the guard
+    // is redundant there and must stay off.
+    const matte = { width: 8, height: 8, data: new Uint8Array(64).fill(255) };
+    const alphaTemplate = createLensTileTemplate(state(), frame, CAPABILITY, matte);
+    expect(alphaTemplate).not.toBeNull();
+    if (!alphaTemplate) return;
+    expect(alphaTemplate.alpha?.data).toBe(matte.data);
+    expect(alphaTemplate.alpha?.width).toBe(8);
+    expect(planLensTileStage(alphaTemplate, frame, { x: 0, y: 0, width: 300, height: 200 }).guardStrength).toBe(0);
+  });
+
+  it('maps the matte rect of every crop into frame space', () => {
+    const matte = { width: 8, height: 8, data: new Uint8Array(64).fill(255) };
+    const alphaTemplate = createLensTileTemplate(state(), frame, CAPABILITY, matte);
+    if (!alphaTemplate) throw new Error('alpha template missing');
+    const crop = { x: 600, y: 300, width: 800, height: 600 };
+    const plan = planLensTileStage(alphaTemplate, frame, crop);
+    expect(plan.alphaMode).toBe(true);
+    expect(plan.alphaRect).toEqual([
+      crop.x / frame.width,
+      1 - (crop.y + crop.height) / frame.height,
+      (crop.x + crop.width) / frame.width,
+      1 - crop.y / frame.height,
+    ]);
+    expect(plan.depth).not.toBeNull();
+    expect(plan.depth![0]).toBeCloseTo(0, 6);
   });
 
   it('slices the painted depth stack in global coordinates across a seam', () => {
@@ -227,23 +253,11 @@ describe('planLensTileStage', () => {
     expect(again.depth).toEqual(plan.depth);
   });
 
-  it('falls back to procedural depth in global coordinates', () => {
-    if (!template) throw new Error('template missing');
-    const crop = { x: 1_500, y: 1_000, width: 900, height: 700 };
-    const plan = planLensTileStage(template, frame, crop);
-    expect(plan.depth).not.toBeNull();
-    if (!plan.depth) return;
-    for (let y = 0; y < crop.height; y += 97) {
-      for (let x = 0; x < crop.width; x += 89) {
-        const expected = proceduralDepth(
-          (crop.x + x + 0.5) / frame.width,
-          (crop.y + y + 0.5) / frame.height,
-          frame.width,
-          frame.height,
-        );
-        expect(plan.depth[y * crop.width + x]).toBeCloseTo(expected, 6);
-      }
-    }
+  it('stays inert without a depth source instead of a procedural field', () => {
+    // WO-HF-01.3: the radial-depth fallback was removed from the plan contract.
+    const bare = state({ depthMask: null });
+    expect(createLensTileTemplate(bare, frame, CAPABILITY)).toBeNull();
+    expect(createLensTileTemplate(bare, frame, CAPABILITY, null)).toBeNull();
   });
 
   it('rejects non-geometric depth masks', () => {

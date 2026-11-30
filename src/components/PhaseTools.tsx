@@ -1,36 +1,25 @@
-import { Aperture, Crop, Layers, Thermometer } from 'lucide-react';
-import { GeometryPanel } from './geometry/GeometryPanel';
+import { Aperture, Thermometer } from 'lucide-react';
 import { LensBlurPanel } from './optical/LensBlurPanel';
 import { DevelopPanel } from './raw/DevelopPanel';
-import { MaskControls } from './masks/MasksWorkspace';
 import { useEditorStore } from '../stores/editorStore';
 
 const sectionHeader =
   'flex items-center gap-1.5 border-b border-[color:var(--ui-border-1b212c)] pb-1 text-xs font-semibold uppercase tracking-wider text-[color:var(--ui-text-amber-400)]/90';
-const toggleBase =
-  'rounded border px-2 py-0.5 text-[10px] normal-case tracking-normal transition-colors';
 
 /**
- * Phase-1 editing blocks (geometry, lens blur, RAW develop, masks) shared by the
- * desktop AdjustmentPanel and the mobile tools sheet. Edit state and the commit
- * path stay in the editor store; this component only lays the blocks out.
+ * Phase-1 editing blocks shared by the desktop AdjustmentPanel and the mobile
+ * tools sheet.
+ *
+ * WO-HF-01.3: the legacy Geometry panel (crop / rotate / straighten /
+ * perspective) and the legacy Local Masks panel (brush / linear / radial /
+ * luminance / color range) are no longer rendered in either layout. The
+ * geometry engine, its state contracts and recipe compatibility stay intact —
+ * old recipes still load and render, only the entry points are hidden.
+ * Lens blur keeps its own subject-matte correction brush, separate from the
+ * local adjustment engine.
  */
 export function PhaseTools() {
-  const {
-    image,
-    geometry,
-    optical,
-    setGeometry,
-    setOptical,
-    isCropEditing,
-    setCropEditing,
-    lensBlur,
-    setLensBlur,
-    setLensBlurDepthEditing,
-    rawDevelop,
-    develop,
-    setDevelop,
-  } = useEditorStore();
+  const { image, lensBlur, setLensBlur, rawDevelop, develop, setDevelop } = useEditorStore();
 
   const asShot = rawDevelop?.report?.asShotTemperatureK != null
     ? { temperatureK: rawDevelop.report.asShotTemperatureK, tint: 0 }
@@ -38,37 +27,6 @@ export function PhaseTools() {
 
   return (
     <div data-testid="phase-tools" className="space-y-6">
-      {image && (
-        <section className="space-y-2">
-          <div className={sectionHeader}>
-            <Crop className="w-3.5 h-3.5" />
-            <span className="flex-1">Geometry</span>
-            <button
-              type="button"
-              data-testid="geometry-crop-toggle"
-              aria-pressed={isCropEditing}
-              aria-label="Toggle crop editing"
-              onClick={() => setCropEditing(!isCropEditing)}
-              className={`${toggleBase} ${isCropEditing ? 'border-[color:var(--ui-accent)] text-[color:var(--ui-accent)]' : 'border-[color:var(--ui-border-1e2430)] text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]'}`}
-            >
-              Crop
-            </button>
-          </div>
-          <GeometryPanel
-            className="p-0"
-            geometry={geometry}
-            optical={optical}
-            onGeometryChange={(patch) =>
-              setGeometry({ ...useEditorStore.getState().geometry, ...patch }, false)
-            }
-            onOpticalChange={(next) => setOptical(next, false)}
-            onCommitEnd={() => {
-              const state = useEditorStore.getState();
-              state.applyParameterGroups({ geometry: state.geometry, optical: state.optical });
-            }}
-          />
-        </section>
-      )}
       {image && (
         <section className="space-y-2" data-testid="lens-blur-section">
           <div className={sectionHeader}>
@@ -79,7 +37,7 @@ export function PhaseTools() {
             state={lensBlur}
             onChange={(patch) => {
               setLensBlur(patch, false);
-              if (patch.enabled === false) setLensBlurDepthEditing(false);
+              if (patch.enabled === false) useEditorStore.getState().setLensBlurDepthEditing(false);
             }}
             onCommitStart={() => setLensBlur({}, false)}
             onCommitEnd={() => setLensBlur({}, true)}
@@ -93,15 +51,6 @@ export function PhaseTools() {
             <span className="flex-1">RAW develop</span>
           </div>
           <DevelopPanel state={develop} asShot={asShot} onChange={setDevelop} />
-        </section>
-      )}
-      {image && (
-        <section className="space-y-2">
-          <div className={sectionHeader}>
-            <Layers className="w-3.5 h-3.5" />
-            <span className="flex-1">Masks</span>
-          </div>
-          <MaskControls className="max-w-full" />
         </section>
       )}
     </div>
