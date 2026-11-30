@@ -2,9 +2,11 @@ import {applyTheme,useUIStore,SHARED_THEME_KEY} from './stores/uiStore';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import {installServiceWorkerUpdateHandover} from './pwa';
 import './index.css';
 
 applyTheme(useUIStore.getState().theme);
+installServiceWorkerUpdateHandover();
 
 // Another HD2Lab surface changed the shared theme: follow it here.
 window.addEventListener('storage',event=>{

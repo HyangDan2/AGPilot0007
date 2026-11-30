@@ -51,15 +51,30 @@ test.describe('Mobile UI feature parity (WO-P1-HOTFIX-01)', () => {
   test.skip(({ isMobile }) => !isMobile, 'mobile profiles only');
 
   for (const vp of VIEWPORTS) {
-    test(`${vp.name} — Tools sheet opens Geometry, Lens blur and Masks and edits reach the store`, async ({ page, browserName }) => {
+    test(`${vp.name} — Tools sheet opens only the subject-matte lens blur; legacy Geometry, Local Masks and lens controls are gone`, async ({ page, browserName }) => {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await openEditor(page);
       await openTools(page);
 
       const panel = page.getByTestId('mobile-tools-panel');
-      await expect(panel.getByTestId('geometry-panel')).toBeVisible();
+
+      // HOTFIX — Mobile Legacy UI Removal: the Tools sheet keeps only the subject
+      // matte × PSF lens blur; Geometry, Local Masks and the legacy lens blur
+      // controls have no renderer and no entry point on the phone.
       await expect(panel.getByTestId('lens-blur-section')).toBeVisible();
-      await expect(panel.getByTestId('mask-panel')).toBeVisible();
+      await expect(panel.getByTestId('geometry-panel')).toHaveCount(0);
+      await expect(panel.getByTestId('mask-panel')).toHaveCount(0);
+      for (const legacy of [
+        'lens-subject-paint',
+        'lens-focus-range',
+        'lens-focus-plane',
+        'lens-blades',
+        'geometry-overlay',
+        'mask-editing-overlay',
+      ]) {
+        await expect(page.getByTestId(legacy)).toHaveCount(0);
+      }
+      await expect(panel.getByTestId('lens-blur-panel')).toContainText('Auto subject');
 
       // Sheet keeps the photo viewport usable: the sheet top stays below half of
       // the canvas, so most of the image remains visible above it.
@@ -67,37 +82,24 @@ test.describe('Mobile UI feature parity (WO-P1-HOTFIX-01)', () => {
       const sheet = (await page.getByTestId('adjustment-sheet').boundingBox())!;
       expect(sheet.y - canvas.y).toBeGreaterThanOrEqual(canvas.height / 2);
       expect(sheet.y).toBeGreaterThanOrEqual(vp.height * 0.4);
-      await shot(page, `${vp.name}-tools-geometry`, browserName);
+      await shot(page, `${vp.name}-tools-legacy-removed`, browserName);
 
-      // Geometry: rotate commits through applyParameterGroups, header Undo reverts.
-      await panel.getByRole('button', { name: 'Rotate right 90 degrees' }).click();
-      await expect.poll(async () => (await state(page)).rotation).toBe(90);
+      // No menu entry either: the header overflow menu must not offer crop,
+      // geometry, masks or the old lens blur controls.
       await page.getByRole('button', { name: 'More options' }).click();
-      await page.getByRole('button', { name: 'Undo' }).click();
-      await expect.poll(async () => (await state(page)).rotation).toBe(0);
-      await page.getByRole('button', { name: 'More options' }).click();
+      const menu = page.getByRole('menu');
+      await expect(menu).toBeVisible();
+      await expect(menu.getByText(/geometry|local masks?|straighten|crop|perspective|radial depth|paint subject/i)).toHaveCount(0);
+      await page.keyboard.press('Escape');
 
-      // Straighten slider writes straight to the editor store.
-      await panel.getByLabel('Straighten').fill('2.5');
-      await expect.poll(async () => (await state(page)).straighten).toBeCloseTo(2.5, 5);
-
-      // Lens blur: the paint control owns the session and enables blur on paint; disabling clears it.
+      // New lens blur stays reachable: enabling it is the only lens state that
+      // writes to the store from the sheet.
       await panel.getByTestId('lens-blur-section').scrollIntoViewIfNeeded();
-      await panel.getByTestId('lens-subject-paint').click();
+      await panel.getByTestId('lens-blur-enabled').check();
       await expect.poll(async () => (await state(page)).lensEnabled).toBe(true);
-      await expect.poll(async () => (await state(page)).depthEditing).toBe(true);
-      await expect(panel.getByTestId('lens-subject-paint')).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.getByTestId('lens-blur-overlay')).toBeVisible();
       await shot(page, `${vp.name}-tools-lens`, browserName);
       await panel.getByTestId('lens-blur-enabled').uncheck();
-      await expect.poll(async () => (await state(page)).depthEditing).toBe(false);
-      await expect(panel.getByTestId('lens-subject-paint')).toHaveAttribute('aria-pressed', 'false');
-
-      // Masks: the panel is reachable and a group can be added from the sheet.
-      await panel.getByTestId('mask-panel').scrollIntoViewIfNeeded();
-      await panel.getByTestId('mask-add-group').click();
-      await expect(panel.getByTestId('mask-group-0')).toBeVisible();
-      await shot(page, `${vp.name}-tools-masks`, browserName);
+      await expect.poll(async () => (await state(page)).lensEnabled).toBe(false);
 
       // Export stays enabled for the active photo.
       await expect(page.getByRole('button', { name: 'Export photo' })).toBeEnabled();

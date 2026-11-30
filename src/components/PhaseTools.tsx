@@ -2,19 +2,23 @@ import { Aperture, Thermometer } from 'lucide-react';
 import { LensBlurPanel } from './optical/LensBlurPanel';
 import { DevelopPanel } from './raw/DevelopPanel';
 import { useEditorStore } from '../stores/editorStore';
+import { isFeatureVisible } from '../config/featureVisibility';
 
 const sectionHeader =
   'flex items-center gap-1.5 border-b border-[color:var(--ui-border-1b212c)] pb-1 text-xs font-semibold uppercase tracking-wider text-[color:var(--ui-text-amber-400)]/90';
 
 /**
- * Phase-1 editing blocks shared by the desktop AdjustmentPanel and the mobile
- * tools sheet.
+ * Photo editing tools shared by the desktop AdjustmentPanel and the mobile
+ * tools sheet, so a feature cannot appear in one layout and stay missing in
+ * the other.
  *
- * WO-HF-01.3: the legacy Geometry panel (crop / rotate / straighten /
- * perspective) and the legacy Local Masks panel (brush / linear / radial /
- * luminance / color range) are no longer rendered in either layout. The
- * geometry engine, its state contracts and recipe compatibility stay intact —
- * old recipes still load and render, only the entry points are hidden.
+ * HOTFIX — Mobile Legacy UI Removal: the legacy Geometry section (crop / rotate
+ * / straighten / perspective) and the legacy Local Masks section (brush /
+ * linear / radial / luminance / colour range) have no renderer here; they were
+ * deleted, not hidden with CSS. `FEATURE_VISIBILITY` keeps both off for every
+ * layout. The geometry engine, its state contracts and recipe compatibility
+ * stay intact — old recipes still load and render.
+ *
  * Lens blur keeps its own subject-matte correction brush, separate from the
  * local adjustment engine.
  */
@@ -27,7 +31,7 @@ export function PhaseTools() {
 
   return (
     <div data-testid="phase-tools" className="space-y-6">
-      {image && (
+      {image && isFeatureVisible('subjectMatteLensBlur') && (
         <section className="space-y-2" data-testid="lens-blur-section">
           <div className={sectionHeader}>
             <Aperture className="w-3.5 h-3.5" />
@@ -44,7 +48,7 @@ export function PhaseTools() {
           />
         </section>
       )}
-      {image && rawDevelop && develop && (
+      {image && rawDevelop && develop && isFeatureVisible('rawDevelop') && (
         <section className="space-y-2" data-testid="develop-section">
           <div className={sectionHeader}>
             <Thermometer className="w-3.5 h-3.5" />

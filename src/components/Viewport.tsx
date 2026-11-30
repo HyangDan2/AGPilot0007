@@ -14,9 +14,8 @@ import { createWebGLPipelineBackend, type WebGLPipelineBackend } from '../engine
 import { runRenderPipelineSync } from '../engine/pipeline/renderPipeline';
 import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/develop';
 import { geometryOutputSize } from '../engine/optical/geometry';
-import { GeometryOverlay } from './geometry/GeometryOverlay';
-import { MaskEditingOverlay } from './masks/MasksWorkspace';
 import { LensBlurOverlay } from './optical/LensBlurOverlay';
+import { isFeatureVisible } from '../config/featureVisibility';
 import { useMaskUiStore } from '../stores/maskUiStore';
 import { createQ02RenderRegistry } from '../engine/optical/modules';
 import { planLensBlur } from '../engine/optical/lensBlur';
@@ -29,14 +28,6 @@ import { Columns, Eye, ZoomIn, ZoomOut, Maximize2, Sparkles, AlertCircle } from 
 import { ImageDropzone } from './ImageDropzone';
 
 // Clamp pan based on viewport geometry and zoom level
-/**
- * WO-HF-01.3: legacy geometry and local-mask overlays are hidden with their
- * panels. The engines and state remain (recipe compatibility); only the
- * on-canvas entry points are removed.
- */
-const LEGACY_GEOMETRY_UI = false;
-const LEGACY_LOCAL_MASKS_UI = false;
-
 function clampPan(
   pan: { x: number; y: number },
   zoom: number,
@@ -85,10 +76,8 @@ export const Viewport: React.FC = () => {
     optical,
     localAdjustments,
     rawDevelop,
-    isCropEditing,
     lensBlur,
     isLensBlurDepthEditing,
-    setGeometry,
     compareMode,
     setCompareMode,
     splitPos,
@@ -107,9 +96,9 @@ export const Viewport: React.FC = () => {
   const matteAlpha = useMaskUiStore((s) => s.matteAlpha);
   const matteVersion = useMaskUiStore((s) => s.matteVersion);
 
-  // Crop editing shows the uncropped corrected frame so the overlay and canvas
-  // share one coordinate space; the committed render applies the crop again.
-  const frameGeometry = isCropEditing ? { ...geometry, crop: null } : geometry;
+  // The crop editor is gone with the Geometry panel (FEATURE_VISIBILITY.geometry),
+  // so the canvas always shows the committed crop.
+  const frameGeometry = geometry;
 
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 0,
@@ -444,7 +433,7 @@ export const Viewport: React.FC = () => {
   // Render on adjustments or comparison mode changes without recreating textures
   useEffect(() => {
     requestRender();
-  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, lensBlur, isCropEditing, compareMode, isPressHolding, splitPos, matteVersion, requestRender]);
+  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, lensBlur, compareMode, isPressHolding, splitPos, matteVersion, requestRender]);
 
   // Step zoom around center helper
   const zoomByStep = useCallback((factor: number) => {
@@ -832,30 +821,10 @@ export const Viewport: React.FC = () => {
                 }}
                 className="rounded border border-[color:var(--ui-border-1e2430)] bg-[var(--ui-bg-11141a)] block shadow-lg"
               />
-              {LEGACY_GEOMETRY_UI && isCropEditing && image && (
-                <GeometryOverlay
-                  className="absolute inset-0 z-10"
-                  geometry={geometry}
-                  hidden={isPressHolding || compareMode === 'original'}
-                  onChange={(patch) => setGeometry({ ...useEditorStore.getState().geometry, ...patch }, false)}
-                  onDragEnd={() => {
-                    const state = useEditorStore.getState();
-                    state.setGeometry(state.geometry, true);
-                  }}
-                />
-              )}
-              {LEGACY_LOCAL_MASKS_UI && image && (
-                <MaskEditingOverlay
-                  className="absolute inset-0 z-10"
-                  aspect={displaySize.width / Math.max(1, displaySize.height)}
-                  hidden={isPressHolding || compareMode === 'original'}
-                  onDragEnd={() => {
-                    const state = useEditorStore.getState();
-                    state.setLocalAdjustments(state.localAdjustments, true);
-                  }}
-                />
-              )}
-              {image && isLensBlurDepthEditing && (
+              {/* Geometry and Local Masks overlays have no renderer: the panels
+                  and their canvas entry points were deleted (not CSS-hidden) and
+                  FEATURE_VISIBILITY keeps both off on PC and mobile. */}
+              {image && isFeatureVisible('subjectMatteLensBlur') && isLensBlurDepthEditing && (
                 <LensBlurOverlay
                   className="z-10"
                   depthMask={null}
