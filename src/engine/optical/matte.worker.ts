@@ -7,23 +7,37 @@ import {
   type OrtSessionLike,
 } from './matteInference';
 import { MatteModelError, loadMatteWeights, type MatteCacheStorageLike } from './matteModel';
-import { resolveMatteModel, selectRuntimeMatteModel, type MatteModelSpec } from './matteModels';
+import { resolveMatteModel, type MatteModelSpec } from './matteModels';
+import { planMatteRuntime, type MatteRuntimeMode } from './matteRuntimePolicy';
 import { cleanMatteAlpha } from './matteCleanup';
 import { refineMatteAlpha } from './matteRefine';
-import type { MatteWorkerProgress, MatteWorkerRequest, MatteWorkerResponse } from './matteProtocol';
+import {
+  EMPTY_MATTE_TIMINGS,
+  type MatteStageTimings,
+  type MatteWorkerPhase,
+  type MatteWorkerProgress,
+  type MatteWorkerRequest,
+  type MatteWorkerResponse,
+} from './matteProtocol';
 
 /**
  * WO-HF-01.2 removed the 3.5 s click-to-alpha budget, so the pipeline is free to
  * trade time for quality. The model, its grid, its preprocessing and its output
  * semantics come from `matteModels.ts` (`resolveMatteModel()`); nothing here
- * assumes 512 any more. The default spec is the shipped 512 FP16 checkpoint
- * (`DEFAULT_MATTE_MODEL_ID`); `selectRuntimeMatteModel` steps down to the 512
- * FP32 browser graph on adapters without `shader-f16`, and U2-Netp 320 on WASM
- * is the last candidate if neither 512 graph builds.
+ * assumes 512 any more.
  *
- * Grid-sized work (`squareRgba` / `cropRgba` / `mergeCropAlpha` canvases, the
- * `lowSize` passed to `cleanMatteAlpha` / `refineMatteAlpha`, and the warm-up
- * tensor) all follow `spec.inputSize`.
+ * P0.1 changed *which* model a phone builds and *when* the session dies:
+ *
+ *  - The chain comes from `matteRuntimePolicy.planMatteRuntime()`: desktop keeps
+ *    the shipped `512 FP16 → 512 FP32 → U2-Netp 320` policy, a phone-class
+ *    device builds U2-Netp 320 on WASM only (4.4 MB; no WebGPU device, no
+ *    shader compile, no 0.3–0.6 GB arena).
+ *  - The session is no longer dropped after every run. `releaseAfterRun` still
+ *    exists for callers that ask for it, but the client no longer does on
+ *    mobile: terminating the worker and rebuilding the same graph while WebKit
+ *    has not returned the old arena was the second-press crash.
+ *  - Every stage is timed (`MatteStageTimings`) and progress is throttled, so a
+ *    slow first load is visible as one stage instead of a frozen tab.
  */
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
@@ -32,14 +46,23 @@ interface ReadyState {
   ort: OrtModuleLike;
   session: OrtSessionLike;
   spec: MatteModelSpec;
+  provider: 'webgpu' | 'wasm';
   createMs: number;
   warmupMs: number;
+  /** Timings of the build that produced this session (cache/download/module). */
+  build: MatteStageTimings;
 }
 
 let ready: ReadyState | null = null;
 let initPromise: Promise<ReadyState> | null = null;
+/** Runs/refines in flight; a release request waits for them to finish. */
+let running = 0;
+/** Set when a release arrived mid-run, so the session dies after the alpha is out. */
+let releasePending = false;
 let initOrtUrl: string | undefined;
 let initModelUrl: string | undefined;
+let initMobile: boolean | undefined;
+let initMode: MatteRuntimeMode | undefined;
 /** Last spec resolved or loaded, so `refine` knows the grid before a session exists. */
 let activeSpec: MatteModelSpec | null = null;
 
@@ -47,26 +70,47 @@ function post(message: MatteWorkerResponse, transfer?: Transferable[]): void {
   scope.postMessage(message, transfer ?? []);
 }
 
+/** Progress throttle: one message per 100 ms (or per 2 %) instead of per chunk. */
+const PROGRESS_INTERVAL_MS = 100;
+let lastProgressAt = 0;
+let lastProgressPhase: MatteWorkerPhase | null = null;
+let lastProgressRatio = -1;
+
+function progress(id: number, phase: MatteWorkerProgress): void {
+  const now = performance.now();
+  const ratio = phase.ratio ?? (phase.total ? (phase.loaded ?? 0) / phase.total : -1);
+  const samePhase = lastProgressPhase === phase.phase;
+  if (samePhase) {
+    const byTime = now - lastProgressAt >= PROGRESS_INTERVAL_MS;
+    const byRatio = ratio >= 0 && Math.abs(ratio - lastProgressRatio) >= 0.02;
+    // Completion of a phase always goes out, so the UI never sticks at 98 %.
+    if (!byTime && !byRatio && ratio < 1) return;
+  }
+  lastProgressAt = now;
+  lastProgressPhase = phase.phase;
+  lastProgressRatio = ratio;
+  post({ id, type: 'progress', progress: { ...phase, ...(ratio >= 0 ? { ratio } : {}) } });
+}
+
 /**
  * Frees the GPU/WASM session and everything it owns. Weights stay in Cache
- * Storage, so the next run rebuilds the session without re-downloading — that is
- * the mobile trade-off: pay session build again instead of holding ~500 MB of
- * arenas while the user is not segmenting.
+ * Storage, so a later run rebuilds the session without re-downloading. The
+ * worker itself (and the runtime module it already evaluated) stays alive —
+ * that is the cheap half of the teardown, and re-evaluating the runtime is what
+ * an iOS tab cannot afford twice.
  */
-async function releaseReady(): Promise<void> {
+async function releaseReady(): Promise<number> {
   const state = ready;
   ready = null;
   initPromise = null;
-  if (!state) return;
+  if (!state) return 0;
+  const started = performance.now();
   try {
     await state.session.release?.();
   } catch (error) {
     console.warn('[Subject matte] session release failed:', (error as Error)?.message ?? error);
   }
-}
-
-function progress(id: number, phase: MatteWorkerProgress): void {
-  post({ id, type: 'progress', progress: phase });
+  return performance.now() - started;
 }
 
 function errorCode(error: unknown): 'network' | 'integrity' | 'unsupported' | 'runtime' {
@@ -76,8 +120,14 @@ function errorCode(error: unknown): 'network' | 'integrity' | 'unsupported' | 'r
   return 'runtime';
 }
 
-function fail(id: number, error: unknown): void {
-  post({ id, type: 'error', code: errorCode(error), message: (error as Error)?.message ?? String(error) });
+function fail(id: number, error: unknown, timings?: MatteStageTimings): void {
+  post({
+    id,
+    type: 'error',
+    code: errorCode(error),
+    message: (error as Error)?.message ?? String(error),
+    ...(timings ? { timings } : {}),
+  });
 }
 
 function sameOriginWeightsUrl(spec: MatteModelSpec): string {
@@ -86,6 +136,21 @@ function sameOriginWeightsUrl(spec: MatteModelSpec): string {
   } catch {
     return spec.weights.sameOrigin;
   }
+}
+
+/** WebGPU surface of the worker scope, or null when the browser has none. */
+function gpuApi(): { requestAdapter(): Promise<{ features: { has(name: string): boolean } } | null> } | null {
+  const gpu = (scope.navigator as Navigator & { gpu?: unknown }).gpu;
+  return (gpu as { requestAdapter(): Promise<{ features: { has(name: string): boolean } } | null> }) ?? null;
+}
+
+let adapterPromise: Promise<{ features: { has(name: string): boolean } } | null> | null = null;
+
+function adapter(): Promise<{ features: { has(name: string): boolean } } | null> {
+  const gpu = gpuApi();
+  if (!gpu) return Promise.resolve(null);
+  adapterPromise ??= gpu.requestAdapter().catch(() => null);
+  return adapterPromise;
 }
 
 /**
@@ -101,18 +166,29 @@ async function loadSpecWeights(
   id: number,
   spec: MatteModelSpec,
   modelUrl: string,
+  timings: MatteStageTimings,
 ): Promise<Uint8Array> {
   const onProgress = (event: {
     phase: 'download' | 'verify' | 'ready' | 'cache-hit';
     loaded: number;
     total: number;
-  }) =>
-    progress(id, {
-      phase:
-        event.phase === 'cache-hit' ? 'download' : event.phase === 'ready' ? 'create' : event.phase,
-      loaded: event.loaded,
-      total: event.total,
-    });
+  }) => {
+    if (event.phase === 'cache-hit') {
+      progress(id, { phase: 'cache', loaded: event.loaded, total: event.total });
+      return;
+    }
+    if (event.phase === 'verify') {
+      progress(id, { phase: 'verify', loaded: event.loaded, total: event.total });
+      return;
+    }
+    if (event.phase === 'ready') return;
+    progress(id, { phase: 'download', loaded: event.loaded, total: event.total });
+  };
+  const onTimings = (loaded: { cacheMs: number; downloadMs: number; verifyMs: number }) => {
+    timings.cacheMs += loaded.cacheMs;
+    timings.downloadMs += loaded.downloadMs;
+    timings.verifyMs += loaded.verifyMs;
+  };
   const cacheStorage = (scope as unknown as { caches?: MatteCacheStorageLike }).caches;
 
   try {
@@ -120,6 +196,7 @@ async function loadSpecWeights(
       cacheStorage,
       model: { url: modelUrl, bytes: spec.weights.bytes, sha256: spec.weights.sha256 },
       onProgress,
+      onTimings,
     });
   } catch (error) {
     const upstream = spec.weights.url;
@@ -127,77 +204,125 @@ async function loadSpecWeights(
       throw error;
     }
     // Local test copy absent or unreadable: retry the pinned upstream export.
-    progress(id, { phase: 'download', loaded: 0, total: spec.weights.bytes });
+    progress(id, { phase: 'download', loaded: 0, total: spec.weights.bytes, ratio: 0 });
     return loadMatteWeights({
       cacheStorage,
       model: { url: upstream, bytes: spec.weights.bytes, sha256: spec.weights.sha256 },
       onProgress,
+      onTimings,
     });
   }
 }
 
-async function initialize(id: number, ortUrl?: string, modelUrl?: string): Promise<ReadyState> {
+async function initialize(
+  id: number,
+  ortUrl?: string,
+  modelUrl?: string,
+  mobile?: boolean,
+  mode?: MatteRuntimeMode,
+): Promise<ReadyState> {
   if (ready) return ready;
   if (initPromise) return initPromise;
   initOrtUrl = ortUrl ?? initOrtUrl;
   initModelUrl = modelUrl ?? initModelUrl;
+  initMobile = mobile ?? initMobile;
+  initMode = mode ?? initMode;
   initPromise = (async () => {
-    if (!(scope.navigator as Navigator & { gpu?: unknown }).gpu) {
-      throw new MatteModelError('unsupported', 'WebGPU is not available in this browser');
-    }
+    const started = performance.now();
+    const timings: MatteStageTimings = { ...EMPTY_MATTE_TIMINGS };
     if (!initOrtUrl) throw new Error('onnxruntime-web URL was not provided');
-    const gpu = (scope.navigator as unknown as { gpu: { requestAdapter(): Promise<{ features: { has(name: string): boolean } } | null> } }).gpu;
-    const adapter = await gpu.requestAdapter();
-    if (!adapter) throw new MatteModelError('unsupported', 'No WebGPU adapter available in worker');
-    let spec = selectRuntimeMatteModel(adapter.features.has('shader-f16'));
-    activeSpec = spec;
-    progress(id, { phase: 'module' });
-    const ort = await importOrt(initOrtUrl);
-    const createSession = async (chosen: MatteModelSpec, provider: 'webgpu' | 'wasm' = 'webgpu'): Promise<OrtSessionLike> => {
+
+    // Probe the adapter only when the chain may build a WebGPU graph: the mobile
+    // default never asks for `navigator.gpu`, so a browser without WebGPU still
+    // gets a matte instead of "WebGPU unavailable".
+    const wantsQuality = !initMobile || initMode === 'quality';
+    const gpuAdapter = wantsQuality ? await adapter() : null;
+    const plan = planMatteRuntime({
+      mobile: initMobile === true,
+      hasShaderF16: gpuAdapter?.features.has('shader-f16') === true,
+      mode: initMode,
+    });
+
+    const createSession = async (chosen: MatteModelSpec, provider: 'webgpu' | 'wasm'): Promise<OrtSessionLike> => {
+      if (!ort) throw new Error('onnxruntime-web module is not loaded');
       // The client supplies the default FP16 URL. Never reuse that URL with FP32 hash/size.
       const defaultUrl = initModelUrl ?? sameOriginWeightsUrl(resolveMatteModel());
       const url = chosen.id === resolveMatteModel().id
         ? defaultUrl
         : new URL(chosen.weights.sameOrigin.replace(/^models\//, ''), new URL('.', defaultUrl)).href;
-      progress(id, { phase: 'download', loaded: 0, total: chosen.weights.bytes });
-      const weights = await loadSpecWeights(id, chosen, url);
-      progress(id, { phase: 'create' });
+      const weights = await loadSpecWeights(id, chosen, url, timings);
+      progress(id, { phase: 'create', ratio: 1 });
       return ort.InferenceSession.create(weights, {
         executionProviders: [provider],
         graphOptimizationLevel: 'all',
       });
     };
-    // Qualify creation AND warmup before publishing a ready session.
-    const candidates: { spec: MatteModelSpec; provider: 'webgpu' | 'wasm' }[] = [
-      { spec, provider: 'webgpu' },
-      { spec: resolveMatteModel('u2netp-320-fp32-compat'), provider: 'wasm' },
-    ];
+
+    let ort: OrtModuleLike | null = null;
     const errors: string[] = [];
-    for (const candidate of candidates) {
-      spec = candidate.spec;
+    for (const candidate of plan.candidates) {
+      if (candidate.provider === 'webgpu' && !gpuAdapter) {
+        errors.push(`${candidate.id} / webgpu: no WebGPU adapter in worker`);
+        continue;
+      }
+      let spec: MatteModelSpec;
+      try {
+        spec = resolveMatteModel(candidate.id);
+      } catch (error) {
+        errors.push(`${candidate.id}: ${(error as Error).message}`);
+        continue;
+      }
       activeSpec = spec;
       let session: OrtSessionLike | undefined;
       try {
-        const started = performance.now();
+        if (!ort) {
+          progress(id, { phase: 'module', ratio: 0 });
+          const moduleStart = performance.now();
+          ort = await importOrt(initOrtUrl);
+          timings.moduleMs += performance.now() - moduleStart;
+        }
+        const createStart = performance.now();
         session = await createSession(spec, candidate.provider);
-        const createMs = performance.now() - started;
-        progress(id, { phase: 'warmup' });
+        const createMs = performance.now() - createStart;
+        timings.sessionMs += createMs;
+        progress(id, { phase: 'warmup', ratio: 0.5 });
         const warmupStart = performance.now();
         const grid = spec.inputSize;
         const black = new Uint8ClampedArray(grid * grid * 4);
         for (let index = 3; index < black.length; index += 4) black[index] = 255;
         await runMatte(ort, session, black, spec);
         const warmupMs = performance.now() - warmupStart;
-        console.info('[Subject matte] active model:', spec.label, candidate.provider);
-        ready = { ort, session, spec, createMs, warmupMs };
+        timings.warmupMs = warmupMs;
+        timings.totalMs = performance.now() - started;
+        console.info(
+          '[Subject matte] session ready',
+          JSON.stringify({
+            model: spec.id,
+            provider: candidate.provider,
+            grid: spec.inputSize,
+            createMs: Math.round(createMs),
+            warmupMs: Math.round(warmupMs),
+            cacheMs: Math.round(timings.cacheMs),
+            downloadMs: Math.round(timings.downloadMs),
+            verifyMs: Math.round(timings.verifyMs),
+            moduleMs: Math.round(timings.moduleMs),
+            plan: plan.reason,
+          }),
+        );
+        ready = { ort, session, spec, provider: candidate.provider, createMs, warmupMs, build: timings };
         return ready;
       } catch (error) {
-        try { await (session as (OrtSessionLike & { release?: () => Promise<void> }) | undefined)?.release?.(); } catch { /* retain original error */ }
+        try {
+          await (session as (OrtSessionLike & { release?: () => Promise<void> }) | undefined)?.release?.();
+        } catch {
+          /* retain original error */
+        }
         if (error instanceof MatteModelError && error.code === 'integrity') throw error;
         errors.push(`${spec.label} / ${candidate.provider}: ${(error as Error).message}`);
         console.warn('[Subject matte] candidate failed:', errors[errors.length - 1]);
       }
     }
+    console.info('[Subject matte] no candidate built a session', JSON.stringify({ plan: plan.reason, errors }));
     throw new Error(errors.join(' | '));
   })();
   try {
@@ -296,13 +421,13 @@ async function inferFrameAlpha(
   state: ReadyState,
   bitmap: ImageBitmap,
 ): Promise<{ lowAlpha: Uint8Array; retryCrops: number }> {
-  progress(id, { phase: 'infer' });
+  progress(id, { phase: 'infer', ratio: 0.25 });
   const { spec } = state;
   const size = spec.inputSize;
   const first = await runMatte(state.ort, state.session, squareRgba(bitmap, size), spec);
   if (!isDegenerateMatte(first)) return { lowAlpha: first, retryCrops: 0 };
 
-  progress(id, { phase: 'retry' });
+  progress(id, { phase: 'retry', ratio: 0.5 });
   const merged = new Uint8Array(size * size);
   let retryCrops = 0;
   for (let index = 0; index < MATTE_RETRY_CROPS.length; index++) {
@@ -332,29 +457,46 @@ async function handleRun(
   guide: { bitmap: ImageBitmap; width: number; height: number } | null,
   ortUrl?: string,
   modelUrl?: string,
+  mobile?: boolean,
+  mode?: MatteRuntimeMode,
   releaseAfterRun = false,
 ): Promise<void> {
+  running += 1;
+  const timings: MatteStageTimings = { ...EMPTY_MATTE_TIMINGS };
+  const handlerStart = performance.now();
+  let sessionReused = false;
   try {
-    const state = await initialize(id, ortUrl, modelUrl);
+    sessionReused = ready !== null;
+    const state = await initialize(id, ortUrl, modelUrl, mobile, mode);
+    if (!sessionReused) {
+      // First run of this worker: the build timings belong to this click.
+      timings.cacheMs = state.build.cacheMs;
+      timings.downloadMs = state.build.downloadMs;
+      timings.verifyMs = state.build.verifyMs;
+      timings.moduleMs = state.build.moduleMs;
+      timings.sessionMs = state.build.sessionMs;
+      timings.warmupMs = state.build.warmupMs;
+    }
     const size = state.spec.inputSize;
-    const started = performance.now();
+    const inferStart = performance.now();
     const { lowAlpha: modelAlpha, retryCrops } = await inferFrameAlpha(id, state, bitmap);
-    const inferMs = performance.now() - started;
+    timings.inferMs = performance.now() - inferStart;
 
     let lowAlpha = modelAlpha;
     if (guide) {
       // Veil / backdrop residue is removed on the model grid before upsampling
       // so the correction stays smooth (no per-pixel speckle at working size).
-      progress(id, { phase: 'clean' });
+      progress(id, { phase: 'clean', ratio: 0.4 });
+      const cleanStart = performance.now();
       lowAlpha = cleanMatteAlpha(modelAlpha, squareRgba(guide.bitmap, size), size);
+      timings.cleanMs = performance.now() - cleanStart;
     }
 
     let alpha = lowAlpha;
     let width = size;
     let height = size;
-    let refineMs = 0;
     if (guide) {
-      progress(id, { phase: 'refine' });
+      progress(id, { phase: 'refine', ratio: 0.7 });
       const refineStart = performance.now();
       const refined = refineMatteAlpha({
         guide: nativeRgba(guide.bitmap, guide.width, guide.height),
@@ -364,7 +506,7 @@ async function handleRun(
         lowAlpha,
         lowSize: size,
       });
-      refineMs = performance.now() - refineStart;
+      timings.refineMs = performance.now() - refineStart;
       alpha = refined;
       width = guide.width;
       height = guide.height;
@@ -373,6 +515,7 @@ async function handleRun(
     const transfer: Transferable[] = [alpha.buffer as ArrayBuffer];
     if (alpha !== lowAlpha) transfer.push(lowAlpha.buffer as ArrayBuffer);
     if (lowAlpha !== modelAlpha) transfer.push(modelAlpha.buffer as ArrayBuffer);
+    timings.totalMs = performance.now() - handlerStart;
     post(
       {
         id,
@@ -383,20 +526,37 @@ async function handleRun(
         lowAlpha,
         lowSize: size,
         retryCrops,
-        inferMs,
-        refineMs,
+        inferMs: timings.inferMs,
+        refineMs: timings.refineMs,
         createMs: state.createMs,
         warmupMs: state.warmupMs,
+        modelId: state.spec.id,
+        provider: state.provider,
+        sessionReused,
+        timings,
       },
       transfer,
     );
+    console.info('[Subject matte] run', JSON.stringify({
+      model: state.spec.id,
+      provider: state.provider,
+      sessionReused,
+      retryCrops,
+      ...Object.fromEntries(Object.entries(timings).map(([key, value]) => [key, Math.round(value)])),
+    }));
   } catch (error) {
-    fail(id, error);
+    fail(id, error, timings);
   } finally {
     bitmap.close();
     guide?.bitmap.close();
-    // Mobile: drop the session as soon as the alpha is out (P0 iOS crash hotfix).
-    if (releaseAfterRun) await releaseReady();
+    running -= 1;
+    if (releaseAfterRun || releasePending) {
+      // A release that arrived during the run waits for the alpha to leave.
+      releasePending = false;
+      const releaseStart = performance.now();
+      await releaseReady();
+      timings.releaseMs = performance.now() - releaseStart;
+    }
   }
 }
 
@@ -407,7 +567,7 @@ function handleRefine(
   lowSizeHint?: number,
 ): void {
   try {
-    progress(id, { phase: 'refine' });
+    progress(id, { phase: 'refine', ratio: 0.5 });
     // The composed alpha already contains the cleaned model base plus the
     // user's strokes: only the edge-aware upsample runs here, so brush work is
     // never suppressed.
@@ -428,6 +588,7 @@ function handleRefine(
     fail(id, error);
   } finally {
     guide.bitmap.close();
+    running -= 1;
   }
 }
 
@@ -457,17 +618,36 @@ scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
       guide,
       message.ortUrl,
       message.modelUrl,
+      message.mobile,
+      message.mode,
       message.releaseAfterRun === true,
     );
     return;
   }
   if (message.type === 'init') {
-    initialize(message.id, message.ortUrl, message.modelUrl)
-      .then((state) => post({ id: message.id, type: 'ready', createMs: state.createMs, warmupMs: state.warmupMs }))
+    initialize(message.id, message.ortUrl, message.modelUrl, message.mobile, message.mode)
+      .then((state) =>
+        post({
+          id: message.id,
+          type: 'ready',
+          createMs: state.createMs,
+          warmupMs: state.warmupMs,
+          modelId: state.spec.id,
+          provider: state.provider,
+          timings: state.build,
+        }),
+      )
       .catch((error) => fail(message.id, error));
     return;
   }
-  if (message.type === 'dispose') {
-    void releaseReady().then(() => post({ id: message.id, type: 'ready', createMs: 0, warmupMs: 0 }));
+  if (message.type === 'release' || message.type === 'dispose') {
+    if (running > 0) {
+      // Never release the session under a running inference: mark it and let
+      // the run's `finally` do it once the alpha is posted.
+      releasePending = true;
+      post({ id: message.id, type: 'released', releaseMs: 0 });
+      return;
+    }
+    void releaseReady().then((releaseMs) => post({ id: message.id, type: 'released', releaseMs }));
   }
 };

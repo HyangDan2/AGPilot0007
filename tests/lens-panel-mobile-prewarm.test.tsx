@@ -4,19 +4,38 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { DecodedImage } from '../src/engine/image/decoder';
 
 /**
- * P0 iOS crash hotfix — integration check of items 1 and 2 on the real panel:
- * with a phone user agent the panel may probe WebGPU but must never prewarm the
- * matte model while the sheet opens, and the Auto subject click is what starts
- * the download (using the 1024 px preview, not the full-resolution decode).
+ * P0.1 — integration check of the panel policy on a phone-class device:
+ *
+ *  - the model is never prewarmed while the sheet opens (P0 hotfix, kept),
+ *  - `Auto subject` works without a WebGPU adapter (mobile runs U2-Netp/WASM),
+ *  - a run in flight disables the button,
+ *  - a photo with a cached result is applied without a second inference,
+ *  - `Regenerate` is the only path that runs the model again.
  */
+
+const TIMINGS = {
+  cacheMs: 2,
+  downloadMs: 0,
+  verifyMs: 3,
+  moduleMs: 0,
+  sessionMs: 0,
+  warmupMs: 0,
+  inferMs: 900,
+  cleanMs: 4,
+  refineMs: 6,
+  releaseMs: 0,
+  totalMs: 915,
+};
 
 const runner = {
   prewarmCalls: 0,
-  segments: [] as { source: unknown; guide: unknown }[],
+  releaseCalls: [] as string[],
+  expectedModelId: 'u2netp-320-fp32-compat',
   prewarm: vi.fn(async () => {
     runner.prewarmCalls += 1;
     return { createMs: 1, warmupMs: 1 };
   }),
+  segments: [] as { source: unknown; guide: unknown }[],
   segment: vi.fn(async (source: unknown, _progress: unknown, guide: unknown) => {
     runner.segments.push({ source, guide });
     return {
@@ -26,15 +45,22 @@ const runner = {
       lowAlpha: new Uint8Array(4),
       lowSize: 2,
       retryCrops: 0,
-      inferMs: 1,
-      refineMs: 1,
-      createMs: 1,
-      warmupMs: 1,
+      inferMs: 900,
+      refineMs: 6,
+      createMs: 0,
+      warmupMs: 0,
+      modelId: 'u2netp-320-fp32-compat',
+      provider: 'wasm' as const,
+      sessionReused: true,
+      timings: TIMINGS,
     };
   }),
   refine: vi.fn(),
   cancel: vi.fn(),
   releaseIdle: vi.fn(),
+  releaseSession: vi.fn(async (reason: string) => {
+    runner.releaseCalls.push(reason);
+  }),
 };
 
 vi.mock('../src/engine/optical/matteClient', () => ({
@@ -58,13 +84,12 @@ const DESKTOP_UA =
 let root: Root | null = null;
 let container: HTMLDivElement;
 
-function charDevice(ua: string, touchPoints = 5) {
+function charDevice(ua: string, touchPoints = 5, webgpu = true) {
   Object.defineProperty(navigator, 'userAgent', { configurable: true, value: ua });
   Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: touchPoints });
-  // A WebGPU adapter is present, so a prewarm *would* run if the policy allowed it.
   Object.defineProperty(navigator, 'gpu', {
     configurable: true,
-    value: { requestAdapter: async () => ({ features: { has: () => true } }) },
+    value: webgpu ? { requestAdapter: async () => ({ features: { has: () => true } }) } : undefined,
   });
 }
 
@@ -93,7 +118,15 @@ async function mountPanel() {
     originalElement: preview as unknown as HTMLImageElement,
   } as DecodedImage;
   useEditorStore.setState({ image });
-  useMaskUiStore.setState({ matteAlpha: null, matteStatus: 'idle', mattePhotoKey: null, matteByPhoto: {}, mattePhotoOrder: [] });
+  useMaskUiStore.setState({
+    matteAlpha: null,
+    matteStatus: 'idle',
+    mattePhotoKey: null,
+    matteByPhoto: {},
+    mattePhotoOrder: [],
+    matteTimings: null,
+    matteModel: null,
+  });
 
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -116,13 +149,11 @@ beforeEach(() => {
   runner.segments = [];
   runner.segment.mockClear();
   runner.cancel.mockClear();
-  // The panel treats a missing IntersectionObserver as "visible now", which is
-  // exactly the state an already-open adjustments sheet is in.
+  runner.releaseSession.mockClear();
+  runner.releaseCalls = [];
   try {
     delete (globalThis as any).IntersectionObserver;
     delete (window as any).IntersectionObserver;
-    // No idle scheduler in the test environment: the panel then falls back to
-    // its 200 ms timer, which is the behaviour we want to observe.
     delete (globalThis as any).requestIdleCallback;
     delete (window as any).requestIdleCallback;
   } catch {
@@ -138,9 +169,11 @@ afterEach(async () => {
   }
   container?.remove();
   document.body.innerHTML = '';
+  const { clearMatteResults } = await import('../src/engine/optical/matteResultCache');
+  clearMatteResults();
 });
 
-describe('LensBlurPanel matte loading policy', () => {
+describe('LensBlurPanel mobile matte policy (P0.1)', () => {
   it('never prewarms the model on a phone-class device', async () => {
     charDevice(IPHONE_UA);
     const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
@@ -150,13 +183,28 @@ describe('LensBlurPanel matte loading policy', () => {
 
     expect(runner.prewarmCalls).toBe(0);
     expect(runner.prewarm).not.toHaveBeenCalled();
-    // The panel is honest about it instead of claiming a model is ready.
     expect(container.textContent).toContain('Loads on Auto subject');
   });
 
+  it('runs Auto subject on a phone without any WebGPU adapter', async () => {
+    charDevice(IPHONE_UA, 5, false);
+    const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
+    resetDeviceProfileCache();
+
+    await mountPanel();
+    const auto = container.querySelector<HTMLButtonElement>('[data-testid="matte-auto"]');
+    expect(auto).not.toBeNull();
+    expect(auto!.disabled).toBe(false);
+    await act(async () => {
+      auto!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(runner.segment).toHaveBeenCalledTimes(1);
+    expect(container.textContent).not.toMatch(/WebGPU unavailable/);
+  });
+
   it('warms the model on desktop, where the idle prewarm is allowed', async () => {
-    // A desktop browser: no touch-first pointer, so the coarse-pointer hint of
-    // the test DOM must not be what decides the profile.
     charDevice(DESKTOP_UA, 0);
     const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
     resetDeviceProfileCache();
@@ -164,7 +212,6 @@ describe('LensBlurPanel matte loading policy', () => {
     await mountPanel();
 
     expect(runner.prewarmCalls).toBe(1);
-    // Desktop keeps the shipped idle warm-up label.
     expect(container.textContent).toMatch(/Model ready|Preparing model/);
   });
 
@@ -178,16 +225,92 @@ describe('LensBlurPanel matte loading policy', () => {
 
     const auto = container.querySelector<HTMLButtonElement>('[data-testid="matte-auto"]');
     expect(auto).not.toBeNull();
-    expect(auto!.disabled).toBe(false);
     await act(async () => {
       auto!.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
     expect(runner.segment).toHaveBeenCalledTimes(1);
-    // Source and guide are the 1024 px preview: no full-resolution bitmap is
-    // created for the model on mobile.
     expect(runner.segments[0].source).toBe(preview);
     expect(runner.segments[0].guide).toBe(preview);
+  });
+
+  it('disables the run button while a run is in flight', async () => {
+    charDevice(IPHONE_UA);
+    const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
+    resetDeviceProfileCache();
+
+    let settle: (value: unknown) => void = () => undefined;
+    runner.segment.mockImplementationOnce(
+      (source: unknown, _progress: unknown, guide: unknown) =>
+        new Promise((resolve) => {
+          runner.segments.push({ source, guide });
+          settle = resolve;
+        }) as never,
+    );
+
+    await mountPanel();
+    const auto = container.querySelector<HTMLButtonElement>('[data-testid="matte-auto"]')!;
+    await act(async () => {
+      auto.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const busy = container.querySelector<HTMLButtonElement>('[data-testid="matte-auto"]');
+    expect(busy?.disabled).toBe(true);
+
+    await act(async () => {
+      settle({
+        alpha: new Uint8Array(4),
+        width: 2,
+        height: 2,
+        lowAlpha: new Uint8Array(4),
+        lowSize: 2,
+        retryCrops: 0,
+        inferMs: 1,
+        refineMs: 1,
+        createMs: 0,
+        warmupMs: 0,
+        modelId: 'u2netp-320-fp32-compat',
+        provider: 'wasm',
+        sessionReused: false,
+        timings: TIMINGS,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  });
+
+  it('reuses a cached result for the same photo and only Regenerate re-runs the model', async () => {
+    charDevice(IPHONE_UA);
+    const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
+    const { writeMatteResult } = await import('../src/engine/optical/matteResultCache');
+    resetDeviceProfileCache();
+
+    writeMatteResult('photo-1', 'u2netp-320-fp32-compat', {
+      alpha: Uint8Array.from([1, 2, 3, 4]),
+      lowAlpha: Uint8Array.from([5, 6, 7, 8]),
+      width: 2,
+      height: 2,
+      lowSize: 2,
+    });
+
+    await mountPanel();
+    const auto = container.querySelector<HTMLButtonElement>('[data-testid="matte-auto"]')!;
+    await act(async () => {
+      auto.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Cached: no model run at all, and the panel says so.
+    expect(runner.segment).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="matte-cache-note"]')).not.toBeNull();
+
+    const regenerate = container.querySelector<HTMLButtonElement>('[data-testid="matte-regenerate"]');
+    expect(regenerate).not.toBeNull();
+    await act(async () => {
+      regenerate!.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(runner.segment).toHaveBeenCalledTimes(1);
   });
 });
