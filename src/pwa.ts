@@ -1,5 +1,5 @@
 /**
- * Service-worker update handover.
+ * Service-worker update handover (page side).
  *
  * A deployed hotfix only reaches a device when the running page picks it up.
  * The PWA precache keeps the previous build's shell until a new worker takes
@@ -7,17 +7,45 @@
  * showing the old UI (the mobile legacy-UI UAT failure). Here the page reloads
  * once when a new worker claims it, and asks the browser to check for a new
  * worker when the app returns to the foreground.
+ *
+ * P0.2 — the reload is the page's own. The worker used to navigate its clients
+ * from inside the activate event, which deadlocked the navigation and left the
+ * tab at "Loading" until a manual refresh (the "freezes only on the first load"
+ * report). Two rules keep that from coming back:
+ *
+ *  1. Only this page reloads itself, and only after `serviceWorker.ready`
+ *     confirms the new worker is active — reloading while it is still
+ *     activating hands the navigation to a worker that cannot serve it yet.
+ *  2. A first install never reloads the freshly opened app: there was no
+ *     controller when this page started, so there is nothing stale to replace.
  */
 const RELOAD_FLAG = 'agpilot0007.pwa.update-reloaded';
+/** How long to wait for `serviceWorker.ready` before reloading regardless. */
+const READY_TIMEOUT_MS = 3_000;
+/** Lets a just-committed click or paint settle before the document reloads. */
+const SETTLE_MS = 50;
 
-export function installServiceWorkerUpdateHandover(): void {
+export interface UpdateHandoverOptions {
+  /** Test seam: perform the reload. Defaults to `window.location.reload()`. */
+  reload?: () => void;
+  readyTimeoutMs?: number;
+  settleMs?: number;
+}
+
+export function installServiceWorkerUpdateHandover(options: UpdateHandoverOptions = {}): void {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+
+  const registrationApi = navigator.serviceWorker;
+  const reload = options.reload ?? (() => window.location.reload());
+  const readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
+  const settleMs = options.settleMs ?? SETTLE_MS;
 
   // Only a page that was already controlled can be "updating"; a first install
   // must not reload the freshly opened app.
-  const hadController = Boolean(navigator.serviceWorker.controller);
+  const hadController = Boolean(registrationApi.controller);
   let reloading = false;
 
+  // The document reloads itself, after the new worker is active.
   const reloadOnce = () => {
     if (!hadController || reloading) return;
     try {
@@ -27,24 +55,32 @@ export function installServiceWorkerUpdateHandover(): void {
       // Private mode: fall through, `reloading` still guards this page.
     }
     reloading = true;
-    window.location.reload();
+    void Promise.race([
+      registrationApi.ready.then(
+        () => undefined,
+        () => undefined,
+      ),
+      new Promise<void>((resolve) => setTimeout(resolve, readyTimeoutMs)),
+    ])
+      .then(() => new Promise<void>((resolve) => setTimeout(resolve, settleMs)))
+      .then(() => reload());
   };
 
-  navigator.serviceWorker.addEventListener('controllerchange', reloadOnce);
-  navigator.serviceWorker.addEventListener('message', (event: MessageEvent) => {
+  registrationApi.addEventListener('controllerchange', reloadOnce);
+  registrationApi.addEventListener('message', (event: MessageEvent) => {
     const type = (event.data as { type?: string } | null)?.type;
     if (type === 'AGPILOT0007_SW_ACTIVATED') reloadOnce();
   });
 
   const checkForUpdate = () => {
     if (document.visibilityState !== 'visible') return;
-    void navigator.serviceWorker
+    void registrationApi
       .getRegistration()
       .then((registration) => registration?.update())
       .catch(() => undefined);
   };
 
-  void navigator.serviceWorker.ready
+  void registrationApi.ready
     .then(() => {
       checkForUpdate();
       window.addEventListener('focus', checkForUpdate);
