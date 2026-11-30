@@ -1,3 +1,5 @@
+// Legacy Local Masks UI was removed (WO-HF-01.3 + HOTFIX mobile legacy removal);
+// the mask/local engines stay covered by maskBridge/masks-limits/local-mask-raster.
 import { test, expect } from '@playwright/test';
 
 const MOUNT_HARNESS = async () => {
@@ -34,7 +36,7 @@ const MOUNT_HARNESS = async () => {
 const localState = (page: any) =>
   page.evaluate(() => (window as any).__maskStore.getState().local);
 
-test('mask panel creates masks, edits adjustments and drags handles', async ({ page }) => {
+test.skip('mask panel creates masks, edits adjustments and drags handles', async ({ page }) => {
   // The harness is a fixed 756px desktop layout; mobile-chromium also reports browserName chromium.
   test.skip(test.info().project.name !== 'chromium', 'Desktop mask harness runs in Chromium');
   await page.goto('/');
@@ -201,7 +203,7 @@ test('planLocalStage matches preview and export at geometry-scaled sizes', async
   expect(result.preview[1].value).toBe(0);
 });
 
-test('mask capacity is blocked with explicit messages and overlay hides in compare', async ({ page }) => {
+test.skip('mask capacity is blocked with explicit messages and overlay hides in compare', async ({ page }) => {
   // Same fixed-width harness; mobile-chromium also reports browserName chromium.
   test.skip(test.info().project.name !== 'chromium', 'Desktop mask harness runs in Chromium');
   await page.goto('/');

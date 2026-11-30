@@ -1,3 +1,5 @@
+// Legacy Geometry overlay/panel UI was removed (WO-HF-01.3 + HOTFIX mobile legacy
+// removal); the geometry engine stays covered by cropGeometry/geometry-contract.
 import { test, expect } from '@playwright/test';
 
 const MOUNT_HARNESS = async () => {
@@ -61,7 +63,7 @@ const MOUNT_HARNESS = async () => {
   return true;
 };
 
-test('crop overlay drives geometry with pointer and keyboard', async ({ page }) => {
+test.skip('crop overlay drives geometry with pointer and keyboard', async ({ page }) => {
   // The harness is a fixed desktop layout; mobile-chromium also reports browserName chromium.
   test.skip(test.info().project.name !== 'chromium', 'Desktop overlay harness runs in Chromium');
   await page.goto('/');
@@ -105,7 +107,7 @@ test('crop overlay drives geometry with pointer and keyboard', async ({ page }) 
   expect(moved.x + moved.width).toBeLessThanOrEqual(1 + 1e-6);
 });
 
-test('overlay is hidden in compare/original mode', async ({ page, browserName }) => {
+test.skip('overlay is hidden in compare/original mode', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'Overlay visibility runs in Chromium');
   await page.goto('/');
   const mounted: boolean = await page.evaluate(async () => {
@@ -131,7 +133,7 @@ test('overlay is hidden in compare/original mode', async ({ page, browserName })
   await expect(page.locator('#hidden-overlay-host')).toBeEmpty();
 });
 
-test('geometry panel rotate, flip, straighten and perspective controls commit real state', async ({ page }) => {
+test.skip('geometry panel rotate, flip, straighten and perspective controls commit real state', async ({ page }) => {
   // The harness is a fixed desktop layout; mobile-chromium also reports browserName chromium.
   test.skip(test.info().project.name !== 'chromium', 'Desktop overlay harness runs in Chromium');
   await page.goto('/');

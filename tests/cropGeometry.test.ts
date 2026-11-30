@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { MIN_CROP_EDGE } from '../src/engine/contracts/geometry';
 import {
   fullFrameCrop,
+  geometryOverlayAspect,
   isFullFrameCrop,
   nudgeCrop,
   resizeCrop,
 } from '../src/components/geometry/cropGeometry';
-import { geometryOverlayAspect } from '../src/components/geometry/GeometryOverlay';
 
 describe('crop resize', () => {
   const expectRect = (

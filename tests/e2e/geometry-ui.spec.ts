@@ -5,7 +5,10 @@ import { test, expect } from '@playwright/test';
  * swap the canvas backing size (derived by geometryOutputSize) and crop editing
  * renders the uncropped frame with the Q02 overlay on top.
  */
-test.describe('Geometry panel and crop overlay', () => {
+// Geometry UI was removed by WO-HF-01.3 and HOTFIX — Mobile Legacy UI Removal.
+// The geometry engine and its contracts are still covered by cropGeometry and
+// geometry-contract specs; this UI spec has no product surface left to drive.
+test.describe.skip('Geometry panel and crop overlay (legacy UI removed)', () => {
   test('rotates the derived canvas and opens crop editing with the overlay', async ({ page }) => {
     test.skip(test.info().project.name !== 'chromium', 'Desktop layout only');
     await page.goto('/');

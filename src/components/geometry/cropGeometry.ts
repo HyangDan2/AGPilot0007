@@ -1,4 +1,5 @@
-import { MIN_CROP_EDGE, type CropRect } from '../../engine/contracts/geometry';
+import { MIN_CROP_EDGE, type CropRect, type GeometryTransform } from '../../engine/contracts/geometry';
+import { rotatedAspect } from '../../engine/contracts/geometryMappings';
 
 export type CropHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'move';
 
@@ -78,4 +79,16 @@ export function nudgeCrop(
   const effectiveY = verticalEdge ? dy : 0;
   if (effectiveX === 0 && effectiveY === 0) return null;
   return resizeCrop(crop, handle, effectiveX, effectiveY);
+}
+
+/**
+ * Frame aspect of the uncropped corrected image. Kept with the crop geometry so
+ * a future Guided Upright editor can size its frame without the removed overlay
+ * component.
+ */
+export function geometryOverlayAspect(
+  geometry: GeometryTransform,
+  sourceAspect: number,
+): number {
+  return rotatedAspect(geometry.rotation, sourceAspect);
 }

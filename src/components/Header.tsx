@@ -365,6 +365,13 @@ export const Header: React.FC<HeaderProps> = ({ onOpenRecipes, onOpenExport }) =
                 </div>
                 <ExternalLink className="w-3.5 h-3.5 text-[color:var(--ui-text-slate500)] group-hover:text-[color:var(--ui-text-ff824f)] flex-shrink-0" />
               </a>
+
+              {/* Which build this device is running: a cached older shell is
+                  visible here during UAT instead of guessing from the UI. */}
+              <div className="mt-1 flex items-center justify-between border-t border-[color:var(--ui-border-202735)] px-3 pb-1 pt-2 text-[10px] font-mono text-[color:var(--ui-text-slate500)]">
+                <span>Film Studio</span>
+                <span data-testid="build-id" title="Running build">{__BUILD_ID__}</span>
+              </div>
             </div>
           )}
         </div>
