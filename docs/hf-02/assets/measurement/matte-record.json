@@ -1,0 +1,6 @@
+[
+  {
+    "model": "birefnet-lite-512-fp16",
+    "error": "failed to call OrtRun(). ERROR_CODE: 6, ERROR_MESSAGE: std::bad_alloc"
+  }
+]

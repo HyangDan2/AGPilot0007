@@ -136,6 +136,8 @@
 
 주의: 깊이 블러는 **갤러리용 프로토타입**이다. 제품 코드에는 연결하지 않았다(WO-03 범위).
 
+원시 측정 기록: `docs/hf-02/assets/measurement/measure__<model>.json` (모델별 세션·케이스별 시간·HWM·출력 크기, `inputSize` 필드가 그 회차의 입력 격자), `depth-metrics.json`(§4.2 박스 평균), `matte-record.json`(마테 모델 실행 기록).
+
 ---
 
 ## 6. 선정과 근거

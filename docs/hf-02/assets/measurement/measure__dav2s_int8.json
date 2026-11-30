@@ -1,0 +1,135 @@
+{
+  "model": "dav2s_int8.onnx",
+  "fileBytes": 27258801,
+  "cases": [
+    {
+      "case": "case1_person_chair",
+      "medianMs": 8312.027185,
+      "allMs": [
+        8312.027185
+      ],
+      "outputDims": [
+        1,
+        518,
+        518
+      ],
+      "rssAfterInferMb": 785.15625,
+      "hwmMb": 785.359375,
+      "depthPng": "dav2s_int8__518__case1_person_chair.png",
+      "depthRaw": "dav2s_int8__518__case1_person_chair.depth.f32",
+      "depthSize": [
+        518,
+        518
+      ],
+      "depthStats": {
+        "min": 0,
+        "max": 6.976756572723389,
+        "mean": 1.6811412247960464,
+        "nan": 0
+      }
+    },
+    {
+      "case": "case2_person_hand_object",
+      "medianMs": 7753.675337000001,
+      "allMs": [
+        7753.675337000001
+      ],
+      "outputDims": [
+        1,
+        518,
+        518
+      ],
+      "rssAfterInferMb": 785.15625,
+      "hwmMb": 785.421875,
+      "depthPng": "dav2s_int8__518__case2_person_hand_object.png",
+      "depthRaw": "dav2s_int8__518__case2_person_hand_object.depth.f32",
+      "depthSize": [
+        518,
+        518
+      ],
+      "depthStats": {
+        "min": 0,
+        "max": 9.183892250061035,
+        "mean": 2.384578761548296,
+        "nan": 0
+      }
+    },
+    {
+      "case": "case3_portrait_foreground",
+      "medianMs": 7651.347368999999,
+      "allMs": [
+        7651.347368999999
+      ],
+      "outputDims": [
+        1,
+        518,
+        518
+      ],
+      "rssAfterInferMb": 759.34375,
+      "hwmMb": 785.28125,
+      "depthPng": "dav2s_int8__518__case3_portrait_foreground.png",
+      "depthRaw": "dav2s_int8__518__case3_portrait_foreground.depth.f32",
+      "depthSize": [
+        518,
+        518
+      ],
+      "depthStats": {
+        "min": 0,
+        "max": 6.7270307540893555,
+        "mean": 2.1722444160244065,
+        "nan": 0
+      }
+    },
+    {
+      "case": "case4_multi_distance",
+      "medianMs": 7657.243046000003,
+      "allMs": [
+        7657.243046000003
+      ],
+      "outputDims": [
+        1,
+        518,
+        518
+      ],
+      "rssAfterInferMb": 759.46875,
+      "hwmMb": 785.28125,
+      "depthPng": "dav2s_int8__518__case4_multi_distance.png",
+      "depthRaw": "dav2s_int8__518__case4_multi_distance.depth.f32",
+      "depthSize": [
+        518,
+        518
+      ],
+      "depthStats": {
+        "min": 0,
+        "max": 6.841689109802246,
+        "mean": 2.2261898164063427,
+        "nan": 0
+      }
+    }
+  ],
+  "sessionMs": 1309.647792,
+  "rssAfterBuildMb": 459.56640625,
+  "inputNames": [
+    "pixel_values"
+  ],
+  "outputNames": [
+    "predicted_depth"
+  ],
+  "inputDims": [
+    [
+      "batch_size",
+      3,
+      "height",
+      "width"
+    ]
+  ],
+  "outputDims": [
+    [
+      "floor(1.0*batch_size)",
+      "14*floor(height/14)",
+      "14*floor(width/14)"
+    ]
+  ],
+  "rssBaseMb": 104.19140625,
+  "inputSize": 518
+}
