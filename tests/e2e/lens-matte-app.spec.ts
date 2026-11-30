@@ -58,10 +58,11 @@ test('auto subject matte produces a soft alpha cutout', async ({ page, browserNa
       };
     });
 
-  // Panel-open prewarm fetches + builds the session in idle time.
+  // Panel-open prewarm fetches + builds the session in idle time on desktop;
+  // mobile (P0 iOS crash hotfix) holds nothing until the Auto subject click.
   await expect
     .poll(async () => ((await status.textContent()) ?? '').trim(), { timeout: 180_000 })
-    .toMatch(/^Model ready$|^WebGPU unavailable$|^Failed$/);
+    .toMatch(/^Model ready$|^Loads on Auto subject$|^WebGPU unavailable$|^Failed$/);
   if ((await status.textContent())?.trim() === 'WebGPU unavailable') {
     test.skip(true, 'WebGPU unavailable for matting in this browser');
   }
@@ -104,7 +105,7 @@ test('auto subject matte produces a soft alpha cutout', async ({ page, browserNa
 
   await scope.getByTestId('matte-clear').click();
   await expect(scope.getByTestId('matte-inspector')).toHaveCount(0);
-  await expect(status).toHaveText('Model ready');
+  await expect(status).toHaveText(/^Model ready$|^Loads on Auto subject$/);
 });
 
 /**

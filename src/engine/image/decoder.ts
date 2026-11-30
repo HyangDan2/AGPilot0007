@@ -1,4 +1,6 @@
 import { readCaptureDate } from './captureDate';
+import { clampPreviewSize, isMobileDevice, previewMaxEdge } from '../platform/deviceProfile';
+
 export interface DecodedImage {
   workspaceKey?: string;
   captureDate?: string;
@@ -10,20 +12,64 @@ export interface DecodedImage {
   previewCanvas: HTMLCanvasElement;
   previewWidth: number;
   previewHeight: number;
+  /**
+   * Preview-sized stand-in for the original. On a phone-class device this is the
+   * preview canvas (the full-resolution decode is released, see below); exporters
+   * must go through `resolveDecodedImageOriginal`.
+   */
   originalElement: HTMLImageElement;
   /**
-   * RAW sources resolve the full-resolution original lazily (develop + demosaic
-   * at export size). JPEG/PNG/WebP images leave this undefined and use
-   * `originalElement` directly.
+   * Resolves the full-resolution original lazily. RAW sources develop it from
+   * the file; on mobile even a JPEG re-decodes it here, because keeping the
+   * full decode alive for the whole session is what pushed iOS WebKit over its
+   * tab memory cap.
    */
   resolveOriginal?: () => Promise<HTMLImageElement>;
 }
 
-/** Exporters call this so RAW originals are developed only when actually rendered. */
+/** Exporters call this so the full-resolution original is touched only when rendered. */
 export function resolveDecodedImageOriginal(image: DecodedImage): Promise<HTMLImageElement> {
   return image.resolveOriginal ? image.resolveOriginal() : Promise.resolve(image.originalElement);
 }
 
+/** Decodes a blob URL (or any URL) at full resolution; the caller owns the element. */
+function decodeFullSize(url: string, signal?: AbortSignal): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const abort = () => {
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+      reject(new DOMException('Image loading cancelled', 'AbortError'));
+    };
+    signal?.addEventListener('abort', abort, { once: true });
+    img.onload = () => {
+      signal?.removeEventListener('abort', abort);
+      resolve(img);
+    };
+    img.onerror = () => {
+      signal?.removeEventListener('abort', abort);
+      reject(new Error('Failed to decode image'));
+    };
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
+    img.src = url;
+  });
+}
+
+/**
+ * Decodes a photo into the editor working image.
+ *
+ * P0 HOTFIX (iOS crash): the preview is capped at `previewMaxEdge()` — 1024 px on
+ * a phone-class device instead of the previous unconditional 2048 px. On mobile
+ * the full-resolution `<img>` decode is also released right after the preview is
+ * drawn and `resolveOriginal` re-decodes it on demand (export, detail loupe), so
+ * a 48 MP JPEG does not hold both a 130 MB decode and a 4 MB preview for the
+ * whole session.
+ */
 export async function decodeImageFile(file: File | Blob, name = 'photo.jpg', signal?:AbortSignal): Promise<DecodedImage> {
   const metadata = await readCaptureDate(file);
   if(signal?.aborted)throw new DOMException('Image loading cancelled','AbortError');
@@ -39,20 +85,12 @@ export async function decodeImageFile(file: File | Blob, name = 'photo.jpg', sig
       const originalWidth = img.naturalWidth || img.width;
       const originalHeight = img.naturalHeight || img.height;
 
-      // Calculate preview dimensions (max 2048px on longest edge for high-speed preview)
-      const maxDim = 2048;
-      let pWidth = originalWidth;
-      let pHeight = originalHeight;
-
-      if (pWidth > maxDim || pHeight > maxDim) {
-        if (pWidth >= pHeight) {
-          pHeight = Math.round((pHeight * maxDim) / pWidth);
-          pWidth = maxDim;
-        } else {
-          pWidth = Math.round((pWidth * maxDim) / pHeight);
-          pHeight = maxDim;
-        }
-      }
+      // Preview dimensions: 1024 px on mobile, 2048 px on desktop (long edge).
+      const { width: pWidth, height: pHeight } = clampPreviewSize(
+        originalWidth,
+        originalHeight,
+        previewMaxEdge(),
+      );
 
       // Draw onto offscreen preview canvas
       const canvas = document.createElement('canvas');
@@ -66,6 +104,15 @@ export async function decodeImageFile(file: File | Blob, name = 'photo.jpg', sig
       }
       ctx.drawImage(img, 0, 0, pWidth, pHeight);
 
+      const mobile = isMobileDevice();
+      if (mobile) {
+        // Release the full-resolution decode now; only the preview and the
+        // object URL (for an on-demand re-decode) stay alive.
+        img.onload = null;
+        img.onerror = null;
+        img.src = '';
+      }
+
       resolve({
         ...metadata,
         sourceUrl: objectUrl,
@@ -75,7 +122,12 @@ export async function decodeImageFile(file: File | Blob, name = 'photo.jpg', sig
         previewCanvas: canvas,
         previewWidth: pWidth,
         previewHeight: pHeight,
-        originalElement: img,
+        // Mobile never holds the full decode: the preview canvas stands in, and
+        // `resolveOriginal` re-decodes at export time (same contract as RAW).
+        originalElement: (mobile ? canvas : img) as unknown as HTMLImageElement,
+        ...(mobile
+          ? { resolveOriginal: () => decodeFullSize(objectUrl, signal) }
+          : {}),
       });
     };
 

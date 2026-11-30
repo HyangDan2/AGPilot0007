@@ -104,6 +104,30 @@ export class WebGL2FilmRenderer {
   private lensDepthTexture: WebGLTexture | null = null;
   private lensFallbackDepth: WebGLTexture | null = null;
   private lensUploadedPlan: LensBlurPlan | null = null;
+  /** Identity of the depth source last uploaded (matte buffer, or the plan's own depth). */
+  private lensDepthSource: unknown = null;
+  private lensDepthKey = '';
+  /** Reused row-flip scratch buffers: no per-frame canvas-sized allocation. */
+  private flipFloatScratch: Float32Array | null = null;
+  private flipByteScratch: Uint8Array | null = null;
+  private detailDisabled = false;
+  /** Count/message of lens passes that fell back to the graded frame (P0 item 8). */
+  private lensFailureCount = 0;
+  private lensFailureMessage = '';
+
+  /** How many lens passes this renderer has dropped; a rise means a fresh failure. */
+  get lensFailures(): number {
+    return this.lensFailureCount;
+  }
+
+  get lensFailureText(): string {
+    return this.lensFailureMessage;
+  }
+
+  private noteLensFailure(message: string): void {
+    this.lensFailureCount += 1;
+    this.lensFailureMessage = message;
+  }
   private lensDepthLinear = false;
   private lensPlateTargets: [RenderTarget | null, RenderTarget | null] = [null, null];
   private lensAlphaTexture: WebGLTexture | null = null;
@@ -194,7 +218,8 @@ export class WebGL2FilmRenderer {
       this.lensSourceTarget?.dispose(); this.lensSourceTarget = null;
       this.lensProgram = null; this.lensUniforms = {};
       this.lensPsfTexture = null; this.lensDepthTexture = null; this.lensFallbackDepth = null;
-      this.lensUploadedPlan = null;
+      this.lensUploadedPlan = null; this.lensDepthSource = null; this.lensDepthKey = '';
+      this.flipFloatScratch = null; this.flipByteScratch = null;
       this.lensPlateTargets[0]?.dispose(); this.lensPlateTargets[1]?.dispose();
       this.lensPlateTargets = [null, null];
       this.lensAlphaTexture = null; this.lensUploadedAlpha = null;
@@ -535,7 +560,7 @@ export class WebGL2FilmRenderer {
 
     const sharpening=normalizeSharpening(options.sharpening,adj.sharpness);
     if(this.uniforms.u_sharpness)gl.uniform1f(this.uniforms.u_sharpness,sharpening.mode==='legacy'?sharpening.amount/100:0);
-    const detail=(options.sharpeningMask||sharpening.mode==='advanced'&&sharpening.amount>0)&&!options.mixerReference&&!options.mixerVisualize&&options.compareMode!=='original';
+    const detail=(options.sharpeningMask||sharpening.mode==='advanced'&&sharpening.amount>0)&&!options.mixerReference&&!options.mixerVisualize&&options.compareMode!=='original'&&!this.detailDisabled;
     gl.uniform1i(this.uniforms.u_detail_fast,options.sharpeningDraft?1:0);
     gl.uniform1i(this.uniforms.u_detail_stage,0);
     gl.uniform1i(this.uniforms.u_detail_mask,options.sharpeningMask?1:0);
@@ -544,31 +569,74 @@ export class WebGL2FilmRenderer {
     // Must precede the detail pre-pass, which applies the local stage inside grade.
     this.applyLocalStage(gl, options.localStage ?? null);
     if(detail){
-      this.ensureDetailTarget();
-      gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,null);gl.uniform1i(this.uniforms.u_graded,4);
-      gl.bindFramebuffer(gl.FRAMEBUFFER,this.detailTarget!.handle);
-      gl.uniform1i(this.uniforms.u_detail_stage,1);
-      gl.bindVertexArray(this.vao);gl.drawArrays(gl.TRIANGLES,0,6);
-      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-      gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,this.detailTarget!.colorTexture);gl.uniform1i(this.uniforms.u_graded,4);
-      gl.uniform1i(this.uniforms.u_detail_stage,2);
+      try {
+        this.ensureDetailTarget();
+        gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,null);gl.uniform1i(this.uniforms.u_graded,4);
+        gl.bindFramebuffer(gl.FRAMEBUFFER,this.detailTarget!.handle);
+        gl.uniform1i(this.uniforms.u_detail_stage,1);
+        gl.bindVertexArray(this.vao);gl.drawArrays(gl.TRIANGLES,0,6);
+        gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+        gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,this.detailTarget!.colorTexture);gl.uniform1i(this.uniforms.u_graded,4);
+        gl.uniform1i(this.uniforms.u_detail_stage,2);
+      } catch (error) {
+        // A device without the float render target (several mobile GPUs) still
+        // has to show the photo: skip advanced detail for this session.
+        console.warn('Detail pre-pass unavailable on this device:', error);
+        this.detailDisabled = true;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.uniform1i(this.uniforms.u_detail_stage, 0);
+        gl.uniform1i(this.uniforms.u_graded, 4);
+        gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,null);
+      }
     }else if(this.detailTarget&&!options.mixerReference&&!options.mixerVisualize&&sharpening.amount===0&&!options.sharpeningMask){this.detailTarget.dispose();this.detailTarget=null;}
     const lens = options.lensStage && options.lensStage.tapCount >= 2 ? options.lensStage : null;
     if (lens) {
-      this.lensSourceTarget ??= new RenderTarget(gl);
-      this.lensSourceTarget.ensure(this.canvas.width, this.canvas.height);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.lensSourceTarget.handle);
+      try {
+        this.lensSourceTarget ??= new RenderTarget(gl);
+        this.lensSourceTarget.ensure(this.canvas.width, this.canvas.height);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.lensSourceTarget.handle);
+      } catch (error) {
+        // No room for the intermediate scene target: draw the graded frame
+        // straight to the canvas instead of failing the whole frame.
+        console.warn('Lens blur intermediate target unavailable:', error);
+        this.noteLensFailure('Lens blur needs more GPU memory than this device allows; showing the unblurred preview.');
+        this.lensSourceTarget?.dispose();
+        this.lensSourceTarget = null;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        options = { ...options, lensStage: null };
+      }
     } else {
+      // Lens stage is inert: give its GPU memory back (plate targets, depth/PSF
+      // textures, intermediate scene target) instead of holding it for the
+      // session. Re-enabling reallocates once.
+      this.releaseLensResources(gl);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
+    const activeLens = options.lensStage && options.lensStage.tapCount >= 2 ? options.lensStage : null;
     // Draw
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.bindVertexArray(null);
-    if (lens) {
+    if (activeLens) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      if (lens.alphaMode) this.applyBackgroundPlate(gl, lens);
-      this.applyLensPass(gl, lens);
+      try {
+        if (activeLens.alphaMode) this.applyBackgroundPlate(gl, activeLens);
+        this.applyLensPass(gl, activeLens);
+      } catch (error) {
+        // Any lens failure (shader, float texture, OOM): drop the stage and
+        // redraw the graded frame so the user keeps their photo (P0 item 8).
+        console.warn('Lens blur pass failed; falling back to the graded preview:', error);
+        this.noteLensFailure('Lens blur could not run on this device; showing the unblurred preview.');
+        this.releaseLensResources(gl);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+        gl.useProgram(this.program);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.imageTexture);
+        gl.bindVertexArray(this.vao);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        gl.bindVertexArray(null);
+      }
     }
   }
 
@@ -659,8 +727,9 @@ export class WebGL2FilmRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       // Top-down rows are flipped once, matching the depth texture and the
-      // gather's scene space where v = 1 is the image top.
-      const flipped = new Uint8Array(alpha.data.length);
+      // gather's scene space where v = 1 is the image top. Scratch buffer is
+      // reused so a re-segmentation does not allocate a frame-sized array.
+      const flipped = this.scratchBytes(alpha.data.length);
       const { width, height } = alpha;
       for (let row = 0; row < height; row++) {
         flipped.set(alpha.data.subarray(row * width, (row + 1) * width), (height - 1 - row) * width);
@@ -733,6 +802,45 @@ export class WebGL2FilmRenderer {
   }
 
   /**
+   * Releases every GPU resource the lens/plate path owns and forgets the upload
+   * cache, so the next activation re-uploads cleanly. Called when the stage goes
+   * inert and after a failed pass; on iOS each of these textures is a real slice
+   * of the tab's memory cap.
+   */
+  private releaseLensResources(gl: WebGL2RenderingContext): void {
+    if (this.lensSourceTarget) { this.lensSourceTarget.dispose(); this.lensSourceTarget = null; }
+    for (const target of this.lensPlateTargets) target?.dispose();
+    this.lensPlateTargets = [null, null];
+    if (this.lensPsfTexture) { gl.deleteTexture(this.lensPsfTexture); this.lensPsfTexture = null; }
+    if (this.lensDepthTexture) { gl.deleteTexture(this.lensDepthTexture); this.lensDepthTexture = null; }
+    if (this.lensAlphaTexture) { gl.deleteTexture(this.lensAlphaTexture); this.lensAlphaTexture = null; }
+    this.lensUploadedPlan = null;
+    this.lensUploadedAlpha = null;
+    this.lensDepthSource = null;
+    this.lensDepthKey = '';
+    this.lensPlateSource = null;
+    this.lensPlateKey = '';
+    this.flipFloatScratch = null;
+    this.flipByteScratch = null;
+  }
+
+  /** Grows a reused Float32 row-flip scratch buffer to at least `length`. */
+  private scratchFloat(length: number): Float32Array {
+    if (!this.flipFloatScratch || this.flipFloatScratch.length !== length) {
+      this.flipFloatScratch = new Float32Array(length);
+    }
+    return this.flipFloatScratch;
+  }
+
+  /** Grows a reused Uint8 row-flip scratch buffer to at least `length`. */
+  private scratchBytes(length: number): Uint8Array {
+    if (!this.flipByteScratch || this.flipByteScratch.length !== length) {
+      this.flipByteScratch = new Uint8Array(length);
+    }
+    return this.flipByteScratch;
+  }
+
+  /**
    * Plans are uploaded once per object; repeat frames rebind the same textures.
    */
   private applyLensPass(gl: WebGL2RenderingContext, plan: LensBlurPlan) {
@@ -770,7 +878,14 @@ export class WebGL2FilmRenderer {
     if (plan.depth) {
       if (!this.lensDepthTexture) this.lensDepthTexture = gl.createTexture();
       gl.bindTexture(gl.TEXTURE_2D, this.lensDepthTexture);
-      if (this.lensUploadedPlan !== plan) {
+      // The depth field is a function of (matte buffer, frame size) only. A
+      // slider drag changes aperture/blur but not the depth, so keying the
+      // upload on the source identity keeps a canvas-sized R32F upload (and its
+      // flipped scratch copy) off every pointer event — the reuse the P0 brief
+      // asks for.
+      const depthKey = `${plan.width}x${plan.height}`;
+      const depthSource = plan.alpha?.data ?? plan.depth;
+      if (this.lensDepthSource !== depthSource || this.lensDepthKey !== depthKey) {
         const filter = this.lensDepthLinear ? gl.LINEAR : gl.NEAREST;
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
@@ -779,13 +894,15 @@ export class WebGL2FilmRenderer {
         // plan.depth is top-down row-major, while the wrapper samples the
         // scene target's v=1 at image top. UNPACK_FLIP_Y_WEBGL is ignored for
         // ArrayBufferView uploads (and other paths need it false), so flip the
-        // rows into a scratch array before upload.
+        // rows into a reused scratch array before upload.
         const { width, height } = plan;
-        const flipped = new Float32Array(plan.depth.length);
+        const flipped = this.scratchFloat(width * height);
         for (let row = 0; row < height; row++) {
           flipped.set(plan.depth.subarray(row * width, (row + 1) * width), (height - 1 - row) * width);
         }
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, width, height, 0, gl.RED, gl.FLOAT, flipped);
+        this.lensDepthSource = depthSource;
+        this.lensDepthKey = depthKey;
       }
       gl.uniform1i(u.u_q02_lens_use_depth, 1);
     } else {
@@ -974,6 +1091,8 @@ export class WebGL2FilmRenderer {
     if (this.lensPlateProgram) { gl.deleteProgram(this.lensPlateProgram); this.lensPlateProgram = null; }
     this.lensPlateUniforms = {}; this.lensPlateSource = null; this.lensUploadedAlpha = null;
     this.lensUniforms = {}; this.lensUploadedPlan = null;
+    this.lensDepthSource = null; this.lensDepthKey = ''; this.lensPlateKey = '';
+    this.flipFloatScratch = null; this.flipByteScratch = null;
     if (this.quadBuffer) { gl.deleteBuffer(this.quadBuffer); this.quadBuffer = null; }
     if (this.vao) { gl.deleteVertexArray(this.vao); this.vao = null; }
     if (this.program) {
