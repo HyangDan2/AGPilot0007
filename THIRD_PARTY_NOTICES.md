@@ -645,6 +645,27 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
+### 5. BiRefNet_lite 512 ONNX (Subject Matting) — model weights distributed with the app
+
+* **License**: MIT License
+* **Model**: `birefnet-lite-512-fp16` — BiRefNet_lite 512 px ONNX export, fp16 weights with fp32 IO
+* **Pinned source**: https://huggingface.co/shozebDev/birefnet-lite-512-onnx at revision `a1ef059c89d8982b4b5f801915024d8e2d55ea87` (`onnx/model_fp16.onnx`, 98,451,949 bytes, SHA-256 `cdcc278ab17011c8507c83f368935527a7cde826dec4dff7f3dc6e18474f4a81`)
+* **Upstream**: https://huggingface.co/ZhengPeng7/BiRefNet_lite (MIT); export is transformers.js-oriented with a fixed 512×512 input and logits output
+* **License source**: model repository README (`license: mit`); upstream repository license metadata (`MIT`)
+* **Distributed copy**: `public/models/birefnet-lite-512-fp16.onnx` is served same-origin by the app (excluded from PWA precache; fetched only when the Lens Blur panel prewarms or Auto is first used)
+* **Runtime**: onnxruntime-web 1.31.1 (WebGPU EP), vendored same-origin under `public/ort/1.31.1/` and imported lazily in the module worker on first auto-segmentation (no CDN)
+* **Privacy**: user pixels are processed only in a browser module worker; only the model weights are downloaded, never images
+* **Notice**: subject segmentation is opt-in (the "Auto subject" action). The weight file is verified by size and SHA-256 before the inference session is created and cached locally in Cache Storage. This entry ships with the Step 1 matte feature.
+
+### 6. onnxruntime-web 1.31.1 — vendored runtime assets
+
+* **License**: MIT License
+* **Copyright**: Copyright (c) Microsoft Corporation
+* **URL**: https://github.com/microsoft/onnxruntime
+* **Distributed copy**: `public/ort/1.31.1/` — `ort.webgpu.min.mjs` (70,742 B, SHA-256 `329cd956772397a1aedd668e911195d39afefb182f6fc14aafa4f08ac8d8f379`), `ort-wasm-simd-threaded.asyncify.mjs` (53,457 B, SHA-256 `59cf781530e1a16df2a291d78798e3ec1152467edaec402d6f9599d85047c302`), `ort-wasm-simd-threaded.asyncify.wasm` (28,747,738 B, SHA-256 `ca319e9539cd0f1e291cf56074760121eaf39650f5dbf84b6e52c07f4b2944ec`) and the upstream `LICENSE` (SHA-256 `2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c`).
+* **Provenance**: extracted unmodified from the npm package `onnxruntime-web@1.31.1` (registry tarball; `license: MIT` in its package.json). The 1.31.1 WebGPU bundle resolves the `asyncify` wasm pair from its own directory, so those are the two wasm assets shipped; the jsep/plain pairs are not referenced by this build.
+* **Notice**: imported lazily inside the subject-matte module worker only when the Lens Blur panel prewarms or Auto is first used; never at boot, never from a CDN. `.mjs/.wasm` files are not in the PWA precache manifest.
+
 ### Not bundled: LibRaw-Wasm
 
 The Q03 PoC used LibRaw-Wasm only to produce local reference images for decoder comparison. It is not a product dependency and is not bundled: the wrapper is published as ISC, but it statically links LibRaw, which is dual-licensed LGPL-2.1 / CDDL-1.0 and would require additional relinking and source-offer review. The product RAW path uses FlashRaw only.
@@ -652,3 +673,8 @@ The Q03 PoC used LibRaw-Wasm only to produce local reference images for decoder 
 ### Test samples
 
 Camera RAW samples from raw.pixls.us (CC0) are used only for local PoC and decoder tests. They are not distributed with the product or committed to the repository; see `poc/q03-imaging/docs` and `poc/q03-imaging/THIRD_PARTY_NOTICES.md` for the PoC notice policy.
+
+
+### Subject matte compatibility models (development branch)
+- Studio Ludens BiRefNet Lite 512 ONNX, MIT: https://huggingface.co/studioludens/birefnet-lite-512 (upstream ZhengPeng7/BiRefNet, MIT).
+- U2-Netp, Apache-2.0: https://huggingface.co/edgetools/u2netp (upstream https://github.com/xuebinqin/U-2-Net; Qin et al., U2-Net: Going Deeper with Nested U-Structure for Salient Object Detection, Pattern Recognition 106, 2020). ONNX mirror of rembg release. License: https://www.apache.org/licenses/LICENSE-2.0 .

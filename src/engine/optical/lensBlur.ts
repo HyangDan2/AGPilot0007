@@ -9,13 +9,16 @@ import {
 } from '../contracts/lensBlur';
 import type { MaskData } from '../contracts/masks';
 import { composeMaskStack, composeMaskStackRegion, type MaskRegion } from '../local/maskRaster';
+import { alphaDepthField, normalizeAlphaMatte, type AlphaMatte } from './alphaMatte';
 
 /**
- * Lens blur engine (CP4-02). The depth model is an artist-controlled thin-lens
- * approximation, not a physical lens simulation: focusPlane/focusRange select a
- * band in a normalized depth field and the aperture f-number drives the circle
- * of confusion. No depth estimation model is used. When no manual depth mask is
- * provided the depth field is the PoC radial field (center 0, farthest corner 1).
+ * Lens blur engine (CP4-02 + WO-HF-01.3). The depth model is an
+ * artist-controlled thin-lens approximation, not a physical lens simulation:
+ * the subject matte (alpha) is the depth source — subject 0 (in focus),
+ * background 1 — and the aperture f-number drives the circle of confusion.
+ * No depth estimation model is used, and there is no procedural radial
+ * fallback: without a subject matte or an explicit legacy depth guide the
+ * stage stays inert, so enabling the panel can never blur an arbitrary frame.
  */
 
 // Contract LensBlurState/Capability live in contracts/lensBlur.ts (Q01-owned).
@@ -326,11 +329,17 @@ function renderSize(
  * Frozen CP4-02 seam: returns null when the stage is inert (disabled, exact
  * identity CoC, or a budget clamped to zero), so the renderer keeps the
  * unmodified path and neutral output stays byte-equal.
+ *
+ * WO-HF-01.3: `alpha` is the subject matte. When present it replaces the depth
+ * field and turns on the FG/BG separation + composite path. Without a matte the
+ * only depth sources are the legacy subject guide / depth mask carried by old
+ * recipes; a frame with neither stays inert (no procedural radial fallback).
  */
 export function planLensBlur(
   state: LensBlurState,
   outputSize: { width: number; height: number },
   capability: LensBlurCapability,
+  alpha?: AlphaMatte | null,
 ): LensBlurPlan | null {
   const { width: outputWidth, height: outputHeight } = outputSize;
   if (
@@ -346,14 +355,19 @@ export function planLensBlur(
   if (isNeutralLensBlur(state)) return null;
 
   const normalized = normalizeLensBlur(state);
-  const subjectMask = subjectMasksOf(normalized);
+  const matte = normalizeAlphaMatte(alpha);
+  const subjectMask = matte ? null : subjectMasksOf(normalized);
+  const hasLegacyDepth =
+    !!normalized.depthMask && normalized.depthMask.some((mask) => mask.enabled);
+  if (!matte && !subjectMask && !hasLegacyDepth) return null;
   const subject = subjectMask ? subjectBlurMapping(normalized) : null;
   const aperture = apertureFromState(normalized);
-  const maxCocShortSide = subject ? subject.maxCocShortSide : lensBlurMaxCoc(normalized.aperture);
-  const focusPlane = subject ? subject.focusPlane : normalized.focusPlane;
-  const focusRange = subject ? subject.focusRange : normalized.focusRange;
-  const falloff = subject ? subject.falloff : focusFalloff(normalized.focusRange);
-  if (!subject) {
+  const mapped = matte ? subjectBlurMapping(normalized) : subject;
+  const maxCocShortSide = mapped ? mapped.maxCocShortSide : lensBlurMaxCoc(normalized.aperture);
+  const focusPlane = mapped ? mapped.focusPlane : normalized.focusPlane;
+  const focusRange = mapped ? mapped.focusRange : normalized.focusRange;
+  const falloff = mapped ? mapped.falloff : focusFalloff(normalized.focusRange);
+  if (!mapped) {
     const maxDepthDelta = Math.max(normalized.focusPlane, 1 - normalized.focusPlane) - normalized.focusRange / 2;
     if (maxDepthDelta <= 0) return null;
   }
@@ -371,6 +385,12 @@ export function planLensBlur(
   const taps = apertureTapWeights(aperture, budget);
   if (taps.length < 2) return null;
 
+  const depth = matte
+    ? alphaDepthField(matte, width, height)
+    : subjectMask
+      ? rasterizeSubjectDepth(subjectMask, width, height)
+      : rasterizeDepthMask(normalized.depthMask, width, height);
+
   return {
     quality: normalized.quality,
     outputWidth,
@@ -387,12 +407,15 @@ export function planLensBlur(
     taps: taps.length,
     tapCount: taps.length,
     psf: psfTextureData(taps),
-    depth: subjectMask
-      ? rasterizeSubjectDepth(subjectMask, width, height)
-      : rasterizeDepthMask(normalized.depthMask, width, height),
-    guardBand: subject ? subject.guardBand : DEPTH_GUARD_BAND,
-    guardStrength: subject ? subject.guardStrength : DEPTH_GUARD_STRENGTH,
+    depth,
+    // The plate already excludes foreground colour, so the CP4 depth guard is
+    // redundant on the matte path; legacy depth guides keep it.
+    guardBand: mapped ? mapped.guardBand : DEPTH_GUARD_BAND,
+    guardStrength: matte ? 0 : mapped ? mapped.guardStrength : DEPTH_GUARD_STRENGTH,
     highlightBoost: normalized.highlightBoost,
+    alpha: matte,
+    alphaMode: !!matte,
+    alphaRect: [0, 0, 1, 1],
   };
 }
 
@@ -545,13 +568,23 @@ function focusCoc(depth: number, plan: LensBlurPlan): number {
  * GLSL ES 3.00 gather. Bind u_q02_lens_scene to the graded corrected image,
  * u_q02_lens_psf to the plan.psf 64x1 RGBA32F texture and (when the plan has a
  * depth map) u_q02_lens_depth to an R32F/FLOAT texture of plan.depth; set
- * u_q02_lens_use_depth = 1 in that case, 0 for the procedural radial field.
+ * u_q02_lens_use_depth = 1 in that case, 0 for the legacy radial field.
  * UVs are in the scene texture's space (no y flip inside the chunk).
+ *
+ * WO-HF-01.3 alpha mode (u_q02_lens_alpha_mode = 1): taps read the background
+ * plate (u_q02_lens_plate, rgb = background estimate, a = evidence weight) so
+ * subject colour is never gathered into the bokeh, and the final colour is
+ * alpha-composited over the sharp scene with the matte sampled through
+ * u_q02_lens_alpha_rect (frame-space UV rect for tiled crops).
  */
 export const LENS_BLUR_FRAGMENT = /* glsl */ `
 uniform sampler2D u_q02_lens_scene;
 uniform sampler2D u_q02_lens_psf;
 uniform sampler2D u_q02_lens_depth;
+uniform sampler2D u_q02_lens_plate;
+uniform sampler2D u_q02_lens_alpha;
+uniform vec4 u_q02_lens_alpha_rect;
+uniform int u_q02_lens_alpha_mode;
 uniform int u_q02_lens_taps;
 uniform int u_q02_lens_use_depth;
 uniform float u_q02_lens_aspect;
@@ -568,6 +601,20 @@ float q02_lens_depth(vec2 uv) {
   vec2 p = (uv - 0.5) * scale;
   float maxRadius = 0.5 * length(scale);
   return clamp(length(p) / maxRadius, 0.0, 1.0);
+}
+
+float q02_lens_alpha(vec2 uv) {
+  vec2 span = max(u_q02_lens_alpha_rect.zw - u_q02_lens_alpha_rect.xy, vec2(1e-6));
+  vec2 local = clamp((uv - u_q02_lens_alpha_rect.xy) / span, 0.0, 1.0);
+  return texture(u_q02_lens_alpha, local).r;
+}
+
+vec3 q02_lens_source(vec3 fallback, vec2 uv) {
+  if (u_q02_lens_alpha_mode == 1) {
+    vec4 plate = texture(u_q02_lens_plate, uv);
+    if (plate.a > 0.001) return plate.rgb;
+  }
+  return fallback;
 }
 
 float q02_lens_coc(float depth) {
@@ -589,7 +636,9 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     if (i >= u_q02_lens_taps) break;
     vec4 tap = texelFetch(u_q02_lens_psf, ivec2(i, 0), 0);
     vec2 suv = uv + tap.xy * step_uv;
-    vec3 sampled = texture(u_q02_lens_scene, suv).rgb;
+    vec3 sampled = u_q02_lens_alpha_mode == 1
+      ? q02_lens_source(color, suv)
+      : texture(u_q02_lens_scene, suv).rgb;
     float weight = tap.z;
     if (u_q02_lens_guard.y > 0.0 && u_q02_lens_use_depth == 1) {
       float tapDepth = texture(u_q02_lens_depth, suv).r;
@@ -604,5 +653,79 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     total += weight;
   }
   return total > 0.0 ? sum / total : color;
+}
+
+vec3 q02_lens_composite(vec3 scene, vec2 uv) {
+  vec3 blurred = q02_lens_blur(scene, uv);
+  if (u_q02_lens_alpha_mode == 1) {
+    float a = clamp(q02_lens_alpha(uv), 0.0, 1.0);
+    return mix(blurred, scene, a);
+  }
+  return blurred;
+}
+`;
+
+/**
+ * GLSL ES 3.00 seed/refine pass for the background plate. The scene and alpha
+ * textures are sampled in the gather's scene space (v flipped once by the
+ * caller), and the output target keeps that same orientation so the gather can
+ * sample it with the same uv. `u_q02_plate_seed = 1` builds normalized
+ * convolution over background pixels only; `0` propagates existing plate
+ * values inward so a subject-sized area without background evidence is filled
+ * from its surroundings instead of borrowing foreground colour.
+ */
+export const LENS_PLATE_FRAGMENT = /* glsl */ `
+uniform sampler2D u_q02_plate_scene;
+uniform sampler2D u_q02_plate_alpha;
+uniform sampler2D u_q02_plate_prev;
+uniform vec4 u_q02_plate_alpha_rect;
+uniform vec2 u_q02_plate_texel;
+uniform float u_q02_plate_radius;
+uniform int u_q02_plate_seed;
+
+float q02_plate_alpha(vec2 uv) {
+  vec2 span = max(u_q02_plate_alpha_rect.zw - u_q02_plate_alpha_rect.xy, vec2(1e-6));
+  vec2 local = clamp((uv - u_q02_plate_alpha_rect.xy) / span, 0.0, 1.0);
+  return texture(u_q02_plate_alpha, local).r;
+}
+
+vec4 q02_plate_sample(vec2 uv) {
+  // Only clearly background pixels vote: a boundary pixel is a fg/bg blend and
+  // would otherwise reintroduce the very colour the plate exists to exclude.
+  float background = clamp((0.25 - clamp(q02_plate_alpha(uv), 0.0, 1.0)) / 0.25, 0.0, 1.0);
+  if (background <= 0.004) return vec4(0.0);
+  return vec4(texture(u_q02_plate_scene, uv).rgb, background);
+}
+
+vec4 q02_plate_build(vec2 uv) {
+  if (u_q02_plate_seed == 1) {
+    vec2 step_uv = u_q02_plate_radius * u_q02_plate_texel;
+    vec3 sum = vec3(0.0);
+    float total = 0.0;
+    for (int i = 0; i < 16; i++) {
+      float r = sqrt((float(i) + 0.5) / 16.0);
+      float theta = float(i) * ${GOLDEN_ANGLE.toFixed(8)};
+      vec2 offset = vec2(cos(theta), sin(theta)) * r * step_uv;
+      vec4 offsetSample = q02_plate_sample(clamp(uv + offset, vec2(0.0), vec2(1.0)));
+      sum += offsetSample.rgb * offsetSample.a;
+      total += offsetSample.a;
+    }
+    if (total <= 1e-6) return vec4(0.0);
+    return vec4(sum / total, total / 16.0);
+  }
+  vec4 current = texture(u_q02_plate_prev, uv);
+  if (current.a > 0.0) return current;
+  vec2 step_uv = max(1.0, u_q02_plate_radius) * u_q02_plate_texel;
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  for (int i = 0; i < 8; i++) {
+    float theta = (float(i) / 8.0) * 6.28318530718;
+    vec2 offset = vec2(cos(theta), sin(theta)) * step_uv;
+    vec4 neighbour = texture(u_q02_plate_prev, clamp(uv + offset, vec2(0.0), vec2(1.0)));
+    sum += neighbour.rgb * neighbour.a;
+    total += neighbour.a;
+  }
+  if (total <= 1e-6) return vec4(0.0);
+  return vec4(sum / total, (total / 8.0) * 0.5);
 }
 `;

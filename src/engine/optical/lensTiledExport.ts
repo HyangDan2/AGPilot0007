@@ -130,7 +130,7 @@ export async function renderLensTiled(
     maxTextureSize,
     maxTaps: MAX_TAPS,
   };
-  const template = createLensTileTemplate({ ...state, quality: 'export' }, output, capability);
+  const template = createLensTileTemplate({ ...state, quality: 'export' }, output, capability, settings.alphaMatte ?? null);
 
   const budgetEdge = Math.max(
     MIN_LENS_TILE_EDGE,

@@ -548,6 +548,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       zoom: 1.0,
       pan: { x: 0, y: 0 },
     });
+    // WO-HF-01.3: the subject matte follows the photo even when the lens panel
+    // is not mounted (collapsed sidebar, closed mobile sheet), so a mask can
+    // never be applied to the next photo.
+    useMaskUiStore.getState().activateMattePhoto(img.workspaceKey ?? img.sourceUrl ?? null);
     disposeRedeveloper();
     if (rawSource) void ensureRedeveloper(rawSource).catch(() => undefined);
   },

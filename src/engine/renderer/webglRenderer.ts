@@ -5,7 +5,8 @@ import { buildCurveTexture, CURVE_SAMPLES } from '../color/userCurves';
 import { getEffectiveCamera } from '../../films/cameraEffects';
 import { createDateStamp } from '../overlay/dateStamp';
 import { VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE } from './shaderManager';
-import { LENS_BLUR_FRAGMENT } from '../optical/lensBlur';
+import { LENS_BLUR_FRAGMENT, LENS_PLATE_FRAGMENT } from '../optical/lensBlur';
+import { plateRadiusPx } from '../optical/alphaMatte';
 import type { LensBlurPlan } from '../contracts/lensBlur';
 import { ParsedLut3D } from '../color/lutLoader';
 import { RenderTarget } from './renderTarget';
@@ -51,7 +52,30 @@ const LENS_UNIFORM_NAMES = [
   'u_q02_lens_use_depth', 'u_q02_lens_aspect', 'u_q02_lens_focus_plane',
   'u_q02_lens_focus_range', 'u_q02_lens_falloff', 'u_q02_lens_max_coc',
   'u_q02_lens_guard', 'u_q02_lens_highlight_boost',
+  'u_q02_lens_plate', 'u_q02_lens_alpha', 'u_q02_lens_alpha_rect', 'u_q02_lens_alpha_mode',
 ];
+
+const PLATE_UNIFORM_NAMES = [
+  'u_q02_plate_scene', 'u_q02_plate_alpha', 'u_q02_plate_prev',
+  'u_q02_plate_alpha_rect', 'u_q02_plate_texel', 'u_q02_plate_radius', 'u_q02_plate_seed',
+];
+
+/** Refine passes after the seed pass; radius grows per pass (WO-HF-01.3). */
+const PLATE_REFINE_PASSES = 3;
+/** The plate holds low-frequency colour only, so half resolution is enough. */
+const PLATE_SCALE = 0.5;
+
+const plateFragmentShaderSource = (): string => `#version 300 es
+precision highp float;
+precision highp sampler2D;
+in vec2 v_uv;
+out vec4 fragColor;
+${LENS_PLATE_FRAGMENT}
+void main() {
+    vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
+    fragColor = q02_plate_build(uv);
+}
+`;
 
 export class WebGL2FilmRenderer {
   private detailTarget: RenderTarget | null = null;
@@ -81,6 +105,18 @@ export class WebGL2FilmRenderer {
   private lensFallbackDepth: WebGLTexture | null = null;
   private lensUploadedPlan: LensBlurPlan | null = null;
   private lensDepthLinear = false;
+  private lensPlateTargets: [RenderTarget | null, RenderTarget | null] = [null, null];
+  private lensAlphaTexture: WebGLTexture | null = null;
+  private lensUploadedAlpha: unknown = null;
+  private lensPlateProgram: WebGLProgram | null = null;
+  private lensPlateUniforms: Record<string, WebGLUniformLocation | null> = {};
+  private lensPlateKey = '';
+  private lensPlateSource: WebGLTexture | null = null;
+
+  /** Cache key of the plate currently in `lensPlateSource` (diagnostics). */
+  get lastPlateKey(): string {
+    return this.lensPlateKey;
+  }
   private stampRect = [0,0,1,1];
   private quadBuffer: WebGLBuffer | null = null;
   private currentLutSize: number = 33;
@@ -159,6 +195,10 @@ export class WebGL2FilmRenderer {
       this.lensProgram = null; this.lensUniforms = {};
       this.lensPsfTexture = null; this.lensDepthTexture = null; this.lensFallbackDepth = null;
       this.lensUploadedPlan = null;
+      this.lensPlateTargets[0]?.dispose(); this.lensPlateTargets[1]?.dispose();
+      this.lensPlateTargets = [null, null];
+      this.lensAlphaTexture = null; this.lensUploadedAlpha = null;
+      this.lensPlateProgram = null; this.lensPlateUniforms = {}; this.lensPlateSource = null;
       this.initContext();
       this.onContextRestoredCallback?.();
     });
@@ -527,6 +567,7 @@ export class WebGL2FilmRenderer {
     gl.bindVertexArray(null);
     if (lens) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (lens.alphaMode) this.applyBackgroundPlate(gl, lens);
       this.applyLensPass(gl, lens);
     }
   }
@@ -568,8 +609,130 @@ export class WebGL2FilmRenderer {
     return program;
   }
 
+  private ensureLensPlateProgram(gl: WebGL2RenderingContext): WebGLProgram {
+    if (this.lensPlateProgram) return this.lensPlateProgram;
+    const compile = (type: number, source: string, label: string): WebGLShader => {
+      const shader = gl.createShader(type);
+      if (!shader) throw new Error(`Background plate ${label} shader could not be created`);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(shader);
+        gl.deleteShader(shader);
+        throw new Error(`Background plate ${label} shader failed to compile: ${log || 'unknown error'}`);
+      }
+      return shader;
+    };
+    const vs = compile(gl.VERTEX_SHADER, LENS_VERTEX_SHADER_SOURCE, 'vertex');
+    const fs = compile(gl.FRAGMENT_SHADER, plateFragmentShaderSource(), 'fragment');
+    const program = gl.createProgram();
+    if (!program) {
+      gl.deleteShader(vs); gl.deleteShader(fs);
+      throw new Error('Background plate program could not be created');
+    }
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.linkProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const log = gl.getProgramInfoLog(program);
+      gl.deleteProgram(program);
+      throw new Error(`Background plate program failed to link: ${log || 'unknown error'}`);
+    }
+    this.lensPlateUniforms = {};
+    for (const name of PLATE_UNIFORM_NAMES) this.lensPlateUniforms[name] = gl.getUniformLocation(program, name);
+    this.lensPlateProgram = program;
+    return program;
+  }
+
+  /** Uploads the frame-space matte once per alpha object (R8, rows flipped). */
+  private ensureAlphaTexture(gl: WebGL2RenderingContext, plan: LensBlurPlan): WebGLTexture | null {
+    const alpha = plan.alpha;
+    if (!alpha) return null;
+    if (!this.lensAlphaTexture) this.lensAlphaTexture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.lensAlphaTexture);
+    if (this.lensUploadedAlpha !== alpha) {
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      // Top-down rows are flipped once, matching the depth texture and the
+      // gather's scene space where v = 1 is the image top.
+      const flipped = new Uint8Array(alpha.data.length);
+      const { width, height } = alpha;
+      for (let row = 0; row < height; row++) {
+        flipped.set(alpha.data.subarray(row * width, (row + 1) * width), (height - 1 - row) * width);
+      }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, flipped);
+      this.lensUploadedAlpha = alpha;
+    }
+    return this.lensAlphaTexture;
+  }
+
   /**
-   * Runs the Q02 gather from the intermediate graded target to the canvas.
+   * WO-HF-01.3 FG/BG separation. One seed pass averages only pixels the matte
+   * calls background, then propagate passes fill the subject area from its
+   * surroundings. The result is a scene-sized background plate whose subject
+   * region carries no foreground colour, so the PSF gather can never pull
+   * subject colour into the bokeh.
+   */
+  private applyBackgroundPlate(gl: WebGL2RenderingContext, plan: LensBlurPlan): void {
+    const scene = this.lensSourceTarget?.colorTexture;
+    if (!scene || !plan.alpha) return;
+    const alphaTexture = this.ensureAlphaTexture(gl, plan);
+    if (!alphaTexture) return;
+    const program = this.ensureLensPlateProgram(gl);
+    const u = this.lensPlateUniforms;
+    const width = Math.max(1, Math.round(this.canvas.width * PLATE_SCALE));
+    const height = Math.max(1, Math.round(this.canvas.height * PLATE_SCALE));
+    const alphaRect = plan.alphaRect ?? [0, 0, 1, 1];
+    const baseRadius = Math.max(1, plateRadiusPx(plan.maxCocPx)) * PLATE_SCALE;
+    const key = `${width}x${height}:${plan.alphaRect?.join(',') ?? ''}:${baseRadius.toFixed(2)}`;
+    const passes = PLATE_REFINE_PASSES + 1;
+
+    const targets: [RenderTarget, RenderTarget] = [
+      this.lensPlateTargets[0] ?? (this.lensPlateTargets[0] = new RenderTarget(gl)),
+      this.lensPlateTargets[1] ?? (this.lensPlateTargets[1] = new RenderTarget(gl)),
+    ];
+    for (const target of targets) target.ensure(width, height);
+
+    gl.useProgram(program);
+    gl.viewport(0, 0, width, height);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, scene);
+    gl.uniform1i(u.u_q02_plate_scene, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, alphaTexture);
+    gl.uniform1i(u.u_q02_plate_alpha, 1);
+    gl.uniform4f(u.u_q02_plate_alpha_rect, alphaRect[0], alphaRect[1], alphaRect[2], alphaRect[3]);
+    gl.uniform2f(u.u_q02_plate_texel, 1 / width, 1 / height);
+    gl.uniform1i(u.u_q02_plate_prev, 2);
+
+    let source = 0;
+    for (let pass = 0; pass < passes; pass++) {
+      const target = targets[pass % 2];
+      const previous = targets[(pass + 1) % 2];
+      // Leave the target's own texture unbound before it becomes the draw buffer.
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.handle);
+      gl.bindTexture(gl.TEXTURE_2D, previous.colorTexture);
+      gl.uniform1i(u.u_q02_plate_seed, pass === 0 ? 1 : 0);
+      gl.uniform1f(u.u_q02_plate_radius, baseRadius * (pass === 0 ? 1 : pass));
+      gl.bindVertexArray(this.vao);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+      gl.bindVertexArray(null);
+      source = pass % 2;
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.activeTexture(gl.TEXTURE0);
+    this.lensPlateKey = key;
+    this.lensPlateSource = targets[source].colorTexture;
+  }
+
+  /**
    * Plans are uploaded once per object; repeat frames rebind the same textures.
    */
   private applyLensPass(gl: WebGL2RenderingContext, plan: LensBlurPlan) {
@@ -649,6 +812,33 @@ export class WebGL2FilmRenderer {
     gl.uniform1f(u.u_q02_lens_max_coc, plan.maxCocShortSide);
     gl.uniform4f(u.u_q02_lens_guard, plan.guardBand, plan.depth ? plan.guardStrength : 0, 0, 0);
     gl.uniform1f(u.u_q02_lens_highlight_boost, plan.highlightBoost);
+
+    // WO-HF-01.3: alpha mode gathers the background plate and composites by
+    // the matte; the frame rect maps this crop's uv into the frame-space matte.
+    // The upload helper binds whatever unit is active, so select the alpha unit
+    // first — otherwise it would overwrite the depth texture on unit 2.
+    gl.activeTexture(gl.TEXTURE4);
+    const alphaTexture = plan.alphaMode ? this.ensureAlphaTexture(gl, plan) : null;
+    if (alphaTexture && this.lensPlateSource) {
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.lensPlateSource);
+      gl.uniform1i(u.u_q02_lens_plate, 3);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, alphaTexture);
+      gl.uniform1i(u.u_q02_lens_alpha, 4);
+      const alphaRect = plan.alphaRect ?? [0, 0, 1, 1];
+      gl.uniform4f(u.u_q02_lens_alpha_rect, alphaRect[0], alphaRect[1], alphaRect[2], alphaRect[3]);
+      gl.uniform1i(u.u_q02_lens_alpha_mode, 1);
+    } else {
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, this.lensFallbackDepth);
+      gl.uniform1i(u.u_q02_lens_plate, 3);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, this.lensFallbackDepth);
+      gl.uniform1i(u.u_q02_lens_alpha, 4);
+      gl.uniform4f(u.u_q02_lens_alpha_rect, 0, 0, 1, 1);
+      gl.uniform1i(u.u_q02_lens_alpha_mode, 0);
+    }
 
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -778,6 +968,11 @@ export class WebGL2FilmRenderer {
     if (this.lensDepthTexture) { gl.deleteTexture(this.lensDepthTexture); this.lensDepthTexture = null; }
     if (this.lensFallbackDepth) { gl.deleteTexture(this.lensFallbackDepth); this.lensFallbackDepth = null; }
     if (this.lensProgram) { gl.deleteProgram(this.lensProgram); this.lensProgram = null; }
+    for (const target of this.lensPlateTargets) target?.dispose();
+    this.lensPlateTargets = [null, null];
+    if (this.lensAlphaTexture) { gl.deleteTexture(this.lensAlphaTexture); this.lensAlphaTexture = null; }
+    if (this.lensPlateProgram) { gl.deleteProgram(this.lensPlateProgram); this.lensPlateProgram = null; }
+    this.lensPlateUniforms = {}; this.lensPlateSource = null; this.lensUploadedAlpha = null;
     this.lensUniforms = {}; this.lensUploadedPlan = null;
     if (this.quadBuffer) { gl.deleteBuffer(this.quadBuffer); this.quadBuffer = null; }
     if (this.vao) { gl.deleteVertexArray(this.vao); this.vao = null; }

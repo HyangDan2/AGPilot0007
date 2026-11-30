@@ -23,6 +23,7 @@ import {
   type PsfTap,
   type SubjectBlurMapping,
 } from './lensBlur';
+import { alphaDepthField, normalizeAlphaMatte, type AlphaMatte } from './alphaMatte';
 
 /** Preferred lens tile core edge; halo grows the rendered crop around it. */
 export const LENS_TILE_CORE_EDGE = 4096;
@@ -69,6 +70,8 @@ export interface LensTileTemplate {
   paintedDepth: boolean;
   /** Enabled subject stack when the frame uses the subject-focus model. */
   subjectMask: MaskData[] | null;
+  /** WO-HF-01.3 subject matte when the frame composites through alpha. */
+  alpha: AlphaMatte | null;
   guardBand: number;
   guardStrength: number;
 }
@@ -127,6 +130,7 @@ export function createLensTileTemplate(
   state: LensBlurState,
   frameSize: { width: number; height: number },
   capability: LensBlurCapability,
+  alpha?: AlphaMatte | null,
 ): LensTileTemplate | null {
   const { width, height } = frameSize;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
@@ -136,8 +140,16 @@ export function createLensTileTemplate(
   if (!(maxTextureSize > 0)) throw new Error('Invalid lens blur capability');
   const normalized = normalizeLensBlur({ ...state, quality: 'export' });
   if (isNeutralLensBlur(normalized)) return null;
-  const subjectMask = subjectMasksOf(normalized);
-  const subject: SubjectBlurMapping | null = subjectMask ? subjectBlurMapping(normalized) : null;
+  const matte = normalizeAlphaMatte(alpha);
+  const subjectMask = matte ? null : subjectMasksOf(normalized);
+  const hasLegacyDepth =
+    !!normalized.depthMask && normalized.depthMask.some((mask) => mask.enabled);
+  if (!matte && !subjectMask && !hasLegacyDepth) return null;
+  const subject: SubjectBlurMapping | null = matte
+    ? subjectBlurMapping(normalized)
+    : subjectMask
+      ? subjectBlurMapping(normalized)
+      : null;
   const aperture = apertureFromState(normalized);
   const maxCocShortSide = subject ? subject.maxCocShortSide : lensBlurMaxCoc(normalized.aperture);
   if (!subject) {
@@ -171,8 +183,9 @@ export function createLensTileTemplate(
     halo: Math.ceil(maxCocPx * maxTapRadius) + 2,
     paintedDepth,
     subjectMask,
+    alpha: matte,
     guardBand: subject ? subject.guardBand : DEPTH_GUARD_BAND,
-    guardStrength: subject ? subject.guardStrength : DEPTH_GUARD_STRENGTH,
+    guardStrength: matte ? 0 : subject ? subject.guardStrength : DEPTH_GUARD_STRENGTH,
   };
 }
 
@@ -189,9 +202,19 @@ export function planLensTileStage(
   const { width, height } = crop;
   const count = width * height;
   const out = depthOut && depthOut.length >= count ? depthOut.subarray(0, count) : undefined;
-  const depth = template.subjectMask
-    ? rasterizeSubjectDepthRegion(template.subjectMask, frameSize.width, frameSize.height, crop, out)
-    : rasterizeDepthMaskRegion(template.state.depthMask, frameSize.width, frameSize.height, crop, out);
+  const depth = template.alpha
+    ? alphaDepthField(template.alpha, width, height)
+    : template.subjectMask
+      ? rasterizeSubjectDepthRegion(template.subjectMask, frameSize.width, frameSize.height, crop, out)
+      : rasterizeDepthMaskRegion(template.state.depthMask, frameSize.width, frameSize.height, crop, out);
+  const alphaRect: [number, number, number, number] | undefined = template.alpha
+    ? [
+        crop.x / frameSize.width,
+        1 - (crop.y + crop.height) / frameSize.height,
+        (crop.x + crop.width) / frameSize.width,
+        1 - crop.y / frameSize.height,
+      ]
+    : undefined;
   return {
     quality: 'export',
     outputWidth: frameSize.width,
@@ -212,6 +235,9 @@ export function planLensTileStage(
     guardBand: template.guardBand,
     guardStrength: template.paintedDepth ? template.guardStrength : 0,
     highlightBoost: template.state.highlightBoost,
+    alpha: template.alpha,
+    alphaMode: !!template.alpha,
+    alphaRect,
   };
 }
 

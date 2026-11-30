@@ -205,6 +205,46 @@ describe('CP4 lens blur contract', () => {
     expect(() => validateLensBlur({ ...legacy, subjectMask: [{ id: 'x' }] })).toThrow(/mask/i);
   });
 
+  it('normalizes the matte refinement stacks additively (WO-HF-01)', () => {
+    const matteAdd = [
+      {
+        id: 'matte-add-1',
+        name: 'Matte add',
+        enabled: true,
+        blend: 'add' as const,
+        opacity: 1,
+        inverted: false,
+        kind: 'brush' as const,
+        strokes: [{ points: [{ x: 0.3, y: 0.3 }, { x: 0.4, y: 0.4 }], radius: 0.08, hardness: 0.6, flow: 1 }],
+      },
+    ];
+    const matteErase = [
+      {
+        id: 'matte-erase-1',
+        name: 'Matte erase',
+        enabled: true,
+        blend: 'add' as const,
+        opacity: 1,
+        inverted: false,
+        kind: 'brush' as const,
+        strokes: [{ points: [{ x: 0.6, y: 0.6 }], radius: 0.05, hardness: 0.95, flow: 1 }],
+      },
+    ];
+    const blur = normalizeLensBlur({ enabled: true, matteAdd, matteErase });
+    expect(blur.matteAdd).toEqual(matteAdd);
+    expect(blur.matteErase).toEqual(matteErase);
+    expect(normalizeLensBlur({ enabled: true, matteAdd: [], matteErase: [] })).toMatchObject({ matteAdd: null, matteErase: null });
+    expect(normalizeLensBlur({ enabled: true, matteAdd: [{ bogus: true }] as never }).matteAdd).toBeNull();
+    // Recipes without the keys keep normalizing and validating.
+    const legacy = normalizeLensBlur({ enabled: true });
+    expect(legacy.matteAdd).toBeNull();
+    expect(legacy.matteErase).toBeNull();
+    expect(() => validateLensBlur(legacy)).not.toThrow();
+    expect(() => validateLensBlur({ ...blur })).not.toThrow();
+    expect(() => validateLensBlur({ ...legacy, matteAdd: [{ id: 'x' }] })).toThrow(/mask name/i);
+    expect(() => validateLensBlur({ ...legacy, matteErase: 'nope' })).toThrow(/matte erase/i);
+  });
+
   it('rejects malformed lens blur payloads at the recipe boundary', () => {
     const valid = normalizeLensBlur({ enabled: true });
     expect(() => validateLensBlur(null)).toThrow(/Invalid lens blur/);

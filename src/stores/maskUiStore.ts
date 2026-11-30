@@ -11,6 +11,7 @@ import {
   normalizeMasksDetailed,
   type MaskData,
 } from '../engine/contracts/masks';
+import { DEFAULT_MATTE_GRID_SIZE } from '../engine/optical/matteModels';
 
 export type MaskKind = MaskData['kind'];
 
@@ -104,6 +105,28 @@ function countDroppedOnImport(value: unknown): { masks: number; strokes: number;
 
 export type LensPaintMode = 'subject' | 'defocus' | 'erase';
 
+export type MatteStatus = 'idle' | 'loading' | 'running' | 'ready' | 'error';
+export type MatteView = 'cutout' | 'alpha' | 'edges';
+export type MatteFailure =
+  | 'network'
+  | 'integrity'
+  | 'unsupported'
+  | 'runtime'
+  | null;
+
+/** Per-photo matte kept in memory so switching photos never leaks a matte. */
+export interface MatteSnapshot {
+  alpha: Uint8Array;
+  lowAlpha: Uint8Array | null;
+  width: number;
+  height: number;
+  view: MatteView;
+  zoom: 100 | 400;
+}
+
+/** Photos whose matte stays cached; oldest is dropped first. */
+export const MATTE_CACHE_LIMIT = 8;
+
 export interface MaskUiStore {
   local: LocalAdjustmentState;
   selectedGroupId: string | null;
@@ -114,6 +137,46 @@ export interface MaskUiStore {
   lensBrushRadius: number;
   setLensPaintMode: (mode: LensPaintMode) => void;
   setLensBrushRadius: (radius: number) => void;
+  /** Auto subject matte (WO-HF-01 Step 1); lives in memory, regenerable. */
+  matteStatus: MatteStatus;
+  /** Download progress 0..1 while the lazy weights load; null otherwise. */
+  matteProgress: number | null;
+  matteError: string | null;
+  matteFailure: MatteFailure;
+  /** Edge-refined alpha at the editor working resolution. */
+  matteAlpha: Uint8Array | null;
+  /** Raw low-res model alpha, the base for recomposition after manual refinement. */
+  matteLowAlpha: Uint8Array | null;
+  /** Working resolution of `matteAlpha` (the guide size, or the model grid without a guide). */
+  matteWidth: number;
+  matteHeight: number;
+  /** Identity counter so previews recompute when a new alpha lands. */
+  matteVersion: number;
+  matteZoom: 100 | 400;
+  matteView: MatteView;
+  matteInspectorOpen: boolean;
+  /** While refining, Focus/Defocus/Eraser strokes edit the matte, not the depth guide. */
+  matteRefining: boolean;
+  /** Photo key owning the live matte (`workspaceKey` or `sourceUrl`). */
+  mattePhotoKey: string | null;
+  /** Matte per photo; independent of the lens blur state that lives in history. */
+  matteByPhoto: Record<string, MatteSnapshot>;
+  mattePhotoOrder: string[];
+  activateMattePhoto: (key: string | null) => void;
+  forgetMattePhoto: (key: string) => void;
+  beginMatte: () => void;
+  setMatteProgress: (progress: number | null) => void;
+  setMatteRunning: () => void;
+  setMatteAlpha: (
+    alpha: Uint8Array | null,
+    meta?: { width: number; height: number; lowAlpha?: Uint8Array | null },
+  ) => void;
+  setMatteFailure: (failure: MatteFailure, message: string) => void;
+  clearMatte: () => void;
+  setMatteZoom: (zoom: 100 | 400) => void;
+  setMatteView: (view: MatteView) => void;
+  setMatteInspectorOpen: (open: boolean) => void;
+  setMatteRefining: (refining: boolean) => void;
   setLocal: (local: LocalAdjustmentState) => void;
   setEnabled: (enabled: boolean) => void;
   importLocal: (value: unknown) => void;
@@ -157,6 +220,133 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
     setLensPaintMode: (mode) => set({ lensPaintMode: mode }),
     setLensBrushRadius: (radius) =>
       set({ lensBrushRadius: Math.min(0.4, Math.max(0.02, radius)) }),
+    matteStatus: 'idle',
+    matteProgress: null,
+    matteError: null,
+    matteFailure: null,
+    matteAlpha: null,
+    matteLowAlpha: null,
+    matteWidth: DEFAULT_MATTE_GRID_SIZE,
+    matteHeight: DEFAULT_MATTE_GRID_SIZE,
+    matteVersion: 0,
+    matteZoom: 100,
+    matteView: 'cutout',
+    matteInspectorOpen: false,
+    matteRefining: false,
+    mattePhotoKey: null,
+    matteByPhoto: {},
+    mattePhotoOrder: [],
+    activateMattePhoto: (key) =>
+      set((store) => {
+        if (store.mattePhotoKey === key) return {};
+        // Stash the live matte under the photo that produced it, then restore
+        // or clear for the photo being opened: no mask may cross photos.
+        let matteByPhoto = store.matteByPhoto;
+        let mattePhotoOrder = store.mattePhotoOrder;
+        const previous = store.mattePhotoKey;
+        if (previous && store.matteAlpha) {
+          matteByPhoto = {
+            ...matteByPhoto,
+            [previous]: {
+              alpha: store.matteAlpha,
+              lowAlpha: store.matteLowAlpha,
+              width: store.matteWidth,
+              height: store.matteHeight,
+              view: store.matteView,
+              zoom: store.matteZoom,
+            },
+          };
+          mattePhotoOrder = [...mattePhotoOrder.filter((entry) => entry !== previous), previous];
+          while (mattePhotoOrder.length > MATTE_CACHE_LIMIT) {
+            const dropped = mattePhotoOrder[0];
+            mattePhotoOrder = mattePhotoOrder.slice(1);
+            const trimmed = { ...matteByPhoto };
+            delete trimmed[dropped];
+            matteByPhoto = trimmed;
+          }
+        }
+        if (!key) {
+          return {
+            matteByPhoto,
+            mattePhotoOrder,
+            mattePhotoKey: null,
+            matteAlpha: null,
+            matteLowAlpha: null,
+            matteStatus: 'idle' as MatteStatus,
+            matteProgress: null,
+            matteError: null,
+            matteFailure: null,
+            matteInspectorOpen: false,
+          };
+        }
+        const restored = matteByPhoto[key];
+        const next: Partial<MaskUiStore> = {
+          matteByPhoto,
+          mattePhotoOrder,
+          mattePhotoKey: key,
+          matteAlpha: restored?.alpha ?? null,
+          matteLowAlpha: restored?.lowAlpha ?? null,
+          matteWidth: restored?.width ?? DEFAULT_MATTE_GRID_SIZE,
+          matteHeight: restored?.height ?? DEFAULT_MATTE_GRID_SIZE,
+          matteView: restored?.view ?? store.matteView,
+          matteZoom: restored?.zoom ?? store.matteZoom,
+          matteStatus: restored ? ('ready' as MatteStatus) : ('idle' as MatteStatus),
+          matteProgress: null,
+          matteError: null,
+          matteFailure: null,
+          matteInspectorOpen: !!restored,
+          matteRefining: false,
+        };
+        return next;
+      }),
+    forgetMattePhoto: (key) =>
+      set((store) => {
+        const matteByPhoto = { ...store.matteByPhoto };
+        delete matteByPhoto[key];
+        return { matteByPhoto, mattePhotoOrder: store.mattePhotoOrder.filter((entry) => entry !== key) };
+      }),
+    beginMatte: () =>
+      set({ matteStatus: 'loading', matteProgress: null, matteError: null, matteFailure: null }),
+    setMatteProgress: (progress) => set({ matteProgress: progress }),
+    setMatteRunning: () => set({ matteStatus: 'running', matteProgress: null }),
+    setMatteAlpha: (alpha, meta) =>
+      set((store) => ({
+        matteAlpha: alpha,
+        matteLowAlpha: alpha ? (meta?.lowAlpha ?? null) : null,
+        matteWidth: alpha ? (meta?.width ?? DEFAULT_MATTE_GRID_SIZE) : DEFAULT_MATTE_GRID_SIZE,
+        matteHeight: alpha ? (meta?.height ?? DEFAULT_MATTE_GRID_SIZE) : DEFAULT_MATTE_GRID_SIZE,
+        matteStatus: alpha ? 'ready' : 'idle',
+        matteProgress: null,
+        matteError: null,
+        matteFailure: null,
+        matteVersion: alpha ? store.matteVersion + 1 : store.matteVersion,
+        matteInspectorOpen: alpha ? true : store.matteInspectorOpen,
+        matteRefining: alpha ? store.matteRefining : false,
+      })),
+    setMatteFailure: (failure, message) =>
+      set({
+        matteStatus: 'error',
+        matteProgress: null,
+        matteFailure: failure,
+        matteError: message,
+      }),
+    clearMatte: () =>
+      set({
+        matteStatus: 'idle',
+        matteProgress: null,
+        matteError: null,
+        matteFailure: null,
+        matteAlpha: null,
+        matteLowAlpha: null,
+        matteWidth: DEFAULT_MATTE_GRID_SIZE,
+        matteHeight: DEFAULT_MATTE_GRID_SIZE,
+        matteInspectorOpen: false,
+        matteRefining: false,
+      }),
+    setMatteZoom: (zoom) => set({ matteZoom: zoom }),
+    setMatteView: (view) => set({ matteView: view }),
+    setMatteInspectorOpen: (open) => set({ matteInspectorOpen: open }),
+    setMatteRefining: (refining) => set({ matteRefining: refining }),
 
     setLocal: (local) =>
       set((store) => {

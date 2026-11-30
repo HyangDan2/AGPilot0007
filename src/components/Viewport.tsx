@@ -29,6 +29,14 @@ import { Columns, Eye, ZoomIn, ZoomOut, Maximize2, Sparkles, AlertCircle } from 
 import { ImageDropzone } from './ImageDropzone';
 
 // Clamp pan based on viewport geometry and zoom level
+/**
+ * WO-HF-01.3: legacy geometry and local-mask overlays are hidden with their
+ * panels. The engines and state remain (recipe compatibility); only the
+ * on-canvas entry points are removed.
+ */
+const LEGACY_GEOMETRY_UI = false;
+const LEGACY_LOCAL_MASKS_UI = false;
+
 function clampPan(
   pan: { x: number; y: number },
   zoom: number,
@@ -94,6 +102,10 @@ export const Viewport: React.FC = () => {
 
   const lensPaintMode = useMaskUiStore((s) => s.lensPaintMode);
   const lensBrushRadius = useMaskUiStore((s) => s.lensBrushRadius);
+  // An auto subject matte drives lens blur (WO-HF-01.3: alpha × PSF); without
+  // one the blur stays inert unless a legacy recipe carries its own guide.
+  const matteAlpha = useMaskUiStore((s) => s.matteAlpha);
+  const matteVersion = useMaskUiStore((s) => s.matteVersion);
 
   // Crop editing shows the uncropped corrected frame so the overlay and canvas
   // share one coordinate space; the committed render applies the crop again.
@@ -153,6 +165,7 @@ export const Viewport: React.FC = () => {
     width: number;
     height: number;
     maxTextureSize: number;
+    alpha: Uint8Array | null;
     plan: LensBlurPlan | null;
   } | null>(null);
   const histogramCanvas = useRef<HTMLCanvasElement | null>(null);
@@ -232,22 +245,29 @@ export const Viewport: React.FC = () => {
 
   // Plans at the actual preview surface size; cached by state identity + size so
   // slider edits replan once and untouched frames reuse the rasterized depth.
+  // WO-HF-01.3: the subject matte is part of the plan identity, so a refined
+  // stroke re-plans and shows in the next frame without a manual refresh.
   const resolveLensStage = useCallback((state: typeof lensBlur | undefined, width: number, height: number): LensBlurPlan | null => {
     const renderer = rendererRef.current;
     if (!state?.enabled || !renderer?.isReady() || width <= 0 || height <= 0) return null;
     const maxTextureSize = renderer.getMaxTextureSize();
+    const matte = useMaskUiStore.getState();
+    const alpha = matte.matteAlpha
+      ? { width: matte.matteWidth, height: matte.matteHeight, data: matte.matteAlpha }
+      : null;
     const cache = lensCacheRef.current;
     if (
       cache &&
       cache.state === state &&
       cache.width === width &&
       cache.height === height &&
-      cache.maxTextureSize === maxTextureSize
+      cache.maxTextureSize === maxTextureSize &&
+      cache.alpha === alpha
     ) {
       return cache.plan;
     }
-    const plan = planLensBlur({ ...state, quality: 'preview' }, { width, height }, { maxTextureSize });
-    lensCacheRef.current = { state, width, height, maxTextureSize, plan };
+    const plan = planLensBlur({ ...state, quality: 'preview' }, { width, height }, { maxTextureSize }, alpha);
+    lensCacheRef.current = { state, width, height, maxTextureSize, alpha: alpha?.data ?? null, plan };
     return plan;
   }, []);
 
@@ -424,7 +444,7 @@ export const Viewport: React.FC = () => {
   // Render on adjustments or comparison mode changes without recreating textures
   useEffect(() => {
     requestRender();
-  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, lensBlur, isCropEditing, compareMode, isPressHolding, splitPos, requestRender]);
+  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, lensBlur, isCropEditing, compareMode, isPressHolding, splitPos, matteVersion, requestRender]);
 
   // Step zoom around center helper
   const zoomByStep = useCallback((factor: number) => {
@@ -812,7 +832,7 @@ export const Viewport: React.FC = () => {
                 }}
                 className="rounded border border-[color:var(--ui-border-1e2430)] bg-[var(--ui-bg-11141a)] block shadow-lg"
               />
-              {isCropEditing && image && (
+              {LEGACY_GEOMETRY_UI && isCropEditing && image && (
                 <GeometryOverlay
                   className="absolute inset-0 z-10"
                   geometry={geometry}
@@ -824,7 +844,7 @@ export const Viewport: React.FC = () => {
                   }}
                 />
               )}
-              {image && (
+              {LEGACY_LOCAL_MASKS_UI && image && (
                 <MaskEditingOverlay
                   className="absolute inset-0 z-10"
                   aspect={displaySize.width / Math.max(1, displaySize.height)}
@@ -838,16 +858,18 @@ export const Viewport: React.FC = () => {
               {image && isLensBlurDepthEditing && (
                 <LensBlurOverlay
                   className="z-10"
-                  depthMask={lensBlur.depthMask}
+                  depthMask={null}
                   hidden={isPressHolding || compareMode === 'original'}
                   brushRadius={lensBrushRadius}
                   mode={lensPaintMode}
-                  subjectMask={lensBlur.subjectMask ?? null}
-                  onSubjectMaskChange={(subjectMask) =>
-                    useEditorStore.getState().setLensBlur({ subjectMask }, false)
+                  matteActive={matteAlpha !== null}
+                  matteAdd={lensBlur.matteAdd ?? null}
+                  matteErase={lensBlur.matteErase ?? null}
+                  onMatteAddChange={(matteAdd) =>
+                    useEditorStore.getState().setLensBlur({ matteAdd }, false)
                   }
-                  onDepthMaskChange={(depthMask) =>
-                    useEditorStore.getState().setLensBlur({ depthMask }, false)
+                  onMatteEraseChange={(matteErase) =>
+                    useEditorStore.getState().setLensBlur({ matteErase }, false)
                   }
                   onDragStart={() => useEditorStore.getState().setLensBlur({}, false)}
                   onDragEnd={() => useEditorStore.getState().setLensBlur({}, true)}

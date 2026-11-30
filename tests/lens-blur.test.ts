@@ -35,7 +35,10 @@ const state = (extra: Partial<LensBlurState> = {}): LensBlurState =>
     rotationDeg: 0,
     quality: 'export',
     highlightBoost: 0,
-    depthMask: null,
+    // WO-HF-01.3: the radial fallback is gone, so a plan needs a depth source.
+    // These tests exercise the legacy painted-depth path; the alpha path has its
+    // own suite (tests/alpha-psf.test.ts).
+    depthMask: [linearMask()],
     ...extra,
   });
 
@@ -116,19 +119,21 @@ const bilinearUpsample = (
 };
 
 
-const linearMask = (extra: Partial<LinearMask> = {}): LinearMask => ({
-  id: 'depth-linear',
-  name: 'Depth',
-  enabled: true,
-  blend: 'add',
-  opacity: 1,
-  inverted: false,
-  kind: 'linear',
-  start: { x: 0, y: 0.5 },
-  end: { x: 1, y: 0.5 },
-  feather: 0,
-  ...extra,
-});
+function linearMask(extra: Partial<LinearMask> = {}): LinearMask {
+  return {
+    id: 'depth-linear',
+    name: 'Depth',
+    enabled: true,
+    blend: 'add',
+    opacity: 1,
+    inverted: false,
+    kind: 'linear',
+    start: { x: 0, y: 0.5 },
+    end: { x: 1, y: 0.5 },
+    feather: 0,
+    ...extra,
+  };
+}
 
 describe('lens blur CoC model', () => {
   it('is zero inside the focus band and monotonic outside it', () => {
@@ -220,6 +225,39 @@ describe('lens blur plan', () => {
     expect(planLensBlur(state({ focusRange: 1 }), { width: 256, height: 256 }, CAPABILITY)).toBeNull();
     // A tiny output has a sub-pixel CoC, which is also an exact identity.
     expect(planLensBlur(state(), { width: 8, height: 8 }, CAPABILITY)).toBeNull();
+  });
+
+  it('ignores matte refinement stacks, keeping the plan byte-identical (WO-HF-01 Step 1)', () => {
+    const stroke = (id: string) => ({
+      id,
+      name: id,
+      enabled: true,
+      blend: 'add' as const,
+      opacity: 1,
+      inverted: false,
+      kind: 'brush' as const,
+      strokes: [{ points: [{ x: 0.3, y: 0.3 }, { x: 0.45, y: 0.4 }], radius: 0.08, hardness: 0.6, flow: 1 }],
+    });
+    const plain = planLensBlur(state(), { width: 320, height: 240 }, CAPABILITY);
+    const refined = planLensBlur(
+      state({ matteAdd: [stroke('add-1')], matteErase: [stroke('erase-1')] }),
+      { width: 320, height: 240 },
+      CAPABILITY,
+    );
+    expect(plain).not.toBeNull();
+    expect(refined).toEqual(plain);
+  });
+
+  it('stays inert without a subject matte or a legacy depth guide (no radial fallback)', () => {
+    // WO-HF-01.3: enabling the panel must never blur an arbitrary frame.
+    expect(planLensBlur(state({ depthMask: null }), { width: 320, height: 240 }, CAPABILITY)).toBeNull();
+    expect(
+      planLensBlur(state({ depthMask: null, subjectMask: null }), { width: 320, height: 240 }, CAPABILITY),
+    ).toBeNull();
+    // A disabled guide is the same as none.
+    expect(
+      planLensBlur(state({ depthMask: [linearMask({ enabled: false })] }), { width: 320, height: 240 }, CAPABILITY),
+    ).toBeNull();
   });
 
   it('uses half resolution for preview and clamps to the texture limit', () => {
