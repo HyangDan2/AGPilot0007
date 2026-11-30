@@ -1,4 +1,5 @@
 export type MatteWorkerPhase =
+  | 'cache'
   | 'module'
   | 'download'
   | 'verify'
@@ -7,16 +8,73 @@ export type MatteWorkerPhase =
   | 'infer'
   | 'retry'
   | 'clean'
-  | 'refine';
+  | 'refine'
+  | 'release';
 
 export interface MatteWorkerProgress {
   phase: MatteWorkerPhase;
+  /** Download bytes (or cached bytes on a cache hit). */
   loaded?: number;
   total?: number;
+  /** 0..1 when the phase has a known total. */
+  ratio?: number;
 }
 
+/**
+ * P0.1 — per-stage timings (ms) the worker reports so a slow or crash-prone run
+ * can be attributed to one stage instead of "it froze". Cached weights make
+ * `downloadMs` 0 and a reused session makes `sessionMs` 0 on later runs.
+ */
+export interface MatteStageTimings {
+  /** Cache Storage lookup + `arrayBuffer()` of the cached graph. */
+  cacheMs: number;
+  /** Network download of the graph (0 on a cache hit). */
+  downloadMs: number;
+  /** SHA-256 verification of the graph bytes. */
+  verifyMs: number;
+  /** Fetch + evaluate of the vendored onnxruntime-web module (0 when reused). */
+  moduleMs: number;
+  /** `InferenceSession.create` (graph parse, kernel/shader build). */
+  sessionMs: number;
+  /** One warm-up inference at the model grid. */
+  warmupMs: number;
+  /** Frame inference(s), including subject-crop retries. */
+  inferMs: number;
+  /** Matte cleanup on the model grid. */
+  cleanMs: number;
+  /** Edge-aware upsample to the working resolution. */
+  refineMs: number;
+  /** Session release (only on the run that released it). */
+  releaseMs: number;
+  /** Click to alpha, measured in the worker. */
+  totalMs: number;
+}
+
+export const EMPTY_MATTE_TIMINGS: MatteStageTimings = Object.freeze({
+  cacheMs: 0,
+  downloadMs: 0,
+  verifyMs: 0,
+  moduleMs: 0,
+  sessionMs: 0,
+  warmupMs: 0,
+  inferMs: 0,
+  cleanMs: 0,
+  refineMs: 0,
+  releaseMs: 0,
+  totalMs: 0,
+});
+
 export type MatteWorkerRequest =
-  | { id: number; type: 'init'; ortUrl?: string; modelUrl?: string }
+  | {
+      id: number;
+      type: 'init';
+      ortUrl?: string;
+      modelUrl?: string;
+      /** Phone-class policy: U2-Netp on WASM, no WebGPU probe. */
+      mobile?: boolean;
+      /** UAT override for the mobile chain (`quality` puts the 512 graph first). */
+      mode?: 'auto' | 'lite' | 'quality';
+    }
   | {
       id: number;
       type: 'run';
@@ -28,9 +86,12 @@ export type MatteWorkerRequest =
       /** Same-origin vendored onnxruntime-web module (set unless prewarmed). */
       ortUrl?: string;
       modelUrl?: string;
+      mobile?: boolean;
+      mode?: 'auto' | 'lite' | 'quality';
       /**
-       * Mobile: release the session as soon as this run's alpha is posted, so an
-       * idle GPU/WASM arena is not held while the user edits (iOS crash hotfix).
+       * Release the session as soon as this run's alpha is posted. Off by
+       * default: rebuilding the graph next to memory the browser has not
+       * reclaimed yet is what crashed iOS on the second press (P0.1).
        */
       releaseAfterRun?: boolean;
     }
@@ -48,11 +109,23 @@ export type MatteWorkerRequest =
       guideWidth: number;
       guideHeight: number;
     }
+  /** Drops the session (weights/kernels/arenas) but keeps the worker + runtime. */
+  | { id: number; type: 'release' }
+  /** Drops the session and then terminates (client terminates the worker too). */
   | { id: number; type: 'dispose' };
 
 export type MatteWorkerResponse =
   | { id: number; type: 'progress'; progress: MatteWorkerProgress }
-  | { id: number; type: 'ready'; createMs: number; warmupMs: number }
+  | {
+      id: number;
+      type: 'ready';
+      createMs: number;
+      warmupMs: number;
+      modelId?: string;
+      provider?: 'webgpu' | 'wasm';
+      timings?: MatteStageTimings;
+    }
+  | { id: number; type: 'released'; releaseMs: number }
   | {
       id: number;
       type: 'result';
@@ -74,6 +147,17 @@ export type MatteWorkerResponse =
       refineMs: number;
       createMs: number;
       warmupMs: number;
+      modelId?: string;
+      provider?: 'webgpu' | 'wasm';
+      /** True when this run reused a session that already existed. */
+      sessionReused?: boolean;
+      timings?: MatteStageTimings;
     }
   | { id: number; type: 'refined'; alpha: Uint8Array; width: number; height: number }
-  | { id: number; type: 'error'; code: 'network' | 'integrity' | 'unsupported' | 'runtime'; message: string };
+  | {
+      id: number;
+      type: 'error';
+      code: 'network' | 'integrity' | 'unsupported' | 'runtime';
+      message: string;
+      timings?: MatteStageTimings;
+    };

@@ -97,7 +97,10 @@ test('auto subject matte produces a soft alpha cutout', async ({ page, browserNa
   await expect(scope.getByTestId('matte-view-edges')).toHaveAttribute('aria-pressed', 'true');
   await scope.getByTestId('matte-view-cutout').click();
 
-  await auto.click();
+  // P0.1: re-inference is an explicit Regenerate now — Auto subject never runs
+  // the model twice on a photo that already has a valid matte.
+  await expect(scope.getByTestId('matte-auto')).toHaveCount(0);
+  await scope.getByTestId('matte-regenerate').click();
   await expect(status).not.toHaveText(/^Ready/, { timeout: 5_000 }).catch(() => undefined);
   await expect(status).toHaveText(/^Ready/, { timeout: 180_000 });
   const second = await alphaDigest();

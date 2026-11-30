@@ -3,7 +3,13 @@ import type { LensBlurState } from '../../engine/contracts/lensBlur';
 import { useEditorStore } from '../../stores/editorStore';
 import { useMaskUiStore } from '../../stores/maskUiStore';
 import { MatteRunError, getSubjectMatteRunner } from '../../engine/optical/matteClient';
-import type { MatteWorkerProgress } from '../../engine/optical/matteProtocol';
+import type { MatteWorkerPhase, MatteWorkerProgress, MatteStageTimings } from '../../engine/optical/matteProtocol';
+import {
+  dropMatteResults,
+  readMatteResult,
+  writeMatteResult,
+} from '../../engine/optical/matteResultCache';
+import { planMatteRuntime, matteRuntimeModeOverride } from '../../engine/optical/matteRuntimePolicy';
 import { composeMatteAlpha, softEdgeRatio, strokeCoverage } from '../../engine/optical/subjectMatte';
 import { isMobileDevice, shouldPrewarmMatte } from '../../engine/platform/deviceProfile';
 import { MatteInspector } from './MatteInspector';
@@ -48,6 +54,9 @@ const percent = (value: number): string => `${Math.round(value * 100)}%`;
  */
 const MATTE_NOTICE_KEY = 'agpilot0007.matte.notice.v1';
 const MATTE_NOTICE_TEXT = 'First use downloads a browser-compatible model (~94–183 MiB), or a lightweight CPU fallback (~4.4 MiB), and caches it on this device.';
+/** P0.1: a phone-class device only ever fetches the lightweight model. */
+const MATTE_MOBILE_NOTICE_TEXT =
+  'First use downloads a lightweight model (~4.4 MiB) and caches it on this device. No WebGPU required.';
 
 type WebGpuState = 'unknown' | 'ready' | 'unavailable';
 
@@ -81,6 +90,21 @@ const BOKEH_PRESETS: { value: 'circular' | '5' | '6' | '7' | '8' | '9'; label: s
   { value: '9', label: '9 blades', blades: 9 },
 ];
 
+/** P0.1 diagnostics rows: every pipeline stage the worker times (ms). */
+const MATTE_STAGE_ROWS: { key: keyof MatteStageTimings; label: string }[] = [
+  { key: 'cacheMs', label: 'Cache lookup' },
+  { key: 'downloadMs', label: 'Download' },
+  { key: 'verifyMs', label: 'Verify (SHA-256)' },
+  { key: 'moduleMs', label: 'Runtime module' },
+  { key: 'sessionMs', label: 'Session build' },
+  { key: 'warmupMs', label: 'Warm-up' },
+  { key: 'inferMs', label: 'Inference' },
+  { key: 'cleanMs', label: 'Matte cleanup' },
+  { key: 'refineMs', label: 'Edge refine' },
+  { key: 'releaseMs', label: 'Release' },
+  { key: 'totalMs', label: 'Total (worker)' },
+];
+
 export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   state,
   onChange,
@@ -99,6 +123,10 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const image = useEditorStore((store) => store.image);
   const matteStatus = useMaskUiStore((store) => store.matteStatus);
   const matteProgress = useMaskUiStore((store) => store.matteProgress);
+  const mattePhase = useMaskUiStore((store) => store.mattePhase);
+  const matteTransfer = useMaskUiStore((store) => store.matteTransfer);
+  const matteTimings = useMaskUiStore((store) => store.matteTimings);
+  const matteModel = useMaskUiStore((store) => store.matteModel);
   const matteError = useMaskUiStore((store) => store.matteError);
   const matteFailure = useMaskUiStore((store) => store.matteFailure);
   const matteAlpha = useMaskUiStore((store) => store.matteAlpha);
@@ -110,6 +138,8 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const matteView = useMaskUiStore((store) => store.matteView);
   const beginMatte = useMaskUiStore((store) => store.beginMatte);
   const setMatteProgress = useMaskUiStore((store) => store.setMatteProgress);
+  const setMattePhase = useMaskUiStore((store) => store.setMattePhase);
+  const setMatteTimings = useMaskUiStore((store) => store.setMatteTimings);
   const setMatteRunning = useMaskUiStore((store) => store.setMatteRunning);
   const setMatteAlpha = useMaskUiStore((store) => store.setMatteAlpha);
   const setMatteFailure = useMaskUiStore((store) => store.setMatteFailure);
@@ -123,12 +153,6 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const redo = useEditorStore((store) => store.redo);
   const canUndo = useEditorStore((store) => store.canUndo);
   const canRedo = useEditorStore((store) => store.canRedo);
-  const [matteTimings, setMatteTimings] = useState<{
-    inferMs: number;
-    refineMs: number;
-    createMs: number;
-    retryCrops: number;
-  } | null>(null);
   const [prewarmState, setPrewarmState] = useState<'idle' | 'warming' | 'ready'>('idle');
   const [prewarmProgress, setPrewarmProgress] = useState<number | null>(null);
   const [gpuState, setGpuState] = useState<WebGpuState>('unknown');
@@ -233,9 +257,12 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const photoKey = image?.workspaceKey ?? image?.sourceUrl ?? null;
   useEffect(() => {
     activateMattePhoto(photoKey);
-    setMatteTimings(null);
+    setMatteTimings(null, null);
     compositionBaseRef.current = null;
-  }, [photoKey, activateMattePhoto]);
+    // P0.1: a photo switch is a natural release point — the next press rebuilds
+    // one session instead of holding the previous photo's arenas next to it.
+    if (mobile) void getSubjectMatteRunner().releaseSession('photo-change');
+  }, [photoKey, activateMattePhoto, mobile, setMatteTimings]);
 
   const softRatio = useMemo(
     () => (matteAlpha ? softEdgeRatio(matteAlpha) : 0),
@@ -258,61 +285,117 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     }
   }, []);
 
-  const runAutoSubject = useCallback(() => {
-    if (!image || disabled || gpuState !== 'ready') return;
-    beginMatte();
-    let phaseShown = false;
-    const onProgress = (progress: MatteWorkerProgress) => {
-      if (progress.phase === 'download' && progress.total) {
-        setMatteProgress(Math.min(1, (progress.loaded ?? 0) / progress.total));
-        return;
+  // Model this device will (or did) run, for the cache key and the diagnostics.
+  // Desktop is the shipped 512 policy; mobile defaults to U2-Netp on WASM.
+  const runtimePlan = useMemo(
+    () =>
+      planMatteRuntime({
+        mobile,
+        mode: mobile ? matteRuntimeModeOverride() : 'auto',
+        hasShaderF16: true,
+      }),
+    [mobile],
+  );
+
+  /**
+   * P0.1 item 8: pressing `Auto subject` on a photo that already has a valid
+   * result applies it without inference; only `Regenerate` (`force`) runs the
+   * model again. That is what keeps a phone from paying a second session build.
+   */
+  const runAutoSubject = useCallback(
+    (force: boolean) => {
+      if (!image || disabled) return;
+      // Mobile runs U2-Netp on the WASM provider: no WebGPU adapter is needed.
+      if (!mobile && gpuState !== 'ready') return;
+      if (matteStatus === 'loading' || matteStatus === 'running') return;
+      const runner = getSubjectMatteRunner();
+      const key = image.workspaceKey ?? image.sourceUrl ?? null;
+      if (!force) {
+        const cached = readMatteResult(key, matteModel?.id ?? runner.expectedModelId);
+        if (cached) {
+          setMatteAlpha(cached.alpha, {
+            width: cached.width,
+            height: cached.height,
+            lowAlpha: cached.lowAlpha,
+          });
+          setMatteTimings(null, {
+            id: cached.modelId,
+            provider: mobile ? 'wasm' : 'webgpu',
+            sessionReused: true,
+          });
+          compositionBaseRef.current = cached.lowAlpha;
+          setPrewarmState('ready');
+          return;
+        }
       }
-      if (!phaseShown) {
-        phaseShown = true;
-        setMatteRunning();
-      }
-    };
-    // Mobile sends the preview canvas (≤1024 px) instead of the full-resolution
-    // decode: the model squashes to its 512 grid anyway, and createImageBitmap on
-    // a 48 MP element is another allocation iOS cannot afford next to the model.
-    const source = mobile ? image.previewCanvas : image.originalElement;
-    getSubjectMatteRunner()
-      .segment(source, onProgress, image.previewCanvas)
-      .then((result) => {
-        setMatteAlpha(result.alpha, {
-          width: result.width,
-          height: result.height,
-          lowAlpha: result.lowAlpha,
+      beginMatte();
+      let phaseShown = false;
+      const onProgress = (progress: MatteWorkerProgress) => {
+        setMattePhase(progress.phase);
+        if (progress.total) {
+          const ratio = progress.ratio ?? Math.min(1, (progress.loaded ?? 0) / progress.total);
+          setMatteProgress(ratio, { loaded: progress.loaded ?? 0, total: progress.total });
+        }
+        // Anything past the download is inference: switch the bar to "running".
+        if (
+          !phaseShown &&
+          (progress.phase === 'create' ||
+            progress.phase === 'warmup' ||
+            progress.phase === 'infer' ||
+            progress.phase === 'retry')
+        ) {
+          phaseShown = true;
+          setMatteRunning();
+        }
+      };
+      // Mobile sends the preview canvas (≤1024 px) instead of the full-resolution
+      // decode: the model squashes to its grid anyway, and createImageBitmap on
+      // a 48 MP element is another allocation iOS cannot afford next to the model.
+      const source = mobile ? image.previewCanvas : image.originalElement;
+      runner
+        .segment(source, onProgress, image.previewCanvas)
+        .then((result) => {
+          setMatteAlpha(result.alpha, {
+            width: result.width,
+            height: result.height,
+            lowAlpha: result.lowAlpha,
+          });
+          setMatteTimings(result.timings, {
+            id: result.modelId,
+            provider: result.provider,
+            sessionReused: result.sessionReused,
+            retryCrops: result.retryCrops,
+          });
+          writeMatteResult(key, result.modelId, result);
+          compositionBaseRef.current = result.lowAlpha;
+          setPrewarmState('ready');
+        })
+        .catch((error: unknown) => {
+          // Never leave a half-built state behind: the previous alpha (or none)
+          // stays applied, so the viewport keeps showing the original preview and
+          // the panel keeps an actionable message (P0 item 8).
+          const code = error instanceof MatteRunError ? error.code : 'runtime';
+          setMatteFailure(code, (error as Error)?.message ?? String(error));
+          setPrewarmState('idle');
+          setPrewarmProgress(null);
         });
-        setMatteTimings({
-          inferMs: result.inferMs,
-          refineMs: result.refineMs,
-          createMs: result.createMs,
-          retryCrops: result.retryCrops,
-        });
-        compositionBaseRef.current = result.lowAlpha;
-        setPrewarmState('ready');
-      })
-      .catch((error: unknown) => {
-        // Never leave a half-built state behind: the previous alpha (or none)
-        // stays applied, so the viewport keeps showing the original preview and
-        // the panel keeps an actionable message (P0 item 8).
-        const code = error instanceof MatteRunError ? error.code : 'runtime';
-        setMatteFailure(code, (error as Error)?.message ?? String(error));
-        setPrewarmState('idle');
-        setPrewarmProgress(null);
-      });
-  }, [
-    image,
-    disabled,
-    gpuState,
-    mobile,
-    beginMatte,
-    setMatteProgress,
-    setMatteRunning,
-    setMatteAlpha,
-    setMatteFailure,
-  ]);
+    },
+    [
+      image,
+      disabled,
+      gpuState,
+      mobile,
+      matteStatus,
+      matteModel,
+      beginMatte,
+      setMattePhase,
+      setMatteProgress,
+      setMatteRunning,
+      setMatteAlpha,
+      setMatteTimings,
+      setMatteFailure,
+    ],
+  );
 
   // Manual refinement (recipe v10 additive fields): Add/Remove strokes land in
   // matteAdd/matteErase with one undo entry per stroke. Composed alpha is
@@ -359,7 +442,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   }, [matteAdd, matteErase, matteLowAlpha, image, setMatteAlpha, setMatteFailure]);
 
   const matteFailureText = (() => {
-    if (gpuState === 'unavailable') return 'WebGPU adapter unavailable. Use Chrome/Edge with hardware acceleration and HTTPS or localhost.';
+    if (gpuState === 'unavailable' && !mobile) return 'WebGPU adapter unavailable. Use Chrome/Edge with hardware acceleration and HTTPS or localhost.';
     switch (matteFailure) {
       case 'network':
         return 'Model download failed. Check the connection and retry.';
@@ -374,15 +457,45 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     }
   })();
 
-  const matteStatusText = (() => {
-    if (matteStatus === 'loading') {
-      return matteProgress != null ? `Loading model ${Math.round(matteProgress * 100)}%` : 'Loading model…';
+  const phaseLabel = (phase: MatteWorkerPhase | null, transfer: { loaded: number; total: number } | null) => {
+    const megabytes = (bytes: number) => (bytes / (1024 * 1024)).toFixed(1);
+    const ratio = matteProgress != null ? ` ${Math.round(matteProgress * 100)}%` : '';
+    const bytesText = transfer ? ` (${megabytes(transfer.loaded)} / ${megabytes(transfer.total)} MB)` : '';
+    switch (phase) {
+      case 'cache':
+        return 'Checking cached model…';
+      case 'module':
+        return 'Loading runtime…';
+      case 'download':
+        return `Downloading model${ratio}${bytesText}`;
+      case 'verify':
+        return `Verifying model${ratio}`;
+      case 'create':
+        return 'Preparing session…';
+      case 'warmup':
+        return 'Warming up model…';
+      case 'infer':
+        return 'Analyzing subject…';
+      case 'retry':
+        return 'Analyzing subject (crop retry)…';
+      case 'clean':
+        return 'Cleaning matte…';
+      case 'refine':
+        return 'Refining edges…';
+      case 'release':
+        return 'Releasing model…';
+      default:
+        return matteProgress != null ? `Loading model ${Math.round(matteProgress * 100)}%` : 'Loading model…';
     }
-    if (matteStatus === 'running') return 'Analyzing subject…';
+  };
+
+  const matteStatusText = (() => {
+    if (matteStatus === 'loading') return phaseLabel(mattePhase, matteTransfer);
+    if (matteStatus === 'running') return phaseLabel(mattePhase ?? 'infer', matteTransfer);
     if (matteStatus === 'ready') return `Ready · ${(softRatio * 100).toFixed(1)}% soft edge`;
     if (matteStatus === 'error') return 'Failed';
-    if (gpuState === 'unavailable') return 'WebGPU unavailable';
-    if (gpuState === 'unknown') return 'Checking WebGPU…';
+    if (!mobile && gpuState === 'unavailable') return 'WebGPU unavailable';
+    if (!mobile && gpuState === 'unknown') return 'Checking WebGPU…';
     if (prewarmState === 'warming') {
       return prewarmProgress != null ? `Preparing model ${Math.round(prewarmProgress * 100)}%` : 'Preparing model…';
     }
@@ -391,6 +504,9 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     if (mobile) return 'Loads on Auto subject';
     return 'Not generated';
   })();
+
+  const matteBusy = matteStatus === 'loading' || matteStatus === 'running' || prewarmState === 'warming';
+  const matteRunDisabled = disabled || !image || matteBusy || (!mobile && gpuState !== 'ready');
 
   const blurAmount = state.blurAmount ?? 1;
   const paintActive = storePainting;
@@ -432,8 +548,10 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     if (disabled) return;
     setPainting(false);
     clearMatte();
-    setMatteTimings(null);
+    setMatteTimings(null, null);
     compositionBaseRef.current = null;
+    dropMatteResults(photoKey);
+    if (mobile) void getSubjectMatteRunner().releaseSession('clear');
     committed({ matteAdd: null, matteErase: null });
   };
 
@@ -482,14 +600,14 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
           </span>
         </div>
         {!noticeDismissed &&
-          gpuState === 'ready' &&
+          (mobile || gpuState === 'ready') &&
           (prewarmState === 'warming' || prewarmState === 'ready' || matteStatus === 'loading') && (
             <div
               className="flex items-start gap-2 rounded border border-[color:var(--ui-border-1e2430)] px-2 py-1"
               data-testid="matte-size-notice"
             >
               <span className="flex-1 text-[10px] leading-snug text-[color:var(--ui-text-8a94a6)]">
-                {MATTE_NOTICE_TEXT}
+                {mobile ? MATTE_MOBILE_NOTICE_TEXT : MATTE_NOTICE_TEXT}
               </span>
               <button
                 type="button"
@@ -504,17 +622,15 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
         <div className={rowClass}>
           <button
             type="button"
-            data-testid="matte-auto"
-            disabled={
-              disabled ||
-              !image ||
-              gpuState !== 'ready' ||
-              prewarmState === 'warming' ||
-              matteStatus === 'loading' ||
-              matteStatus === 'running'
-            }
-            onClick={runAutoSubject}
+            data-testid={matteAlpha ? 'matte-regenerate' : 'matte-auto'}
+            disabled={matteRunDisabled}
+            onClick={() => runAutoSubject(matteAlpha !== null)}
             className={`${chipClass} ${matteAlpha ? 'border-[color:var(--ui-border-1e2430)]' : 'border-[color:var(--ui-accent)]'} text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]`}
+            title={
+              matteAlpha
+                ? 'Run the model again on this photo (replaces the current matte)'
+                : 'Generate the subject matte (reuses a cached result when one exists)'
+            }
           >
             {matteAlpha ? 'Regenerate' : 'Auto subject'}
           </button>
@@ -544,7 +660,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
             <span className="text-[11px] tabular-nums text-[color:var(--ui-text-8a94a6)]" data-testid="matte-timing">
               {(matteTimings.inferMs / 1000).toFixed(2)} s infer
               {matteTimings.refineMs > 0 && ` · ${(matteTimings.refineMs / 1000).toFixed(2)} s refine`}
-              {matteTimings.retryCrops > 0 && ` · crop retry ×${matteTimings.retryCrops}`}
+              {(matteModel?.retryCrops ?? 0) > 0 && ` · crop retry ×${matteModel?.retryCrops}`}
               {' · '}
               {matteLowAlpha ? Math.round(Math.sqrt(matteLowAlpha.length)) : '—'} grid
             </span>
@@ -556,11 +672,15 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
             data-testid="matte-progress"
           >
             <div
-              className="h-full bg-[var(--ui-accent)] transition-[width] duration-150"
+              className={`h-full bg-[var(--ui-accent)] transition-[width] duration-150 ${
+                matteStatus === 'running' && matteProgress == null ? 'animate-pulse' : ''
+              }`}
               style={{
-                width: `${Math.round(
-                  (matteStatus === 'loading' || matteStatus === 'running' ? matteProgress : prewarmProgress) ?? 0,
-                ) * 100}%`,
+                width: `${
+                  matteStatus === 'loading' || matteStatus === 'running'
+                    ? Math.round((matteProgress ?? (matteStatus === 'running' ? 1 : 0)) * 100)
+                    : Math.round((prewarmProgress ?? 0) * 100)
+                }%`,
               }}
             />
           </div>
@@ -574,6 +694,40 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
             {matteFailureText}
             {matteError && <span className="mt-1 block break-all select-text">{matteError}</span>}
           </span>
+        )}
+
+        {(matteTimings || matteModel || matteAlpha) && (
+          <details
+            className="rounded border border-[color:var(--ui-border-1e2430)] px-2 py-1"
+            data-testid="matte-diagnostics"
+          >
+            <summary className="cursor-pointer text-[10px] text-[color:var(--ui-text-8a94a6)]">
+              Diagnostics
+              <span className="ml-1 tabular-nums" data-testid="matte-diagnostics-model">
+                {matteModel?.id ?? runtimePlan.expectedModelId} ·{' '}
+                {(matteModel?.provider ?? runtimePlan.candidates[0]?.provider ?? 'wasm').toUpperCase()}
+                {matteModel?.sessionReused ? ' · session reused' : ''}
+              </span>
+            </summary>
+            {matteTimings ? (
+              <table className="mt-1 w-full text-[10px] tabular-nums text-[color:var(--ui-text-8a94a6)]">
+                <tbody>
+                  {MATTE_STAGE_ROWS.map((row) => (
+                    <tr key={row.key}>
+                      <td>{row.label}</td>
+                      <td className="text-right text-[color:var(--ui-text-c8cfda)]" data-testid={`matte-ms-${row.key}`}>
+                        {Math.round(matteTimings[row.key])} ms
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="mt-1 text-[10px] text-[color:var(--ui-text-8a94a6)]" data-testid="matte-cache-note">
+                Cached result reused — no model inference was run.
+              </p>
+            )}
+          </details>
         )}
 
         {matteAlpha && (

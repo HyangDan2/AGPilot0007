@@ -12,6 +12,7 @@ import {
   type MaskData,
 } from '../engine/contracts/masks';
 import { DEFAULT_MATTE_GRID_SIZE } from '../engine/optical/matteModels';
+import type { MatteStageTimings, MatteWorkerPhase } from '../engine/optical/matteProtocol';
 
 export type MaskKind = MaskData['kind'];
 
@@ -141,6 +142,19 @@ export interface MaskUiStore {
   matteStatus: MatteStatus;
   /** Download progress 0..1 while the lazy weights load; null otherwise. */
   matteProgress: number | null;
+  /** P0.1 — which pipeline stage is running (`download`, `create`, `infer`, …). */
+  mattePhase: MatteWorkerPhase | null;
+  /** P0.1 — bytes transferred for the current download/cache phase. */
+  matteTransfer: { loaded: number; total: number } | null;
+  /** P0.1 — per-stage timings of the last run (panel diagnostics). */
+  matteTimings: MatteStageTimings | null;
+  /** Model id + provider the last run used. */
+  matteModel: {
+    id: string;
+    provider: 'webgpu' | 'wasm';
+    sessionReused: boolean;
+    retryCrops?: number;
+  } | null;
   matteError: string | null;
   matteFailure: MatteFailure;
   /** Edge-refined alpha at the editor working resolution. */
@@ -165,7 +179,9 @@ export interface MaskUiStore {
   activateMattePhoto: (key: string | null) => void;
   forgetMattePhoto: (key: string) => void;
   beginMatte: () => void;
-  setMatteProgress: (progress: number | null) => void;
+  setMatteProgress: (progress: number | null, transfer?: { loaded: number; total: number } | null) => void;
+  setMattePhase: (phase: MatteWorkerPhase | null) => void;
+  setMatteTimings: (timings: MatteStageTimings | null, model?: MaskUiStore['matteModel']) => void;
   setMatteRunning: () => void;
   setMatteAlpha: (
     alpha: Uint8Array | null,
@@ -222,6 +238,10 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
       set({ lensBrushRadius: Math.min(0.4, Math.max(0.02, radius)) }),
     matteStatus: 'idle',
     matteProgress: null,
+    mattePhase: null,
+    matteTransfer: null,
+    matteTimings: null,
+    matteModel: null,
     matteError: null,
     matteFailure: null,
     matteAlpha: null,
@@ -274,6 +294,8 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
             matteLowAlpha: null,
             matteStatus: 'idle' as MatteStatus,
             matteProgress: null,
+            mattePhase: null,
+            matteTransfer: null,
             matteError: null,
             matteFailure: null,
             matteInspectorOpen: false,
@@ -292,6 +314,8 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
           matteZoom: restored?.zoom ?? store.matteZoom,
           matteStatus: restored ? ('ready' as MatteStatus) : ('idle' as MatteStatus),
           matteProgress: null,
+          mattePhase: null,
+          matteTransfer: null,
           matteError: null,
           matteFailure: null,
           matteInspectorOpen: !!restored,
@@ -306,9 +330,20 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
         return { matteByPhoto, mattePhotoOrder: store.mattePhotoOrder.filter((entry) => entry !== key) };
       }),
     beginMatte: () =>
-      set({ matteStatus: 'loading', matteProgress: null, matteError: null, matteFailure: null }),
-    setMatteProgress: (progress) => set({ matteProgress: progress }),
-    setMatteRunning: () => set({ matteStatus: 'running', matteProgress: null }),
+      set({
+        matteStatus: 'loading',
+        matteProgress: null,
+        mattePhase: 'cache',
+        matteTransfer: null,
+        matteError: null,
+        matteFailure: null,
+      }),
+    setMatteProgress: (progress, transfer) =>
+      set({ matteProgress: progress, ...(transfer === undefined ? {} : { matteTransfer: transfer }) }),
+    setMattePhase: (phase) => set({ mattePhase: phase }),
+    setMatteTimings: (timings, model) =>
+      set(model === undefined ? { matteTimings: timings } : { matteTimings: timings, matteModel: model }),
+    setMatteRunning: () => set({ matteStatus: 'running', matteProgress: null, mattePhase: 'infer' }),
     setMatteAlpha: (alpha, meta) =>
       set((store) => ({
         matteAlpha: alpha,
@@ -317,6 +352,8 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
         matteHeight: alpha ? (meta?.height ?? DEFAULT_MATTE_GRID_SIZE) : DEFAULT_MATTE_GRID_SIZE,
         matteStatus: alpha ? 'ready' : 'idle',
         matteProgress: null,
+        mattePhase: null,
+        matteTransfer: null,
         matteError: null,
         matteFailure: null,
         matteVersion: alpha ? store.matteVersion + 1 : store.matteVersion,
@@ -327,6 +364,8 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
       set({
         matteStatus: 'error',
         matteProgress: null,
+        mattePhase: null,
+        matteTransfer: null,
         matteFailure: failure,
         matteError: message,
       }),
@@ -334,6 +373,10 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
       set({
         matteStatus: 'idle',
         matteProgress: null,
+        mattePhase: null,
+        matteTransfer: null,
+        matteTimings: null,
+        matteModel: null,
         matteError: null,
         matteFailure: null,
         matteAlpha: null,

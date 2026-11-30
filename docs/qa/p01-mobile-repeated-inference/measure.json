@@ -1,0 +1,72 @@
+{
+  "models": [
+    {
+      "model": "u2netp-320-fp32-compat",
+      "grid": 320,
+      "weights_mb": 4.57,
+      "host": {
+        "onnxruntime": "1.31.1",
+        "threads": 1,
+        "work_edge": 1024
+      },
+      "baseline_rss_mb": 57.4,
+      "create_ms": 47.0,
+      "rss_after_create_mb": 78.2,
+      "runs": [
+        {
+          "photo": "film_test_portrait.jpg",
+          "infer_ms": 436.8,
+          "rss_mb": 349.7,
+          "metrics": {
+            "coverage_pct": 15.77,
+            "soft_edge_pct": 1.9,
+            "transition_px": 2.08
+          }
+        },
+        {
+          "photo": "landscape_test.png",
+          "infer_ms": 419.5,
+          "rss_mb": 551.9,
+          "metrics": {
+            "coverage_pct": 1.09,
+            "soft_edge_pct": 0.2,
+            "transition_px": 1.55
+          }
+        },
+        {
+          "photo": "portrait_test.png",
+          "infer_ms": 404.7,
+          "rss_mb": 551.9,
+          "metrics": {
+            "coverage_pct": 10.76,
+            "soft_edge_pct": 1.44,
+            "transition_px": 1.61
+          }
+        }
+      ],
+      "median_infer_ms": 419.5,
+      "hwm_after_runs_mb": 551.9,
+      "reuse_infer_ms": 349.9,
+      "rss_after_reuse_mb": 551.9,
+      "rebuild_while_live_ms": 44.1,
+      "hwm_rebuild_while_live_mb": 555.5,
+      "hwm_two_sessions_after_infer_mb": 825.6,
+      "rss_after_gc_mb": 825.6
+    },
+    {
+      "model": "birefnet-lite-512-fp32-compat",
+      "grid": 512,
+      "weights_mb": 191.88,
+      "host": {
+        "onnxruntime": "1.31.1",
+        "threads": 1,
+        "work_edge": 1024
+      },
+      "baseline_rss_mb": 57.6,
+      "create_ms": 1834.3,
+      "rss_after_create_mb": 429.2,
+      "error": "RuntimeException: [ONNXRuntimeError] : 6 : RUNTIME_EXCEPTION : Non-zero status code returned while running GatherND node. Name:'/decoder/decoder_block1/dec_att/aspp_deforms.2/atrous_conv/GatherND_1' Status Message: std::bad_alloc",
+      "rss_after_gc_mb": 1508.1
+    }
+  ]
+}
