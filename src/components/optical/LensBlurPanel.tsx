@@ -5,6 +5,7 @@ import { useMaskUiStore } from '../../stores/maskUiStore';
 import { MatteRunError, getSubjectMatteRunner } from '../../engine/optical/matteClient';
 import type { MatteWorkerProgress } from '../../engine/optical/matteProtocol';
 import { composeMatteAlpha, softEdgeRatio, strokeCoverage } from '../../engine/optical/subjectMatte';
+import { isMobileDevice, shouldPrewarmMatte } from '../../engine/platform/deviceProfile';
 import { MatteInspector } from './MatteInspector';
 
 export interface LensBlurPanelProps {
@@ -38,6 +39,12 @@ const percent = (value: number): string => `${Math.round(value * 100)}%`;
  * WO-HF-01 (kept): when the panel first becomes visible the weights download
  * and the WebGPU session warm up in idle time, so the first "Auto subject"
  * click is warm. User-initiated only — never at boot.
+ *
+ * P0 HOTFIX (iOS crash): that idle warm-up is desktop-only now. On a
+ * phone-class device the panel only probes the adapter, and nothing of the model
+ * (94–183 MiB graph, ONNX runtime, GPU session) is fetched or built until the
+ * user presses "Auto subject" — the panel becoming visible while the mobile
+ * adjustments sheet opens used to be enough to kill the tab.
  */
 const MATTE_NOTICE_KEY = 'agpilot0007.matte.notice.v1';
 const MATTE_NOTICE_TEXT = 'First use downloads a browser-compatible model (~94–183 MiB), or a lightweight CPU fallback (~4.4 MiB), and caches it on this device.';
@@ -127,6 +134,8 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const [gpuState, setGpuState] = useState<WebGpuState>('unknown');
   const [visible, setVisible] = useState(false);
   const [noticeDismissed, setNoticeDismissed] = useState(readNoticeDismissed);
+  // Phone-class device: no idle prewarm, model loads on the Auto subject click.
+  const mobile = useMemo(() => isMobileDevice(), []);
   const prewarmStarted = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
   // Low-res alpha the displayed composition was last refined from (auto base or
@@ -162,7 +171,9 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   }, [visible, gpuState]);
 
   // User-initiated idle prewarm: fetch + session create + warmup off the click path.
+  // Desktop only — see the P0 iOS crash note at the top of this file.
   useEffect(() => {
+    if (!shouldPrewarmMatte({ mobile })) return;
     if (!visible || !image || gpuState !== 'ready' || prewarmStarted.current) return;
     prewarmStarted.current = true;
     setPrewarmState('warming');
@@ -214,7 +225,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
         setPrewarmProgress(null);
       }
     };
-  }, [visible, image, gpuState, setMatteFailure]);
+  }, [visible, image, gpuState, setMatteFailure, mobile]);
 
   // WO-HF-01.3: the matte belongs to one photo. Switching photos stashes the
   // live matte and restores the target photo's own matte (or none), so a mask
@@ -261,8 +272,12 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
         setMatteRunning();
       }
     };
+    // Mobile sends the preview canvas (≤1024 px) instead of the full-resolution
+    // decode: the model squashes to its 512 grid anyway, and createImageBitmap on
+    // a 48 MP element is another allocation iOS cannot afford next to the model.
+    const source = mobile ? image.previewCanvas : image.originalElement;
     getSubjectMatteRunner()
-      .segment(image.originalElement, onProgress, image.previewCanvas)
+      .segment(source, onProgress, image.previewCanvas)
       .then((result) => {
         setMatteAlpha(result.alpha, {
           width: result.width,
@@ -279,13 +294,19 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
         setPrewarmState('ready');
       })
       .catch((error: unknown) => {
+        // Never leave a half-built state behind: the previous alpha (or none)
+        // stays applied, so the viewport keeps showing the original preview and
+        // the panel keeps an actionable message (P0 item 8).
         const code = error instanceof MatteRunError ? error.code : 'runtime';
-        setMatteFailure(code, (error as Error).message);
+        setMatteFailure(code, (error as Error)?.message ?? String(error));
+        setPrewarmState('idle');
+        setPrewarmProgress(null);
       });
   }, [
     image,
     disabled,
     gpuState,
+    mobile,
     beginMatte,
     setMatteProgress,
     setMatteRunning,
@@ -366,6 +387,8 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
       return prewarmProgress != null ? `Preparing model ${Math.round(prewarmProgress * 100)}%` : 'Preparing model…';
     }
     if (prewarmState === 'ready') return 'Model ready';
+    // Mobile holds nothing until the click: say so instead of implying a load.
+    if (mobile) return 'Loads on Auto subject';
     return 'Not generated';
   })();
 

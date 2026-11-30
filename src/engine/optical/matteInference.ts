@@ -5,12 +5,20 @@ import type { MatteModelOutput } from './matteModels';
 export interface OrtTensorLike {
   readonly data: Float32Array;
   readonly dims: readonly number[];
+  /**
+   * onnxruntime-web keeps the tensor in a WebGPU/WASM allocation until it is
+   * disposed. iOS WebKit kills the tab instead of throwing when that memory is
+   * exhausted, so every tensor created here is released explicitly.
+   */
+  dispose?: () => void;
 }
 
 export interface OrtSessionLike {
   readonly inputNames: readonly string[];
   readonly outputNames: readonly string[];
   run(feeds: Record<string, unknown>): Promise<Record<string, OrtTensorLike>>;
+  /** Frees the GPU/WASM session (weights, kernels, arenas) before the worker dies. */
+  release?: () => Promise<void>;
 }
 
 export interface OrtModuleLike {
@@ -88,6 +96,15 @@ export function alphaFromModelOutput(
   return alphaFromLogits(output.data, kind === 'logits');
 }
 
+/** Best-effort release of an ORT tensor; older builds have no `dispose`. */
+export function disposeTensor(tensor: OrtTensorLike | null | undefined): void {
+  try {
+    tensor?.dispose?.();
+  } catch {
+    // Releasing twice (or on a dead GPU device) must never fail a run.
+  }
+}
+
 export async function runMatte(
   ort: OrtModuleLike,
   session: OrtSessionLike,
@@ -100,9 +117,22 @@ export async function runMatte(
     3,
     inputSize,
     inputSize,
-  ]);
-  const outputs = await session.run({ [session.inputNames[0]]: tensor });
-  return alphaFromModelOutput(outputs[session.outputNames[0]], inputSize, spec.output);
+  ]) as OrtTensorLike;
+  try {
+    const outputs = await session.run({ [session.inputNames[0]]: tensor });
+    const output = outputs[session.outputNames[0]];
+    try {
+      return alphaFromModelOutput(output, inputSize, spec.output);
+    } finally {
+      // The 8-bit alpha is already copied out, so the GPU tensor can go now.
+      disposeTensor(output);
+      for (const key of Object.keys(outputs)) {
+        if (outputs[key] !== output) disposeTensor(outputs[key]);
+      }
+    }
+  } finally {
+    disposeTensor(tensor);
+  }
 }
 
 /**
@@ -157,10 +187,17 @@ export async function importOrt(url: string): Promise<OrtModuleLike> {
   );
   const mjsUrl = URL.createObjectURL(new Blob([await mjsResponse.text()], { type: 'text/javascript' }));
 
-  const module = (await import(/* @vite-ignore */ moduleUrl)) as unknown as OrtModuleLike & {
-    default?: OrtModuleLike;
-  };
-  const ort = (module.default ?? module) as OrtModuleLike;
+  let ort: OrtModuleLike;
+  try {
+    const module = (await import(/* @vite-ignore */ moduleUrl)) as unknown as OrtModuleLike & {
+      default?: OrtModuleLike;
+    };
+    ort = (module.default ?? module) as OrtModuleLike;
+  } finally {
+    // The module is evaluated; the blob backing it is dead weight from here on
+    // (and on iOS it is a retained copy of the whole runtime source).
+    URL.revokeObjectURL(moduleUrl);
+  }
   if (!ort?.InferenceSession) throw new Error('onnxruntime-web module did not load');
   ort.env.wasm.wasmPaths = { mjs: mjsUrl };
   ort.env.wasm.wasmBinary = wasmBinary;

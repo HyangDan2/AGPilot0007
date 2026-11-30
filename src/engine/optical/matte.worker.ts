@@ -47,6 +47,24 @@ function post(message: MatteWorkerResponse, transfer?: Transferable[]): void {
   scope.postMessage(message, transfer ?? []);
 }
 
+/**
+ * Frees the GPU/WASM session and everything it owns. Weights stay in Cache
+ * Storage, so the next run rebuilds the session without re-downloading — that is
+ * the mobile trade-off: pay session build again instead of holding ~500 MB of
+ * arenas while the user is not segmenting.
+ */
+async function releaseReady(): Promise<void> {
+  const state = ready;
+  ready = null;
+  initPromise = null;
+  if (!state) return;
+  try {
+    await state.session.release?.();
+  } catch (error) {
+    console.warn('[Subject matte] session release failed:', (error as Error)?.message ?? error);
+  }
+}
+
 function progress(id: number, phase: MatteWorkerProgress): void {
   post({ id, type: 'progress', progress: phase });
 }
@@ -314,6 +332,7 @@ async function handleRun(
   guide: { bitmap: ImageBitmap; width: number; height: number } | null,
   ortUrl?: string,
   modelUrl?: string,
+  releaseAfterRun = false,
 ): Promise<void> {
   try {
     const state = await initialize(id, ortUrl, modelUrl);
@@ -376,6 +395,8 @@ async function handleRun(
   } finally {
     bitmap.close();
     guide?.bitmap.close();
+    // Mobile: drop the session as soon as the alpha is out (P0 iOS crash hotfix).
+    if (releaseAfterRun) await releaseReady();
   }
 }
 
@@ -430,7 +451,14 @@ scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
       message.guideBitmap && message.guideWidth && message.guideHeight
         ? { bitmap: message.guideBitmap, width: message.guideWidth, height: message.guideHeight }
         : null;
-    void handleRun(message.id, message.bitmap, guide, message.ortUrl, message.modelUrl);
+    void handleRun(
+      message.id,
+      message.bitmap,
+      guide,
+      message.ortUrl,
+      message.modelUrl,
+      message.releaseAfterRun === true,
+    );
     return;
   }
   if (message.type === 'init') {
@@ -440,8 +468,6 @@ scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
     return;
   }
   if (message.type === 'dispose') {
-    ready = null;
-    initPromise = null;
-    post({ id: message.id, type: 'ready', createMs: 0, warmupMs: 0 });
+    void releaseReady().then(() => post({ id: message.id, type: 'ready', createMs: 0, warmupMs: 0 }));
   }
 };

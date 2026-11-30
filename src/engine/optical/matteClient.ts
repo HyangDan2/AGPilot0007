@@ -1,5 +1,6 @@
 import { resolveMatteModel } from './matteModels';
 import { MATTE_ORT_PATH } from './matteInference';
+import { shouldPrewarmMatte } from '../platform/deviceProfile';
 import type { MatteWorkerProgress, MatteWorkerRequest, MatteWorkerResponse } from './matteProtocol';
 
 export type MatteFailureCode = 'network' | 'integrity' | 'unsupported' | 'runtime';
@@ -50,6 +51,12 @@ interface RunnerOptions {
   ortUrl?: string;
   /** Test seam; production resolves the same-origin weight under document.baseURI. */
   modelUrl?: string;
+  /**
+   * Phone-class device: the model is never prewarmed, the session is released
+   * after every run, and the worker is terminated once the alpha is back so the
+   * ONNX runtime's GPU/WASM arenas do not sit in an idle page (iOS crash hotfix).
+   */
+  mobile?: boolean;
 }
 
 function defaultModelUrl(): string {
@@ -79,6 +86,7 @@ export class SubjectMatteRunner {
   private readonly workerFactory: () => Worker;
   private readonly ortUrl: string;
   private readonly modelUrl: string;
+  private readonly mobile: boolean;
 
   constructor(options: RunnerOptions = {}) {
     this.workerFactory =
@@ -86,6 +94,7 @@ export class SubjectMatteRunner {
       (() => new Worker(new URL('./matte.worker.ts', import.meta.url), { type: 'module' }));
     this.ortUrl = options.ortUrl ?? defaultOrtUrl();
     this.modelUrl = options.modelUrl ?? defaultModelUrl();
+    this.mobile = options.mobile ?? !shouldPrewarmMatte();
   }
 
   private ensureWorker(): Worker {
@@ -179,6 +188,13 @@ export class SubjectMatteRunner {
 
   /** Loads module + weights and builds the GPU session before the user asks. */
   prewarm(onProgress?: MatteProgressHandler): Promise<MatteRunResult> {
+    // Mobile never warms the model: the graph (94–183 MiB) plus its session is
+    // what killed the tab on iOS before the user ever pressed Auto subject.
+    if (this.mobile) {
+      return Promise.reject(
+        new MatteRunError('runtime', 'Model prewarm is disabled on this device'),
+      );
+    }
     return this.serialize(() =>
       this.send({ id: this.nextId++, type: 'init', ortUrl: this.ortUrl, modelUrl: this.modelUrl }, [], onProgress),
     );
@@ -214,20 +230,27 @@ export class SubjectMatteRunner {
       }
       const transfer: Transferable[] = [bitmap];
       if (guideBitmap) transfer.push(guideBitmap);
-      return this.send(
-        {
-          id: this.nextId++,
-          type: 'run',
-          bitmap,
-          guideBitmap,
-          guideWidth: width,
-          guideHeight: height,
-          ortUrl: this.ortUrl,
-          modelUrl: this.modelUrl,
-        },
-        transfer,
-        onProgress,
-      );
+      try {
+        return await this.send(
+          {
+            id: this.nextId++,
+            type: 'run',
+            bitmap,
+            guideBitmap,
+            guideWidth: width,
+            guideHeight: height,
+            ortUrl: this.ortUrl,
+            modelUrl: this.modelUrl,
+            ...(this.mobile ? { releaseAfterRun: true } : {}),
+          },
+          transfer,
+          onProgress,
+        );
+      } finally {
+        // The run is over (result or failure): on mobile the session and the
+        // worker itself go away now, so an idle editor holds no model memory.
+        if (this.mobile) this.releaseIdle();
+      }
     });
   }
 
@@ -279,6 +302,29 @@ export class SubjectMatteRunner {
     const error = new MatteRunError('runtime', 'Cancelled');
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();
+  }
+
+  /**
+   * Drops the worker and with it the ONNX runtime, its WebGPU device and its
+   * WASM heap. Weights stay in Cache Storage, so the next Auto subject press
+   * rebuilds the session without a second download.
+   */
+  releaseIdle(): void {
+    const worker = this.worker;
+    if (!worker) return;
+    this.worker = null;
+    try {
+      worker.postMessage({ id: this.nextId++, type: 'dispose' } satisfies MatteWorkerRequest);
+    } catch {
+      // A worker already torn down throws; terminate below is enough.
+    }
+    worker.terminate();
+    this.queue = Promise.resolve();
+  }
+
+  /** True when no worker is alive (mobile keeps this true between runs). */
+  get isIdle(): boolean {
+    return this.worker === null;
   }
 
   dispose(): void {

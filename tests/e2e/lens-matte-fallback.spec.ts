@@ -42,7 +42,7 @@ test('auto subject degrades to a clear manual-path message without WebGPU', asyn
 
   await expect
     .poll(async () => ((await status.textContent()) ?? '').trim(), { timeout: 60_000 })
-    .toMatch(/^WebGPU unavailable$|^Model ready$|^Preparing model/);
+    .toMatch(/^WebGPU unavailable$|^Model ready$|^Loads on Auto subject$|^Preparing model/);
   const state = (await status.textContent())?.trim() ?? '';
   test.skip(state !== 'WebGPU unavailable', 'WebGPU adapter available; fallback message not applicable');
 

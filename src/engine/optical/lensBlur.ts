@@ -325,6 +325,16 @@ function renderSize(
   return { width, height };
 }
 
+export interface LensBlurPlanOptions {
+  /**
+   * Reusable depth-field buffer for the matte path. A slider drag re-plans on
+   * every pointer event at the same size; handing in the previous buffer keeps
+   * the plan from allocating a fresh Float32Array (canvas-sized, ~4 MB at
+   * 1024²) per event, which on iOS is itself a crash pressure source.
+   */
+  depthBuffer?: Float32Array;
+}
+
 /**
  * Frozen CP4-02 seam: returns null when the stage is inert (disabled, exact
  * identity CoC, or a budget clamped to zero), so the renderer keeps the
@@ -340,6 +350,7 @@ export function planLensBlur(
   outputSize: { width: number; height: number },
   capability: LensBlurCapability,
   alpha?: AlphaMatte | null,
+  options: LensBlurPlanOptions = {},
 ): LensBlurPlan | null {
   const { width: outputWidth, height: outputHeight } = outputSize;
   if (
@@ -385,8 +396,16 @@ export function planLensBlur(
   const taps = apertureTapWeights(aperture, budget);
   if (taps.length < 2) return null;
 
+  // Reuse the caller's depth scratch when it is large enough: a preview plan is
+  // half-resolution, so the viewport keeps one canvas-sized buffer and hands in a
+  // slice of exactly this plan's grid.
+  const gridPixels = width * height;
+  const depthBuffer =
+    options.depthBuffer && options.depthBuffer.length >= gridPixels
+      ? options.depthBuffer.subarray(0, gridPixels)
+      : undefined;
   const depth = matte
-    ? alphaDepthField(matte, width, height)
+    ? alphaDepthField(matte, width, height, depthBuffer)
     : subjectMask
       ? rasterizeSubjectDepth(subjectMask, width, height)
       : rasterizeDepthMask(normalized.depthMask, width, height);

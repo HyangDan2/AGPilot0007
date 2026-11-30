@@ -28,6 +28,11 @@ export type MatteWorkerRequest =
       /** Same-origin vendored onnxruntime-web module (set unless prewarmed). */
       ortUrl?: string;
       modelUrl?: string;
+      /**
+       * Mobile: release the session as soon as this run's alpha is posted, so an
+       * idle GPU/WASM arena is not held while the user edits (iOS crash hotfix).
+       */
+      releaseAfterRun?: boolean;
     }
   /**
    * Re-refines an already composed low-res alpha (manual add/erase strokes).

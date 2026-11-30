@@ -3,6 +3,7 @@ import { assertDecodedSource, imageBufferByteLength, type CpuImageBuffer, type D
 import { budgetForDevice, detectDeviceCapabilities } from '../contracts/resourceBudget';
 import type { DecodedImage } from '../image/decoder';
 import { readCaptureDate } from '../image/captureDate';
+import { previewMaxEdge } from '../platform/deviceProfile';
 import type { RawDevelopSettings } from '../../types/rawDevelop';
 import { rawDevelopIsIdentity } from '../../types/rawDevelop';
 import type { RawDevelopState } from '../contracts/develop';
@@ -57,7 +58,10 @@ import { canvasToPngBlob, renderLinearRgb16ToCanvas, renderLinearRgba16ToCanvas,
  */
 
 export const RAW_DEVELOP_DECODER_ID = 'flashraw-develop@0.5.0';
+/** Retained only for callers that pass an explicit edge; the default follows the device profile. */
 export const RAW_PREVIEW_MAX_EDGE = 2048;
+/** Preview long edge for this device: 1024 px on mobile (iOS crash hotfix), else 2048 px. */
+const devicePreviewMaxEdge = (): number => previewMaxEdge();
 export const RAW_OPEN_MEMORY_LIMIT_BYTES = 128 * 1024 * 1024;
 const HALF_ONE = 0x3c00;
 
@@ -372,7 +376,8 @@ export async function openRawForEditing(
   const id = options.id ?? `raw-develop-${++developSourceCounter}`;
   const source = buildSource(decoded, input, id);
   const working = source.working as CpuImageBuffer;
-  const preview = renderLinearRgba16ToCanvas(working, options.previewMaxEdge ?? RAW_PREVIEW_MAX_EDGE);
+  const previewEdge = options.previewMaxEdge ?? devicePreviewMaxEdge();
+  const preview = renderLinearRgba16ToCanvas(working, previewEdge);
 
   rawAssets.set(source, {
     data: input.data,
@@ -382,7 +387,7 @@ export async function openRawForEditing(
     width: decoded.fullWidth,
     height: decoded.fullHeight,
     previewCanvas: preview,
-    previewMaxEdge: options.previewMaxEdge ?? RAW_PREVIEW_MAX_EDGE,
+    previewMaxEdge: previewEdge,
     metadata: decoded.metadata,
     info: decoded.info,
     base: {

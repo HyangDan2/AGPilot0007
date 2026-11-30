@@ -12,6 +12,11 @@ import { useEditorStore, startMaskBridge } from '../stores/editorStore';
 import { WebGL2FilmRenderer } from '../engine/renderer/webglRenderer';
 import { createWebGLPipelineBackend, type WebGLPipelineBackend } from '../engine/renderer/webglPipelineBackend';
 import { runRenderPipelineSync } from '../engine/pipeline/renderPipeline';
+import {
+  createPreviewRenderScheduler,
+  type PreviewRenderScheduler,
+} from '../engine/pipeline/previewRenderScheduler';
+import { clampPreviewSize } from '../engine/platform/deviceProfile';
 import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/develop';
 import { geometryOutputSize } from '../engine/optical/geometry';
 import { LensBlurOverlay } from './optical/LensBlurOverlay';
@@ -108,6 +113,9 @@ export const Viewport: React.FC = () => {
   const [isPanning, setIsPanning] = useState(false);
   const [isPressHolding, setIsPressHolding] = useState(false);
   const [rendererError, setRendererError] = useState<string | null>(null);
+  // Non-blocking notice when the lens-blur stage gave up (P0 item 8): the frame
+  // falls back to the graded preview and this says why.
+  const [lensStageError, setLensStageError] = useState<string | null>(null);
 
   // Interaction refs
   const panStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -160,7 +168,7 @@ export const Viewport: React.FC = () => {
   const histogramCanvas = useRef<HTMLCanvasElement | null>(null);
   const histogramTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [histogram, setHistogram] = useState<number[][] | null>(null);
-  useEffect(()=>()=>{if(histogramTimer.current)clearTimeout(histogramTimer.current);if(rafIdRef.current)cancelAnimationFrame(rafIdRef.current);histogramTimer.current=null;rafIdRef.current=null;},[]);
+  useEffect(()=>()=>{if(histogramTimer.current)clearTimeout(histogramTimer.current);schedulerRef.current?.cancel();histogramTimer.current=null;},[]);
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
   const adjustmentsRef = useRef(adjustments);
@@ -236,13 +244,17 @@ export const Viewport: React.FC = () => {
   // slider edits replan once and untouched frames reuse the rasterized depth.
   // WO-HF-01.3: the subject matte is part of the plan identity, so a refined
   // stroke re-plans and shows in the next frame without a manual refresh.
+  const lensDepthBufferRef = useRef<Float32Array | null>(null);
   const resolveLensStage = useCallback((state: typeof lensBlur | undefined, width: number, height: number): LensBlurPlan | null => {
     const renderer = rendererRef.current;
     if (!state?.enabled || !renderer?.isReady() || width <= 0 || height <= 0) return null;
     const maxTextureSize = renderer.getMaxTextureSize();
     const matte = useMaskUiStore.getState();
-    const alpha = matte.matteAlpha
-      ? { width: matte.matteWidth, height: matte.matteHeight, data: matte.matteAlpha }
+    // Identity of the matte buffer (not of a freshly built wrapper object) is the
+    // cache key: otherwise every frame replanned and re-uploaded the depth field.
+    const alphaData = matte.matteAlpha;
+    const alpha = alphaData
+      ? { width: matte.matteWidth, height: matte.matteHeight, data: alphaData }
       : null;
     const cache = lensCacheRef.current;
     if (
@@ -251,21 +263,70 @@ export const Viewport: React.FC = () => {
       cache.width === width &&
       cache.height === height &&
       cache.maxTextureSize === maxTextureSize &&
-      cache.alpha === alpha
+      cache.alpha === alphaData
     ) {
       return cache.plan;
     }
-    const plan = planLensBlur({ ...state, quality: 'preview' }, { width, height }, { maxTextureSize }, alpha);
-    lensCacheRef.current = { state, width, height, maxTextureSize, alpha: alpha?.data ?? null, plan };
+    // Slider drags re-plan at the same size dozens of times: reuse the depth
+    // buffer instead of allocating a canvas-sized Float32Array per event.
+    const pixels = width * height;
+    let depthBuffer = lensDepthBufferRef.current;
+    if (!depthBuffer || depthBuffer.length !== pixels) {
+      depthBuffer = new Float32Array(pixels);
+      lensDepthBufferRef.current = depthBuffer;
+    }
+    const plan = planLensBlur(
+      { ...state, quality: 'preview' },
+      { width, height },
+      { maxTextureSize },
+      alpha,
+      { depthBuffer },
+    );
+    lensCacheRef.current = { state, width, height, maxTextureSize, alpha: alphaData ?? null, plan };
     return plan;
   }, []);
 
-  // Coalesced render execution with requestAnimationFrame
-  const rafIdRef = useRef<number | null>(null);
-  const requestRender = useCallback(() => {
-    if (rafIdRef.current !== null) return;
-    rafIdRef.current = requestAnimationFrame(() => {
-      rafIdRef.current = null;
+  // Coalesced, latest-wins preview rendering (P0 iOS crash hotfix): a slider
+  // drag collapses into one frame per animation frame instead of queueing a
+  // stale frame per pointer event. See `previewRenderScheduler.ts`.
+  /**
+   * Preview surface cap (P0 item 4): 1024 px on a phone-class device, 2048 px on
+   * desktop. A stale larger surface (an older recipe, a rotated view) is clamped
+   * down instead of forcing iOS to allocate the bigger render targets.
+   */
+  const scheduledPreviewSize = (size: { width: number; height: number }) =>
+    clampPreviewSize(size.width, size.height);
+
+  /**
+   * Lens plan with a failure boundary: a bad plan (invalid state, OOM, a
+   * texture-size error) disables the blur for this frame and leaves a message,
+   * so the user still sees the graded photo rather than a blank canvas.
+   */
+  const resolveLensStageSafely = (state: typeof lensBlur | undefined, width: number, height: number): LensBlurPlan | null => {
+    // Only a *new* plan retires the notice; a cache hit means nothing changed, so
+    // the message must not be cleared by merely rendering another frame.
+    const previousPlan = lensCacheRef.current?.plan ?? null;
+    try {
+      const plan = resolveLensStage(state, width, height);
+      if (plan && plan !== previousPlan && lensStageErrorRef.current) {
+        lensStageErrorRef.current = false;
+        setLensStageError(null);
+      }
+      return plan;
+    } catch (error) {
+      console.error('Lens blur stage failed:', error);
+      lensCacheRef.current = null;
+      lensDepthBufferRef.current = null;
+      lensStageErrorRef.current = true;
+      setLensStageError('Lens blur could not run on this device; showing the unblurred preview.');
+      return null;
+    }
+  };
+  const schedulerRef = useRef<PreviewRenderScheduler | null>(null);
+  const lensStageErrorRef = useRef(false);
+  const lensFailureSeenRef = useRef(0);
+  const renderNowRef = useRef<() => void>(() => undefined);
+  const renderNow = useCallback(() => {
       const renderer = rendererRef.current;
       if (!renderer || !renderer.isReady() || !imageRef.current) return;
 
@@ -274,11 +335,16 @@ export const Viewport: React.FC = () => {
         const current=imageRef.current,canvas=canvasRef.current;
         const draft=draftRef.current&&sharpRef.current.mode==='advanced'&&(sharpRef.current.amount>0||maskRef.current)&&effectiveMode!=='original';
         const out=geometryOutputSize(geometryRef.current,current.previewWidth,current.previewHeight);
-        const target=sharpeningPreviewSize(out.width,out.height,fittedSizeRef.current.width,fittedSizeRef.current.height,useEditorStore.getState().zoom,draft);
+        const preview=scheduledPreviewSize(
+          sharpeningPreviewSize(out.width,out.height,fittedSizeRef.current.width,fittedSizeRef.current.height,useEditorStore.getState().zoom,draft),
+        );
+        const target=preview;
         if(canvas&&(canvas.width!==target.width||canvas.height!==target.height)){canvas.width=target.width;canvas.height=target.height;}
         const pipelineBackend=pipelineBackendRef.current??(pipelineBackendRef.current=createWebGLPipelineBackend(renderer));
+        // A failing lens plan must never take the frame down with it: the graded
+        // preview is drawn instead and the panel shows why (P0 item 8).
         const lensStage = effectiveMode === 'none'
-          ? resolveLensStage(lensRef.current, canvas?.width ?? target.width, canvas?.height ?? target.height)
+          ? resolveLensStageSafely(lensRef.current, canvas?.width ?? target.width, canvas?.height ?? target.height)
           : null;
         runRenderPipelineSync({
           target:'preview',
@@ -313,6 +379,16 @@ export const Viewport: React.FC = () => {
           },
         },pipelineBackend);
         window.dispatchEvent(new Event('film-preview-rendered'));
+        // The renderer swallows lens-pass failures so the photo still draws;
+        // surface them once per new failure instead of leaving the user
+        // wondering why the blur did nothing (P0 item 8).
+        if (renderer.lensFailures !== lensFailureSeenRef.current) {
+          lensFailureSeenRef.current = renderer.lensFailures;
+          lensStageErrorRef.current = true;
+          setLensStageError(
+            renderer.lensFailureText || 'Lens blur could not run on this device; showing the unblurred preview.',
+          );
+        }
         if (isToneCurveOpenRef.current && !histogramTimer.current) histogramTimer.current = setTimeout(()=>{
           histogramTimer.current = null;
           const canvas = canvasRef.current;
@@ -328,8 +404,15 @@ export const Viewport: React.FC = () => {
         console.error('Render failure:', err);
         setRendererError('WebGL render error. Please reload.');
       }
-    });
   }, [resolveLensStage]);
+  renderNowRef.current = renderNow;
+
+  const requestRender = useCallback(() => {
+    if (!schedulerRef.current) {
+      schedulerRef.current = createPreviewRenderScheduler(() => renderNowRef.current());
+    }
+    schedulerRef.current.request();
+  }, []);
 
   // Stable Canvas Callback Ref: initializes WebGL2 precisely once per canvas instance
   const handleCanvasRef = useCallback((node: HTMLCanvasElement | null) => {
@@ -369,8 +452,11 @@ export const Viewport: React.FC = () => {
     const curImg = imageRef.current;
     if (curImg) {
       const out = geometryOutputSize(geometryRef.current, curImg.previewWidth, curImg.previewHeight);
-      node.width = out.width;
-      node.height = out.height;
+      // Same device cap as the render loop: the initial surface must not be the
+      // only one that is too large for iOS.
+      const capped = scheduledPreviewSize(out);
+      node.width = capped.width;
+      node.height = capped.height;
       renderer.setImage(curImg.previewCanvas, curImg.previewWidth, curImg.previewHeight);
     }
 
@@ -882,6 +968,18 @@ export const Viewport: React.FC = () => {
               <div className="absolute bottom-14 left-4 right-4 max-w-md mx-auto p-3 rounded-lg bg-red-950/90 border border-red-700 text-[color:var(--ui-text-red-200)] text-xs flex items-center gap-2 shadow-xl z-20">
                 <AlertCircle className="w-4 h-4 flex-shrink-0" />
                 <span>{rendererError}</span>
+              </div>
+            )}
+
+            {/* Lens blur gave up on this frame: the photo is still shown, unblurred. */}
+            {!rendererError && lensStageError && (
+              <div
+                data-testid="lens-stage-error"
+                role="status"
+                className="absolute bottom-14 left-4 right-4 max-w-md mx-auto p-3 rounded-lg bg-amber-950/90 border border-amber-700 text-[color:var(--ui-text-amber-200)] text-xs flex items-center gap-2 shadow-xl z-20"
+              >
+                <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                <span>{lensStageError}</span>
               </div>
             )}
           </>
