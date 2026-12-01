@@ -67,6 +67,10 @@ describe('DepthRunner', () => {
     expect(request.size).toBe(336);
     expect(request.quality).toBe(true);
     expect(request.mobile).toBe(true);
+    // Regression: the run message must carry the ORT module URL itself — the
+    // worker only falls back to the URL `init` stored, and a run-first flow has
+    // no init, which surfaced as "onnxruntime-web URL was not provided".
+    expect(request.ortUrl).toContain('ort/1.31.1/ort.webgpu.min.mjs');
     expect(request.modelUrl).toContain('depth-anything-v2-small-fp16.onnx');
     worker.respond({
       id: request.id,
