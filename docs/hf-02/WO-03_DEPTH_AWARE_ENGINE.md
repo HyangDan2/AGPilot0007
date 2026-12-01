@@ -74,6 +74,7 @@ packed d = 0.5 + 0.5 · smoothstep⁻¹(CoC / maxCoc)      (0.5 … 1.0)
 - **동시 상주 금지**: `src/engine/optical/modelResidency.ts`. 깊이 세션을 만들기 전에 `claim('depth')`가 마테 세션을 순차적으로 해제하고(해제 완료를 await), `Auto subject`는 `claim('matte')`로 깊이 세션을 먼저 해제합니다. 두 세션이 동시에 살아있는 경로가 없습니다.
 - **사진별 캐싱**: `depthResultCache.ts` (사진 × 모델 × 격자, LRU 4장, 392² ≈ 0.6MB/장). Aperture·Bokeh·Blur Amount·Focus 슬라이더는 캐시된 장을 재계획만 하고 **재추론하지 않습니다**(`tests/lens-depth-mode-panel.test.tsx`가 분석 1회를 고정).
 - **품질/해상도 분리**: 기본 q4f16 · 데스크톱 392² / 폰 336²(14의 배수 스냅), 품질 티어 fp16. 티어를 바꾸면 세션을 해제한 뒤 다시 빌드합니다.
+  - 배포 자산: q4f16(19.1MB)은 `public/models/`에 커밋했고, fp16(49.6MB)은 이 환경의 푸시 경로(Git Data API)가 66MB base64 페이로드를 거부해 아직 저장소에 없다. 품질 티어는 같은 sha256으로 고정된 업스트림 URL에서 받아오며, 같은 파일을 `git push`로 추가하면 자동으로 same-origin을 쓴다. 브라우저에서 HF CORS 실제 확인은 미검증이다.
 - **실패 폴백**: 추론 실패·깊이맵 없음이면 `planLensStage`가 기존 Subject 기반 PSF 플랜으로 폴백하고 패널이 사유를 표시합니다. 깊이가 "전부 초점"이면 Subject 블러로 대체하지 않고 **선명(무효과)** 으로 둡니다(사용자가 요청하지 않은 인물 모양 블러를 만들지 않음).
 - **모바일 안정성**: 깊이 워커도 세션만 해제하고 워커·런타임 모듈은 유지하며, 사진 전환·이탈 시 해제합니다. WO-01의 마테 수명 규칙(진행 중 추론 보호, 페이지 숨김 해제)은 그대로입니다.
 
