@@ -26,6 +26,7 @@ import { createQ02RenderRegistry } from '../engine/optical/modules';
 import { planLensStage } from '../engine/optical/lensPlan';
 import { useDepthUiStore } from '../stores/depthUiStore';
 import type { LensBlurPlan } from '../engine/contracts/lensBlur';
+import { lensStageCacheMatches, type LensStageCacheEntry } from './optical/lensStageCache';
 import { loadCubeLut, ParsedLut3D } from '../engine/color/lutLoader';
 import { FILM_PROFILES } from '../films/registry';
 import { isWorkspaceVideo } from '../engine/image/workspace';
@@ -101,6 +102,13 @@ export const Viewport: React.FC = () => {
   // one the blur stays inert unless a legacy recipe carries its own guide.
   const matteAlpha = useMaskUiStore((s) => s.matteAlpha);
   const matteVersion = useMaskUiStore((s) => s.matteVersion);
+  // WO-HF-02 · WO-05 follow-up — the depth field is the other input the auto
+  // focus plane is derived from. Subscribing to its version is what repaints the
+  // canvas the moment `Analyze depth` lands (the plan reads the field straight
+  // from the store, so nothing else here changed), and it is the same path that
+  // re-plans once `Auto subject` supplies the matte: matte version + depth
+  // version both re-render, and the plan cache compares both buffer identities.
+  const depthFieldVersion = useDepthUiStore((s) => s.version);
 
   // The crop editor is gone with the Geometry panel (FEATURE_VISIBILITY.geometry),
   // so the canvas always shows the committed crop.
@@ -158,15 +166,7 @@ export const Viewport: React.FC = () => {
   const opticalRef = useRef(optical); opticalRef.current = optical;
   const localRef = useRef(localAdjustments); localRef.current = localAdjustments;
   const lensRef = useRef(lensBlur); lensRef.current = lensBlur;
-  const lensCacheRef = useRef<{
-    state: typeof lensBlur;
-    width: number;
-    height: number;
-    maxTextureSize: number;
-    alpha: Uint8Array | null;
-    depth: Float32Array | null;
-    plan: LensBlurPlan | null;
-  } | null>(null);
+  const lensCacheRef = useRef<LensStageCacheEntry<typeof lensBlur> | null>(null);
   const histogramCanvas = useRef<HTMLCanvasElement | null>(null);
   const histogramTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [histogram, setHistogram] = useState<number[][] | null>(null);
@@ -262,18 +262,16 @@ export const Viewport: React.FC = () => {
     // A new field (or a photo switch) must replan; an aperture/bokeh change does
     // too because `state` is a new object, and never re-runs inference.
     const depthField = useDepthUiStore.getState().field;
+    const cacheKey = {
+      state,
+      width,
+      height,
+      maxTextureSize,
+      alpha: alphaData ?? null,
+      depth: depthField?.data ?? null,
+    };
     const cache = lensCacheRef.current;
-    if (
-      cache &&
-      cache.state === state &&
-      cache.width === width &&
-      cache.height === height &&
-      cache.maxTextureSize === maxTextureSize &&
-      cache.alpha === alphaData &&
-      cache.depth === (depthField?.data ?? null)
-    ) {
-      return cache.plan;
-    }
+    if (lensStageCacheMatches(cache, cacheKey)) return cache.plan;
     // Slider drags re-plan at the same size dozens of times: reuse the depth
     // buffer instead of allocating a canvas-sized Float32Array per event.
     const pixels = width * height;
@@ -289,15 +287,7 @@ export const Viewport: React.FC = () => {
       alpha,
       { depthBuffer, depth: depthField },
     );
-    lensCacheRef.current = {
-      state,
-      width,
-      height,
-      maxTextureSize,
-      alpha: alphaData ?? null,
-      depth: depthField?.data ?? null,
-      plan: stage.plan,
-    };
+    lensCacheRef.current = { ...cacheKey, plan: stage.plan };
     return stage.plan;
   }, []);
 
@@ -534,7 +524,7 @@ export const Viewport: React.FC = () => {
   // Render on adjustments or comparison mode changes without recreating textures
   useEffect(() => {
     requestRender();
-  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, lensBlur, compareMode, isPressHolding, splitPos, matteVersion, requestRender]);
+  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, lensBlur, compareMode, isPressHolding, splitPos, matteVersion, depthFieldVersion, requestRender]);
 
   // Step zoom around center helper
   const zoomByStep = useCallback((factor: number) => {

@@ -226,6 +226,58 @@ describe('LensBlurPanel depth mode (WO-05)', () => {
     expect(patches).toContainEqual({ depthFocusRange: 0.35 });
   });
 
+  it('calls a matte-less depth frame a scene focus and moves to the subject when the matte lands', async () => {
+    const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
+    resetDeviceProfileCache();
+    charDevice();
+    await mountPanel({ blurMode: 'depth' });
+
+    const { useDepthUiStore } = await import('../src/stores/depthUiStore');
+    const { useMaskUiStore } = await import('../src/stores/maskUiStore');
+
+    // `Analyze depth` finishes first: a person in the middle at relative depth
+    // 0.25 on a 0.8 background, and no subject matte yet.
+    const grid = 8;
+    const depth = new Float32Array(grid * grid).fill(0.8);
+    const alpha = new Uint8Array(grid * grid);
+    for (let y = 2; y < 6; y++) {
+      for (let x = 2; x < 6; x++) {
+        depth[y * grid + x] = 0.25;
+        alpha[y * grid + x] = 255;
+      }
+    }
+    await act(async () => {
+      useDepthUiStore.getState().setDepthField(
+        { width: grid, height: grid, data: depth },
+        { modelId: 'depth-anything-v2-small-q4f16', grid: 392, inferMs: 3040 },
+      );
+    });
+
+    const source = () => container.querySelector('[data-testid="depth-focus-source"]');
+    // The plane is the scene median, not the subject: the label has to say so.
+    expect(source()?.getAttribute('data-focus-source')).toBe('fallback');
+    expect(source()?.textContent).toContain('no subject matte');
+    expect(source()?.textContent).not.toContain('Focused on the subject');
+    expect(container.querySelector('[data-testid="depth-focus-fallback-hint"]')).not.toBeNull();
+
+    // `Auto subject` completes: the user never touched the focus point.
+    await act(async () => {
+      useMaskUiStore.getState().setMatteAlpha(alpha, { width: grid, height: grid, lowAlpha: null });
+    });
+
+    expect(source()?.getAttribute('data-focus-source')).toBe('subject');
+    expect(source()?.textContent).toContain('Focused on the subject');
+    expect(source()?.textContent).toContain('depth 0.25');
+    expect(container.querySelector('[data-testid="depth-focus-fallback-hint"]')).toBeNull();
+    // The auto-focus link: the slider followed the subject without a click.
+    const focus = container.querySelector<HTMLInputElement>('[data-testid="depth-focus"]');
+    expect(Number(focus?.value)).toBeCloseTo(0.25, 2);
+    expect(container.querySelector('[data-testid="depth-focus-value"]')?.textContent).toBe('Auto');
+    // Still Auto, so nothing was written to the recipe: the engine derives the
+    // same plane for the render.
+    expect(patches).toEqual([]);
+  });
+
   it('resets the focus to the subject and releases the depth session when leaving depth mode', async () => {
     const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
     resetDeviceProfileCache();
