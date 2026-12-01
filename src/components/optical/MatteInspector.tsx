@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { MATTE_SIZE, matteEdgeStrength } from '../../engine/optical/subjectMatte';
-import { DEFAULT_MATTE_GRID_SIZE } from '../../engine/optical/matteModels';
 import type { MatteView } from '../../stores/maskUiStore';
 
 export interface MatteInspectorProps {
@@ -24,7 +23,7 @@ const VIEWS: { value: MatteView; label: string }[] = [
 ];
 
 const chip =
-  'rounded border px-2 py-0.5 text-[11px] transition-colors disabled:opacity-40';
+  'rounded border px-1.5 py-0.5 text-[10px] transition-colors disabled:opacity-40';
 const checkerboard =
   'bg-[length:16px_16px] bg-[image:linear-gradient(45deg,#2a2f38_25%,transparent_25%,transparent_75%,#2a2f38_75%),linear-gradient(45deg,#2a2f38_25%,#11141a_25%,#11141a_75%,#2a2f38_75%)] bg-[position:0_0,8px_8px]';
 
@@ -188,7 +187,7 @@ export function MatteInspector({
       <span className="text-[11px] text-[color:var(--ui-text-8a94a6)]" data-testid="matte-stroke-count">
         {strokes > 0
           ? `${strokes} refinement stroke${strokes === 1 ? '' : 's'}`
-          : `${width}×${height} refined alpha · ${DEFAULT_MATTE_GRID_SIZE}² model matte`}
+          : `${width}×${height} refined alpha`}
       </span>
     </div>
   );

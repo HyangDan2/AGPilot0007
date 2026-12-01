@@ -29,36 +29,67 @@ const TIMINGS = {
 
 const runner = {
   prewarmCalls: 0,
+  loadCalls: [] as { modelId: string; provider: string }[],
   releaseCalls: [] as string[],
-  expectedModelId: 'u2netp-320-fp32-compat',
+  hasSession: false,
+  expectedModelId: 'modnet-512-fp16',
   prewarm: vi.fn(async () => {
     runner.prewarmCalls += 1;
     return { createMs: 1, warmupMs: 1 };
   }),
-  segments: [] as { source: unknown; guide: unknown }[],
-  segment: vi.fn(async (source: unknown, _progress: unknown, guide: unknown) => {
-    runner.segments.push({ source, guide });
+  loadModel: vi.fn(async (modelId: string, provider: 'webgpu' | 'wasm') => {
+    runner.loadCalls.push({ modelId, provider });
+    runner.hasSession = true;
     return {
-      alpha: new Uint8Array(4),
-      width: 2,
-      height: 2,
-      lowAlpha: new Uint8Array(4),
-      lowSize: 2,
+      alpha: new Uint8Array(0),
+      width: 0,
+      height: 0,
+      lowAlpha: new Uint8Array(0),
+      lowSize: 0,
       retryCrops: 0,
-      inferMs: 900,
-      refineMs: 6,
-      createMs: 0,
+      inferMs: 0,
+      refineMs: 0,
+      createMs: 10,
       warmupMs: 0,
-      modelId: 'u2netp-320-fp32-compat',
-      provider: 'wasm' as const,
-      sessionReused: true,
+      modelId,
+      provider,
+      sessionReused: false,
       timings: TIMINGS,
     };
   }),
+  segments: [] as { source: unknown; guide: unknown; options?: { modelId?: string; provider?: string } }[],
+  segment: vi.fn(
+    async (
+      source: unknown,
+      _progress: unknown,
+      guide: unknown,
+      options?: { modelId?: string; provider?: 'webgpu' | 'wasm' },
+    ) => {
+      runner.segments.push({ source, guide, options });
+      runner.hasSession = true;
+      return {
+        alpha: new Uint8Array(4),
+        width: 2,
+        height: 2,
+        lowAlpha: new Uint8Array(4),
+        lowSize: 2,
+        retryCrops: 0,
+        inferMs: 900,
+        refineMs: 6,
+        createMs: 0,
+        warmupMs: 0,
+        modelId: options?.modelId ?? 'modnet-512-fp16',
+        provider: options?.provider ?? ('wasm' as const),
+        sessionReused: true,
+        timings: TIMINGS,
+      };
+    },
+  ),
   refine: vi.fn(),
   cancel: vi.fn(),
   releaseIdle: vi.fn(),
   releaseSession: vi.fn(async (reason: string) => {
+    runner.hasSession = false;
     runner.releaseCalls.push(reason);
   }),
 };
@@ -126,6 +157,8 @@ async function mountPanel() {
     mattePhotoOrder: [],
     matteTimings: null,
     matteModel: null,
+    selectedMatteModelId: null,
+    loadedMatteModelId: null,
   });
 
   container = document.createElement('div');
@@ -136,9 +169,8 @@ async function mountPanel() {
       <LensBlurPanel state={normalizeLensBlur({ enabled: true })} onChange={() => undefined} />,
     );
   });
-  // Let the visibility effect, the adapter probe and any idle warm-up run.
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await new Promise((resolve) => setTimeout(resolve, 100));
   });
   return { preview, image };
 }
@@ -146,6 +178,9 @@ async function mountPanel() {
 beforeEach(() => {
   runner.prewarmCalls = 0;
   runner.prewarm.mockClear();
+  runner.loadCalls = [];
+  runner.loadModel.mockClear();
+  runner.hasSession = false;
   runner.segments = [];
   runner.segment.mockClear();
   runner.cancel.mockClear();
@@ -173,8 +208,8 @@ afterEach(async () => {
   clearMatteResults();
 });
 
-describe('LensBlurPanel mobile matte policy (P0.1)', () => {
-  it('never prewarms the model on a phone-class device', async () => {
+describe('LensBlurPanel model selection & explicit load policy', () => {
+  it('never auto-prewarms on mobile and disables BiRefNet 512 in the dropdown', async () => {
     charDevice(IPHONE_UA);
     const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
     resetDeviceProfileCache();
@@ -182,8 +217,12 @@ describe('LensBlurPanel mobile matte policy (P0.1)', () => {
     await mountPanel();
 
     expect(runner.prewarmCalls).toBe(0);
-    expect(runner.prewarm).not.toHaveBeenCalled();
-    expect(container.textContent).toContain('Loads on Auto subject');
+    expect(runner.loadCalls).toHaveLength(0);
+    const select = container.querySelector<HTMLSelectElement>('[data-testid="matte-model-select"]')!;
+    expect(select).not.toBeNull();
+    expect(select.value).toBe('modnet-512-fp16');
+    const qualityOption = Array.from(select.options).find((o) => o.value === 'birefnet-lite-512-fp16');
+    expect(qualityOption?.disabled).toBe(true);
   });
 
   it('runs Auto subject on a phone without any WebGPU adapter', async () => {
@@ -201,18 +240,29 @@ describe('LensBlurPanel mobile matte policy (P0.1)', () => {
     });
 
     expect(runner.segment).toHaveBeenCalledTimes(1);
-    expect(container.textContent).not.toMatch(/WebGPU unavailable/);
+    expect(runner.segments[0].options).toEqual({ modelId: 'modnet-512-fp16', provider: 'wasm' });
   });
 
-  it('warms the model on desktop, where the idle prewarm is allowed', async () => {
-    charDevice(DESKTOP_UA, 0);
+  it('never auto-prewarms on desktop either, and loads only when Load button is clicked', async () => {
+    charDevice(DESKTOP_UA, 0, true);
     const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
     resetDeviceProfileCache();
 
     await mountPanel();
 
-    expect(runner.prewarmCalls).toBe(1);
-    expect(container.textContent).toMatch(/Model ready|Preparing model/);
+    expect(runner.prewarmCalls).toBe(0);
+    expect(runner.loadCalls).toHaveLength(0);
+    const select = container.querySelector<HTMLSelectElement>('[data-testid="matte-model-select"]')!;
+    expect(select.value).toBe('birefnet-lite-512-fp16');
+
+    const loadBtn = container.querySelector<HTMLButtonElement>('[data-testid="matte-load-model"]')!;
+    expect(loadBtn).not.toBeNull();
+    await act(async () => {
+      loadBtn.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(runner.loadCalls).toEqual([{ modelId: 'birefnet-lite-512-fp16', provider: 'webgpu' }]);
+    expect(container.querySelector('[data-testid="matte-unload-model"]')).not.toBeNull();
   });
 
   it('starts the download only when Auto subject is pressed, from the preview canvas', async () => {
@@ -286,7 +336,7 @@ describe('LensBlurPanel mobile matte policy (P0.1)', () => {
     const { writeMatteResult } = await import('../src/engine/optical/matteResultCache');
     resetDeviceProfileCache();
 
-    writeMatteResult('photo-1', 'u2netp-320-fp32-compat', {
+    writeMatteResult('photo-1', 'modnet-512-fp16', {
       alpha: Uint8Array.from([1, 2, 3, 4]),
       lowAlpha: Uint8Array.from([5, 6, 7, 8]),
       width: 2,

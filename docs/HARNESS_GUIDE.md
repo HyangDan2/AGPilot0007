@@ -258,6 +258,15 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - 레거시 Geometry·Local Masks UI는 `PhaseTools`에서, 캔버스 오버레이는 `Viewport`의 `LEGACY_*_UI` 상수에서 숨긴다. 엔진·계약·레시피 필드는 그대로이므로 되살릴 때는 상수와 섹션만 복원한다.
 - Lens Blur는 **서브젝트 매트가 있을 때만** 동작한다(`planLensBlur(state, size, capability, alpha)`). 매트도 레거시 depth 가이드도 없으면 `null`이므로 radial 자동 폴백을 다시 넣지 않는다.
 - 합성은 `배경판(정규화 컨볼루션) → PSF 게더 → 알파 합성` 순서다. `LENS_PLATE_FRAGMENT`(시드 1회 + 정제 3회, 하프 해상도)와 `LENS_BLUR_FRAGMENT`의 `u_q02_lens_alpha_mode` 경로를 함께 고쳐야 한다. 타일 내보내기는 `LensBlurPlan.alphaRect`(프레임 UV)로 크롭과 매트를 맞춘다.
+- P0.1 이후 모바일 반복 추론은 세션 재사용과 `u2netp-320` 경량 경로로 보호한다.
+
+## 누끼 모델 드롭다운 · 최적화 · PWA 리로드 보류 (2026-12-01)
+
+- **편집 중 PWA 자동 리로드 보류**: `src/pwa.ts`는 `shouldDeferReload`를 지원하며 `src/main.tsx`가 `currentView === 'editor' || image !== null`일 때 자동 `location.reload()`를 보류한다. 보류된 업데이트는 `App.tsx`의 비침습 배너(`sw-update-banner`)에서 수동 적용하거나 홈 화면 복귀 시 자동 반영한다.
+- **환경 기반 모델 게이팅 & 명시적 로드**: `LensBlurPanel`의 자동 Prewarm을 PC/모바일 모두에서 제거했다. `evaluateMatteModels()`(`src/engine/optical/matteRuntimePolicy.ts`)는 번들된 3종(`u2netp-320-fp32-compat` 4 MB, `modnet-512-fp16` 12.4 MB Apache-2.0, `birefnet-lite-512-fp16` 94 MB WebGPU)만 드롭다운(`matte-model-select`)에 노출하며, 모바일 및 WebGPU `shader-f16` 미지원 PC에서는 `birefnet-lite-512-fp16`을 `disabled`로 차단한다. 사용자는 드롭다운 선택 후 `Load` / `Unload` 또는 `Auto subject`로 명시적 로드·해제한다.
+- **추론·후처리 최적화**: `matte.worker.ts`의 강제 검은 이미지 warm-up 추론을 제거하고 `squareRgba(guide, size)` 중복 호출을 1회 재사용으로 통합했다. `matteRefine.ts`는 `colorLut`/`spatial` 커널을 모듈 레벨 캐싱하며, `matteModel.ts`는 검증 헤더가 있는 Cache Storage 히트에서 중복 SHA-256 해싱을 생략한다.
+- **PC/모바일 누끼 UI**: `LensBlurPanel`을 2열 버튼 그리드와 2단 슬라이더로 정비하고 개발자 진단 테이블은 `?debug=1` 전용으로 숨겼다. 모바일에서 브러시(`Add`/`Remove`)를 켜면 하단 시트가 자동 닫히고 `Viewport` 상단에 플로팅 브러시 바(`floating-matte-brush-bar`)가 표시된다. `MatteInspector`는 접이식(`<details>`)로 배치해 이중 스크롤을 방지한다.
+
 - 검사: `npx vitest run tests/alpha-psf.test.ts tests/lens-photo-state.test.ts tests/lens-blur.test.ts tests/lens-tiled.test.ts`.
 - UAT 하네스: `npx vite build` → `node tools/qa/hf013-serve.mjs --root dist --port 4173` → `node tools/qa/hf013-uat.mjs --phase blur|inspect|mobile|ui ...`. 가중치는 `public/models/`(로컬 제외)에 둔다. 게이트웨이 호스트에서 BiRefNet WebGPU는 GPU 프로세스를 죽여 WebGL 프리뷰까지 잃으므로 하네스가 기본으로 그 가중치만 차단하고(`HF013_ALLOW_WEBGPU_MODEL=1`로 해제) 앱의 WASM 폴백으로 검증한다. 근거와 수치는 `docs/qa/hf01_3/README.md`.
 - 갤러리·지표: `python3 tools/qa/hf013-gallery.py --raw <raw> --out docs/qa/hf01_3`.

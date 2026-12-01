@@ -143,7 +143,8 @@ export const MobileControls: React.FC = () => {
     media.addEventListener('change', onResize);
     return () => { window.removeEventListener('keydown', onKey); media.removeEventListener('change', onResize); };
   }, [isOpen]);
-  useEffect(() => { if (isMargarineOpen || isFilterSetOpen) setIsOpen(false); }, [isMargarineOpen,isFilterSetOpen]);
+  const isLensBlurDepthEditing = useEditorStore((state) => state.isLensBlurDepthEditing);
+  useEffect(() => { if (isMargarineOpen || isFilterSetOpen || isLensBlurDepthEditing) setIsOpen(false); }, [isMargarineOpen, isFilterSetOpen, isLensBlurDepthEditing]);
 
   return (
     <div className="flex flex-col bg-[var(--ui-bg-0e1117)] border-t border-[color:var(--ui-border-1d232f)] z-30 flex-shrink-0 select-none pb-[env(safe-area-inset-bottom)] shadow-2xl">

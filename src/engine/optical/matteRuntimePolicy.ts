@@ -53,7 +53,106 @@ export interface MatteRuntimePlan {
 
 export const MATTE_MODEL_ID_512_FP16 = SUBJECT_MATTE_MODEL.id;
 export const MATTE_MODEL_ID_512_FP32 = 'birefnet-lite-512-fp32-compat';
+export const MATTE_MODEL_ID_BALANCED = 'modnet-512-fp16';
 export const MATTE_MODEL_ID_LITE = 'u2netp-320-fp32-compat';
+
+export interface MatteEnvironment {
+  mobile: boolean;
+  hasWebGpu: boolean;
+  hasShaderF16: boolean;
+  deviceMemoryGB?: number;
+}
+
+export interface MatteModelOption {
+  id: string;
+  label: string;
+  shortLabel: string;
+  tier: 'lite' | 'balanced' | 'quality';
+  provider: MatteProvider;
+  megabytes: number;
+  inputSize: number;
+  enabled: boolean;
+  recommended: boolean;
+  disabledReason?: string;
+}
+
+/**
+ * Capability gate for the model selector dropdown.
+ *
+ * Only bundled same-origin models are exposed so a user never triggers an
+ * accidental 192–224 MB remote download. Models that cannot run safely on the
+ * current device (e.g. BiRefNet 512 on mobile or without WebGPU shader-f16)
+ * stay visible as disabled entries with an explicit reason.
+ */
+export function evaluateMatteModels(env: MatteEnvironment): MatteModelOption[] {
+  const canRunQuality = !env.mobile && env.hasWebGpu && env.hasShaderF16;
+  const qualityDisabledReason = env.mobile
+    ? 'Disabled on mobile (memory limit)'
+    : !env.hasWebGpu
+      ? 'Requires WebGPU'
+      : !env.hasShaderF16
+        ? 'Requires WebGPU shader-f16'
+        : undefined;
+
+  const liteSpec = resolveMatteModel(MATTE_MODEL_ID_LITE);
+  const balancedSpec = resolveMatteModel(MATTE_MODEL_ID_BALANCED);
+  const qualitySpec = resolveMatteModel(MATTE_MODEL_ID_512_FP16);
+
+  return [
+    {
+      id: liteSpec.id,
+      label: 'Fast · U2-Netp 320 (4 MB · CPU/WASM)',
+      shortLabel: 'U2-Netp 320',
+      tier: 'lite',
+      provider: 'wasm',
+      megabytes: Math.round(liteSpec.weights.bytes / (1024 * 1024)),
+      inputSize: liteSpec.inputSize,
+      enabled: true,
+      recommended: false,
+    },
+    {
+      id: balancedSpec.id,
+      label: 'Balanced · MODNet 512 (12 MB · CPU/WASM)',
+      shortLabel: 'MODNet 512',
+      tier: 'balanced',
+      provider: 'wasm',
+      megabytes: Math.round(balancedSpec.weights.bytes / (1024 * 1024)),
+      inputSize: balancedSpec.inputSize,
+      enabled: true,
+      recommended: !canRunQuality,
+    },
+    {
+      id: qualitySpec.id,
+      label: 'Quality · BiRefNet 512 (94 MB · WebGPU)',
+      shortLabel: 'BiRefNet 512',
+      tier: 'quality',
+      provider: 'webgpu',
+      megabytes: Math.round(qualitySpec.weights.bytes / (1024 * 1024)),
+      inputSize: qualitySpec.inputSize,
+      enabled: canRunQuality,
+      recommended: canRunQuality,
+      disabledReason: qualityDisabledReason,
+    },
+  ];
+}
+
+export function defaultMatteModelIdFor(env: MatteEnvironment): string {
+  const options = evaluateMatteModels(env);
+  return options.find((opt) => opt.recommended && opt.enabled)?.id ?? MATTE_MODEL_ID_LITE;
+}
+
+export function resolveSelectableMatteCandidate(
+  env: MatteEnvironment,
+  requestedId?: string | null,
+): MatteRuntimeCandidate {
+  const options = evaluateMatteModels(env);
+  if (requestedId) {
+    const matched = options.find((opt) => opt.id === requestedId && opt.enabled);
+    if (matched) return { id: matched.id, provider: matched.provider };
+  }
+  const fallback = options.find((opt) => opt.recommended && opt.enabled) ?? options[0];
+  return { id: fallback.id, provider: fallback.provider };
+}
 
 /** localStorage key for the UAT-only mobile override. */
 export const MATTE_MOBILE_MODEL_KEY = 'agpilot0007.matte.mobileModel';

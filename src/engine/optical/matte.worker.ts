@@ -223,8 +223,13 @@ async function initialize(
   modelUrl?: string,
   mobile?: boolean,
   mode?: MatteRuntimeMode,
+  requestedModelId?: string,
+  requestedProvider?: 'webgpu' | 'wasm',
 ): Promise<ReadyState> {
-  if (ready) return ready;
+  if (ready) {
+    if (!requestedModelId || ready.spec.id === requestedModelId) return ready;
+    await releaseReady();
+  }
   if (initPromise) return initPromise;
   initOrtUrl = ortUrl ?? initOrtUrl;
   initModelUrl = modelUrl ?? initModelUrl;
@@ -235,20 +240,33 @@ async function initialize(
     const timings: MatteStageTimings = { ...EMPTY_MATTE_TIMINGS };
     if (!initOrtUrl) throw new Error('onnxruntime-web URL was not provided');
 
-    // Probe the adapter only when the chain may build a WebGPU graph: the mobile
-    // default never asks for `navigator.gpu`, so a browser without WebGPU still
-    // gets a matte instead of "WebGPU unavailable".
-    const wantsQuality = !initMobile || initMode === 'quality';
-    const gpuAdapter = wantsQuality ? await adapter() : null;
-    const plan = planMatteRuntime({
-      mobile: initMobile === true,
-      hasShaderF16: gpuAdapter?.features.has('shader-f16') === true,
-      mode: initMode,
-    });
+    const wantsWebGpu = requestedProvider
+      ? requestedProvider === 'webgpu'
+      : requestedModelId
+        ? resolveMatteModel(requestedModelId).runtime.provider === 'webgpu'
+        : !initMobile || initMode === 'quality';
+    const gpuAdapter = wantsWebGpu ? await adapter() : null;
+
+    let candidates: { id: string; provider: 'webgpu' | 'wasm' }[];
+    let planReason: string;
+    if (requestedModelId) {
+      const explicitSpec = resolveMatteModel(requestedModelId);
+      const provider = requestedProvider ?? explicitSpec.runtime.provider;
+      candidates = [{ id: explicitSpec.id, provider }];
+      planReason = `Explicit user selection: ${explicitSpec.id} (${provider})`;
+    } else {
+      const plan = planMatteRuntime({
+        mobile: initMobile === true,
+        hasShaderF16: gpuAdapter?.features.has('shader-f16') === true,
+        mode: initMode,
+      });
+      candidates = plan.candidates;
+      planReason = plan.reason;
+    }
 
     const createSession = async (chosen: MatteModelSpec, provider: 'webgpu' | 'wasm'): Promise<OrtSessionLike> => {
       if (!ort) throw new Error('onnxruntime-web module is not loaded');
-      // The client supplies the default FP16 URL. Never reuse that URL with FP32 hash/size.
+      // The client supplies the default FP16 URL. Never reuse that URL with another spec's hash/size.
       const defaultUrl = initModelUrl ?? sameOriginWeightsUrl(resolveMatteModel());
       const url = chosen.id === resolveMatteModel().id
         ? defaultUrl
@@ -263,7 +281,7 @@ async function initialize(
 
     let ort: OrtModuleLike | null = null;
     const errors: string[] = [];
-    for (const candidate of plan.candidates) {
+    for (const candidate of candidates) {
       if (candidate.provider === 'webgpu' && !gpuAdapter) {
         errors.push(`${candidate.id} / webgpu: no WebGPU adapter in worker`);
         continue;
@@ -288,14 +306,10 @@ async function initialize(
         session = await createSession(spec, candidate.provider);
         const createMs = performance.now() - createStart;
         timings.sessionMs += createMs;
-        progress(id, { phase: 'warmup', ratio: 0.5 });
-        const warmupStart = performance.now();
-        const grid = spec.inputSize;
-        const black = new Uint8ClampedArray(grid * grid * 4);
-        for (let index = 3; index < black.length; index += 4) black[index] = 255;
-        await runMatte(ort, session, black, spec);
-        const warmupMs = performance.now() - warmupStart;
-        timings.warmupMs = warmupMs;
+        // Skip the redundant black-image warm-up inference so first click-to-alpha
+        // does not pay for two full graph executions back to back.
+        const warmupMs = 0;
+        timings.warmupMs = 0;
         timings.totalMs = performance.now() - started;
         console.info(
           '[Subject matte] session ready',
@@ -304,12 +318,12 @@ async function initialize(
             provider: candidate.provider,
             grid: spec.inputSize,
             createMs: Math.round(createMs),
-            warmupMs: Math.round(warmupMs),
+            warmupMs,
             cacheMs: Math.round(timings.cacheMs),
             downloadMs: Math.round(timings.downloadMs),
             verifyMs: Math.round(timings.verifyMs),
             moduleMs: Math.round(timings.moduleMs),
-            plan: plan.reason,
+            plan: planReason,
           }),
         );
         ready = { ort, session, spec, provider: candidate.provider, createMs, warmupMs, build: timings };
@@ -325,7 +339,7 @@ async function initialize(
         console.warn('[Subject matte] candidate failed:', errors[errors.length - 1]);
       }
     }
-    console.info('[Subject matte] no candidate built a session', JSON.stringify({ plan: plan.reason, errors }));
+    console.info('[Subject matte] no candidate built a session', JSON.stringify({ plan: planReason, errors }));
     throw new Error(errors.join(' | '));
   })();
   try {
@@ -336,9 +350,15 @@ async function initialize(
   }
 }
 
+let cachedSquareCanvas: OffscreenCanvas | null = null;
+let cachedSquareSize = 0;
+
 function squareRgba(bitmap: ImageBitmap, size: number): Uint8ClampedArray {
-  const canvas = new OffscreenCanvas(size, size);
-  const context = canvas.getContext('2d', { willReadFrequently: true });
+  if (!cachedSquareCanvas || cachedSquareSize !== size) {
+    cachedSquareCanvas = new OffscreenCanvas(size, size);
+    cachedSquareSize = size;
+  }
+  const context = cachedSquareCanvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('OffscreenCanvas 2D context unavailable');
   context.drawImage(bitmap, 0, 0, size, size);
   return context.getImageData(0, 0, size, size).data;
@@ -463,14 +483,24 @@ async function handleRun(
   mobile?: boolean,
   mode?: MatteRuntimeMode,
   releaseAfterRun = false,
+  requestedModelId?: string,
+  requestedProvider?: 'webgpu' | 'wasm',
 ): Promise<void> {
   running += 1;
   const timings: MatteStageTimings = { ...EMPTY_MATTE_TIMINGS };
   const handlerStart = performance.now();
   let sessionReused = false;
   try {
-    sessionReused = ready !== null;
-    const state = await initialize(id, ortUrl, modelUrl, mobile, mode);
+    sessionReused = ready !== null && (!requestedModelId || ready.spec.id === requestedModelId);
+    const state = await initialize(
+      id,
+      ortUrl,
+      modelUrl,
+      mobile,
+      mode,
+      requestedModelId,
+      requestedProvider,
+    );
     if (!sessionReused) {
       // First run of this worker: the build timings belong to this click.
       timings.cacheMs = state.build.cacheMs;
@@ -486,26 +516,29 @@ async function handleRun(
     timings.inferMs = performance.now() - inferStart;
 
     let lowAlpha = modelAlpha;
+    let lowGuide: Uint8ClampedArray | null = null;
     if (guide) {
+      // Compute the model-grid guide once and share it between cleanup and refinement.
+      lowGuide = squareRgba(guide.bitmap, size);
       // Veil / backdrop residue is removed on the model grid before upsampling
       // so the correction stays smooth (no per-pixel speckle at working size).
       progress(id, { phase: 'clean', ratio: 0.4 });
       const cleanStart = performance.now();
-      lowAlpha = cleanMatteAlpha(modelAlpha, squareRgba(guide.bitmap, size), size);
+      lowAlpha = cleanMatteAlpha(modelAlpha, lowGuide, size);
       timings.cleanMs = performance.now() - cleanStart;
     }
 
     let alpha = lowAlpha;
     let width = size;
     let height = size;
-    if (guide) {
+    if (guide && lowGuide) {
       progress(id, { phase: 'refine', ratio: 0.7 });
       const refineStart = performance.now();
       const refined = refineMatteAlpha({
         guide: nativeRgba(guide.bitmap, guide.width, guide.height),
         width: guide.width,
         height: guide.height,
-        lowGuide: squareRgba(guide.bitmap, size),
+        lowGuide,
         lowAlpha,
         lowSize: size,
       });
@@ -659,14 +692,24 @@ scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
       message.mobile,
       message.mode,
       message.releaseAfterRun === true,
+      message.modelId,
+      message.provider,
     );
     return;
   }
   if (message.type === 'init') {
-    // A prewarm build is also "using" the session path: a release must queue
+    // A prewarm/load build is also "using" the session path: a release must queue
     // behind it instead of clearing `ready` while the graph is being built.
     running += 1;
-    initialize(message.id, message.ortUrl, message.modelUrl, message.mobile, message.mode)
+    initialize(
+      message.id,
+      message.ortUrl,
+      message.modelUrl,
+      message.mobile,
+      message.mode,
+      message.modelId,
+      message.provider,
+    )
       .then((state) =>
         post({
           id: message.id,

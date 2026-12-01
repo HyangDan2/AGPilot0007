@@ -63,7 +63,7 @@ test.describe('mobile entry never loads the matte model', () => {
 
     await page.getByTestId('mobile-tools-open').click();
     await expect(page.getByTestId('mobile-tools-panel')).toBeVisible();
-    const status = page.getByTestId('matte-status').first();
+    const status = page.getByTestId('mobile-tools-panel').getByTestId('matte-status');
     await status.scrollIntoViewIfNeeded();
     await expect(status).toBeVisible();
 
@@ -71,7 +71,7 @@ test.describe('mobile entry never loads the matte model', () => {
     await page.waitForTimeout(2500);
 
     expect(requests.filter((url) => MODEL_REQUEST.test(url))).toEqual([]);
-    await expect(status).toHaveText('Loads on Auto subject');
+    await expect(status).toHaveText('Not loaded');
 
     const geometry = await imageGeometry(page);
     expect(geometry.previewWidth).toBeLessThanOrEqual(1024);

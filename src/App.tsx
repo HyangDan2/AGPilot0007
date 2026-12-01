@@ -24,7 +24,7 @@ import { MargarineModal } from './components/MargarineModal';
 import { Sliders, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 
 export const App: React.FC = () => {
-  const {leftCollapsed,rightCollapsed,toggleLeft,toggleRight}=useUIStore();
+  const {leftCollapsed,rightCollapsed,toggleLeft,toggleRight,swUpdatePending,applySwUpdate,setSwUpdatePending}=useUIStore();
   const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isTabletAdjustmentsOpen, setIsTabletAdjustmentsOpen] = useState(false);
@@ -34,6 +34,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     loadRecipes();
   }, [loadRecipes]);
+
+  useEffect(() => {
+    if (swUpdatePending && currentView === 'home' && !image && applySwUpdate) {
+      applySwUpdate();
+    }
+  }, [swUpdatePending, currentView, image, applySwUpdate]);
 
   useEffect(()=>{const media=window.matchMedia('(min-width: 1280px)');const change=()=>{if(media.matches)setIsTabletAdjustmentsOpen(false);};media.addEventListener('change',change);return()=>media.removeEventListener('change',change);},[]);
 
@@ -160,6 +166,31 @@ export const App: React.FC = () => {
       <CopyPasteHost />
       <ExifFilterHost />
       <RecommendHost />
+      {swUpdatePending && applySwUpdate && (
+        <div
+          role="status"
+          data-testid="sw-update-banner"
+          className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg border border-[color:var(--ui-border-2b3548)] bg-[var(--ui-bg-141822)]/95 px-3 py-2 text-xs text-[color:var(--ui-text-slate200)] shadow-xl backdrop-blur"
+        >
+          <span>New version ready</span>
+          <button
+            type="button"
+            data-testid="sw-update-reload"
+            onClick={() => applySwUpdate()}
+            className="rounded border border-[color:var(--ui-accent)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--ui-accent)] hover:bg-[color:var(--ui-accent)]/10"
+          >
+            Reload
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss update notice"
+            onClick={() => setSwUpdatePending(null)}
+            className="text-[color:var(--ui-text-slate400)] hover:text-[color:var(--ui-text-slate100)]"
+          >
+            ×
+          </button>
+        </div>
+      )}
       {/* Floating Light/Dark toggle (Navy & Lavender) */}
       <ThemeFab />
     </div>
