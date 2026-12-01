@@ -1,0 +1,115 @@
+{
+  "model": "dav2b_q4f16.onnx",
+  "fileBytes": 72484282,
+  "cases": [
+    {
+      "case": "case1_person_chair",
+      "medianMs": 8195.487414,
+      "allMs": [
+        8195.487414
+      ],
+      "outputDims": [
+        1,
+        392,
+        392
+      ],
+      "rssAfterInferMb": 752.55859375,
+      "hwmMb": 867.4140625,
+      "depthPng": "dav2b_q4f16__392__case1_person_chair.png",
+      "depthStats": {
+        "min": 0,
+        "max": 9.15625,
+        "mean": 2.8408902753342327,
+        "nan": 0
+      }
+    },
+    {
+      "case": "case2_person_hand_object",
+      "medianMs": 7109.268305,
+      "allMs": [
+        7109.268305
+      ],
+      "outputDims": [
+        1,
+        392,
+        392
+      ],
+      "rssAfterInferMb": 753.93359375,
+      "hwmMb": 867.4140625,
+      "depthPng": "dav2b_q4f16__392__case2_person_hand_object.png",
+      "depthStats": {
+        "min": 0,
+        "max": 15.234375,
+        "mean": 5.079743335475026,
+        "nan": 0
+      }
+    },
+    {
+      "case": "case3_portrait_foreground",
+      "medianMs": 7706.615807000002,
+      "allMs": [
+        7706.615807000002
+      ],
+      "outputDims": [
+        1,
+        392,
+        392
+      ],
+      "rssAfterInferMb": 754.18359375,
+      "hwmMb": 867.4140625,
+      "depthPng": "dav2b_q4f16__392__case3_portrait_foreground.png",
+      "depthStats": {
+        "min": 0,
+        "max": 10.828125,
+        "mean": 3.218955240625871,
+        "nan": 0
+      }
+    },
+    {
+      "case": "case4_multi_distance",
+      "medianMs": 7327.913875999999,
+      "allMs": [
+        7327.913875999999
+      ],
+      "outputDims": [
+        1,
+        392,
+        392
+      ],
+      "rssAfterInferMb": 754.30859375,
+      "hwmMb": 867.4140625,
+      "depthPng": "dav2b_q4f16__392__case4_multi_distance.png",
+      "depthStats": {
+        "min": 0,
+        "max": 12.765625,
+        "mean": 4.308507253730461,
+        "nan": 0
+      }
+    }
+  ],
+  "sessionMs": 1672.4948550000001,
+  "rssAfterBuildMb": 624.05078125,
+  "inputNames": [
+    "pixel_values"
+  ],
+  "outputNames": [
+    "predicted_depth"
+  ],
+  "inputDims": [
+    [
+      "batch_size",
+      3,
+      "height",
+      "width"
+    ]
+  ],
+  "outputDims": [
+    [
+      "floor(1.0*batch_size)",
+      "14*floor(height/14)",
+      "14*floor(width/14)"
+    ]
+  ],
+  "rssBaseMb": 147.73046875,
+  "inputSize": 392
+}

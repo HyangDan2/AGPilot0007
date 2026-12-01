@@ -10,7 +10,7 @@ import { createQ02RenderRegistry } from '../optical/modules';
 import { geometryOutputSize } from '../optical/geometry';
 import { renderTiled } from '../renderer/tiledExport';
 import { renderLensTiled, shouldTileLensExport } from '../optical/lensTiledExport';
-import { planLensBlur } from '../optical/lensBlur';
+import { planLensStage } from '../optical/lensPlan';
 import { isNeutralLensBlur, type LensBlurPlan } from '../contracts/lensBlur';
 import { budgetForDevice, detectDeviceCapabilities, estimateFrameBytes } from '../contracts/resourceBudget';
 
@@ -223,12 +223,13 @@ export async function prepareExportImage(
   // never persisted. A null plan keeps the unmodified pipeline output.
   let lensStage: LensBlurPlan | null = null;
   if (settings.lensBlur && !isNeutralLensBlur(settings.lensBlur)) {
-    lensStage = planLensBlur(
+    lensStage = planLensStage(
       { ...settings.lensBlur, quality: 'export' },
       { width: exportWidth, height: exportHeight },
       { maxTextureSize: maxTexSize },
       settings.alphaMatte ?? null,
-    );
+      { depth: settings.depthField ?? null },
+    ).plan;
   }
   const pipelineSettings = lensStage ? { ...settings, lensStage } : settings;
 

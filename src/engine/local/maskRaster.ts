@@ -97,6 +97,210 @@ function brushStrokeCoverage(
   return clamp01(coverage);
 }
 
+/**
+ * WO-HF-02 · WO-01 — stamped brush rasterizer.
+ *
+ * `brushStrokeCoverage` evaluates every stroke segment for every pixel, which is
+ * O(pixels x points): a 200-point stroke on the 512 grid measured 1.7 s, and two
+ * strokes (one add, one erase) 3.4 s on a desktop CPU. The matte correction
+ * composer runs this on the main thread after each stroke, so on a phone the
+ * tab froze for seconds per brush action — the "painting freeze" UAT symptom.
+ *
+ * This version stamps each segment inside its own pixel bounding box (expanded
+ * by the brush radius) and maxes the stamps into one per-stroke buffer, then
+ * unions that buffer over the stroke's bounding box. Cost is proportional to
+ * the painted area instead of pixels x points.
+ *
+ * The arithmetic per pixel is unchanged (same `1 - smoothstep(inner, radius, d)`
+ * and same `coverage + stamp - coverage * stamp` union order), so the coverage
+ * is bit-identical to `brushStrokeCoverage`; tests compare both.
+ *
+ * `offsetX`/`offsetY` place the region inside the full frame, so a tiled render
+ * evaluates the same global coverage as the full-frame raster.
+ */
+function rasterizeBrushCoverage(
+  mask: Extract<MaskData, { kind: 'brush' }>,
+  frameWidth: number,
+  frameHeight: number,
+  offsetX: number,
+  offsetY: number,
+  regionWidth: number,
+  regionHeight: number,
+): Float64Array {
+  // Accumulated in double precision, exactly like the reference loop (which keeps
+  // `coverage` in a local variable across strokes and rounds once on store).
+  const coverage = new Float64Array(regionWidth * regionHeight);
+  if (regionWidth <= 0 || regionHeight <= 0) return coverage;
+  const shortSide = Math.min(frameWidth, frameHeight);
+  if (shortSide <= 0) return coverage;
+  const scaleX = frameWidth / shortSide;
+  const scaleY = frameHeight / shortSide;
+
+  // Frame pixel index whose centre lands on a short-side coordinate (inverse of
+  // `toShortSide`: xs = (index + 0.5 - frameSize / 2) / shortSide).
+  const pixelRange = (min: number, max: number, frameExtent: number, offset: number, regionExtent: number) => {
+    // 1e-9 guard: a pixel whose centre sits exactly on `radius` must still be
+    // evaluated, so floating-point rounding cannot drop an edge column/row.
+    const first = Math.ceil((min - 1e-9) * shortSide + frameExtent / 2 - 0.5);
+    const last = Math.floor((max + 1e-9) * shortSide + frameExtent / 2 - 0.5);
+    return [Math.max(0, first - offset), Math.min(regionExtent - 1, last - offset)] as const;
+  };
+
+  for (const stroke of mask.strokes) {
+    const radius = stroke.radius;
+    if (radius <= 0) continue;
+    const inner = radius * stroke.hardness;
+    const flow = stroke.flow;
+    const xs = new Float64Array(stroke.points.length);
+    const ys = new Float64Array(stroke.points.length);
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (let index = 0; index < stroke.points.length; index++) {
+      const point = stroke.points[index];
+      const x = (point.x - 0.5) * scaleX;
+      const y = (point.y - 0.5) * scaleY;
+      xs[index] = x;
+      ys[index] = y;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    if (xs.length === 0) continue;
+
+    const [rx0, rx1] = pixelRange(minX - radius, maxX + radius, frameWidth, offsetX, regionWidth);
+    const [ry0, ry1] = pixelRange(minY - radius, maxY + radius, frameHeight, offsetY, regionHeight);
+    if (rx0 > rx1 || ry0 > ry1) continue;
+    const stampWidth = rx1 - rx0 + 1;
+    const stampHeight = ry1 - ry0 + 1;
+    // Double precision: the per-pixel max stays in the same numeric type the
+    // reference loop accumulates in, so coverage does not drift by float32 ulps.
+    const stamp = new Float64Array(stampWidth * stampHeight);
+
+    // A pixel further than `radius` from a segment is exactly 0, so skipping it
+    // cannot change the per-stroke max. A pixel already at 1 (inside the hard
+    // core of an earlier segment) cannot be raised either.
+    const stampSegment = (ax: number, ay: number, bx: number, by: number, pointOnly: boolean) => {
+      const segMinX = pointOnly ? ax : Math.min(ax, bx);
+      const segMaxX = pointOnly ? ax : Math.max(ax, bx);
+      const segMinY = pointOnly ? ay : Math.min(ay, by);
+      const segMaxY = pointOnly ? ay : Math.max(ay, by);
+      const [sx0, sx1] = pixelRange(segMinX - radius, segMaxX + radius, frameWidth, offsetX, regionWidth);
+      const [sy0, sy1] = pixelRange(segMinY - radius, segMaxY + radius, frameHeight, offsetY, regionHeight);
+      if (sx0 > sx1 || sy0 > sy1) return;
+      const dx = bx - ax;
+      const dy = by - ay;
+      const lengthSquared = dx * dx + dy * dy;
+      for (let py = sy0; py <= sy1; py++) {
+        // Same expression as `toShortSide` (normalized coordinate first), so the
+        // per-pixel value is bit-identical to `brushStrokeCoverage`.
+        const y = ((offsetY + py + 0.5) / frameHeight - 0.5) * scaleY;
+        const row = (py - ry0) * stampWidth;
+        for (let px = sx0; px <= sx1; px++) {
+          const slot = row + (px - rx0);
+          if (stamp[slot] >= 1) continue;
+          const x = ((offsetX + px + 0.5) / frameWidth - 0.5) * scaleX;
+          let distance: number;
+          if (pointOnly) {
+            distance = Math.hypot(x - ax, y - ay);
+          } else {
+            const t =
+              lengthSquared <= EPSILON
+                ? 0
+                : clamp01(((x - ax) * dx + (y - ay) * dy) / lengthSquared);
+            distance = Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+          }
+          const value = 1 - smoothstep(inner, radius, distance);
+          if (value > stamp[slot]) stamp[slot] = value;
+        }
+      }
+    };
+
+    if (xs.length === 1) {
+      stampSegment(xs[0], ys[0], xs[0], ys[0], true);
+    } else {
+      for (let index = 1; index < xs.length; index++) {
+        stampSegment(xs[index - 1], ys[index - 1], xs[index], ys[index], false);
+      }
+    }
+
+    for (let py = ry0; py <= ry1; py++) {
+      const row = (py - ry0) * stampWidth;
+      const targetRow = py * regionWidth;
+      for (let px = rx0; px <= rx1; px++) {
+        const value = stamp[row + (px - rx0)];
+        if (value <= 0) continue;
+        const stampValue = value * flow;
+        const slot = targetRow + px;
+        const base = coverage[slot];
+        coverage[slot] = base + stampValue - base * stampValue;
+      }
+    }
+  }
+  return coverage;
+}
+
+/**
+ * Brush coverage at the requested region, honouring the mask's `inverted` flag.
+ * Opacity is not applied here: the stack composer multiplies it, exactly as it
+ * does for the per-pixel rasterizer.
+ */
+function rasterizeBrushMask(
+  mask: Extract<MaskData, { kind: 'brush' }>,
+  frameWidth: number,
+  frameHeight: number,
+  offsetX: number,
+  offsetY: number,
+  regionWidth: number,
+  regionHeight: number,
+): Float32Array {
+  const accumulated = rasterizeBrushCoverage(
+    mask,
+    frameWidth,
+    frameHeight,
+    offsetX,
+    offsetY,
+    regionWidth,
+    regionHeight,
+  );
+  // Store to float32 exactly once, like the per-pixel rasterizer does.
+  const coverage = new Float32Array(accumulated.length);
+  if (mask.inverted) {
+    for (let index = 0; index < accumulated.length; index++) {
+      coverage[index] = clamp01(1 - accumulated[index]);
+    }
+  } else {
+    coverage.set(accumulated);
+  }
+  return coverage;
+}
+
+/** Blend one mask's coverage into the stack result (same rules as the per-pixel path). */
+function blendCoverage(
+  result: Float32Array,
+  coverage: Float32Array,
+  blend: MaskBlend,
+  opacity: number,
+): void {
+  const length = Math.min(result.length, coverage.length);
+  for (let index = 0; index < length; index++) {
+    const value = coverage[index] * opacity;
+    const base = result[index];
+    switch (blend) {
+      case 'subtract':
+        result[index] = base * (1 - value);
+        break;
+      case 'intersect':
+        result[index] = base * value;
+        break;
+      default:
+        result[index] = base + value - base * value;
+    }
+  }
+}
+
 function linearCoverage(
   mask: Extract<MaskData, { kind: 'linear' }>,
   x: number,
@@ -242,6 +446,10 @@ export function rasterizeMask(
   height: number,
   pixels?: CorrectedPixels,
 ): Float32Array {
+  if (mask.kind === 'brush') {
+    // Stamped path (WO-HF-02 · WO-01); bit-identical to the per-pixel loop below.
+    return rasterizeBrushMask(mask, width, height, 0, 0, width, height);
+  }
   const coverage = new Float32Array(width * height);
   for (let y = 0; y < height; y++) {
     const ny = (y + 0.5) / height;
@@ -264,22 +472,12 @@ export function composeMaskStack(
   const result = new Float32Array(width * height);
   for (const mask of masks) {
     if (!mask.enabled) continue;
-    const coverage = rasterizeMask(mask, width, height, pixels);
     const opacity = clamp01(mask.opacity);
-    for (let index = 0; index < coverage.length; index++) {
-      const value = coverage[index] * opacity;
-      const base = result[index];
-      switch (mask.blend) {
-        case 'subtract':
-          result[index] = base * (1 - value);
-          break;
-        case 'intersect':
-          result[index] = base * value;
-          break;
-        default:
-          result[index] = base + value - base * value;
-      }
-    }
+    const coverage =
+      mask.kind === 'brush'
+        ? rasterizeBrushMask(mask, width, height, 0, 0, width, height)
+        : rasterizeMask(mask, width, height, pixels);
+    blendCoverage(result, coverage, mask.blend, opacity);
   }
   return result;
 }
@@ -315,6 +513,21 @@ export function composeMaskStackRegion(
       throw new Error('Regional mask composition supports geometric masks only');
     }
     const opacity = clamp01(mask.opacity);
+    if (mask.kind === 'brush') {
+      // Stamped path: same global coverage as the full-frame raster, restricted
+      // to this tile.
+      const coverage = rasterizeBrushMask(
+        mask,
+        frameWidth,
+        frameHeight,
+        region.x,
+        region.y,
+        region.width,
+        region.height,
+      );
+      blendCoverage(result, coverage, mask.blend, opacity);
+      continue;
+    }
     for (let y = 0; y < region.height; y++) {
       const ny = (region.y + y + 0.5) / frameHeight;
       for (let x = 0; x < region.width; x++) {

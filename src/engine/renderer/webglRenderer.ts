@@ -51,8 +51,9 @@ const LENS_UNIFORM_NAMES = [
   'u_q02_lens_scene', 'u_q02_lens_psf', 'u_q02_lens_depth', 'u_q02_lens_taps',
   'u_q02_lens_use_depth', 'u_q02_lens_aspect', 'u_q02_lens_focus_plane',
   'u_q02_lens_focus_range', 'u_q02_lens_falloff', 'u_q02_lens_max_coc',
-  'u_q02_lens_guard', 'u_q02_lens_highlight_boost',
+  'u_q02_lens_guard', 'u_q02_lens_highlight_boost', 'u_q02_lens_alpha_guard',
   'u_q02_lens_plate', 'u_q02_lens_alpha', 'u_q02_lens_alpha_rect', 'u_q02_lens_alpha_mode',
+  'u_q02_lens_alpha_composite', 'u_q02_lens_plate_mode',
 ];
 
 const PLATE_UNIFORM_NAMES = [
@@ -620,7 +621,7 @@ export class WebGL2FilmRenderer {
     if (activeLens) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       try {
-        if (activeLens.alphaMode) this.applyBackgroundPlate(gl, activeLens);
+        if (activeLens.alphaMode && activeLens.plateMode !== false) this.applyBackgroundPlate(gl, activeLens);
         this.applyLensPass(gl, activeLens);
       } catch (error) {
         // Any lens failure (shader, float texture, OOM): drop the stage and
@@ -929,6 +930,9 @@ export class WebGL2FilmRenderer {
     gl.uniform1f(u.u_q02_lens_max_coc, plan.maxCocShortSide);
     gl.uniform4f(u.u_q02_lens_guard, plan.guardBand, plan.depth ? plan.guardStrength : 0, 0, 0);
     gl.uniform1f(u.u_q02_lens_highlight_boost, plan.highlightBoost);
+    // WO-HF-02 · WO-03: alpha tap rejection at the subject boundary (hybrid
+    // depth mode only; the subject path keeps 0 so its output is unchanged).
+    if (u.u_q02_lens_alpha_guard) gl.uniform1f(u.u_q02_lens_alpha_guard, plan.alphaGuard ?? 0);
 
     // WO-HF-01.3: alpha mode gathers the background plate and composites by
     // the matte; the frame rect maps this crop's uv into the frame-space matte.
@@ -946,6 +950,13 @@ export class WebGL2FilmRenderer {
       const alphaRect = plan.alphaRect ?? [0, 0, 1, 1];
       gl.uniform4f(u.u_q02_lens_alpha_rect, alphaRect[0], alphaRect[1], alphaRect[2], alphaRect[3]);
       gl.uniform1i(u.u_q02_lens_alpha_mode, 1);
+      // Depth mode: matte separates colour from the bokeh, CoC sets sharpness.
+      if (u.u_q02_lens_alpha_composite) {
+        gl.uniform1i(u.u_q02_lens_alpha_composite, plan.alphaComposite === false ? 0 : 1);
+      }
+      if (u.u_q02_lens_plate_mode) {
+        gl.uniform1i(u.u_q02_lens_plate_mode, plan.plateMode === false ? 0 : 1);
+      }
     } else {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, this.lensFallbackDepth);
@@ -955,6 +966,8 @@ export class WebGL2FilmRenderer {
       gl.uniform1i(u.u_q02_lens_alpha, 4);
       gl.uniform4f(u.u_q02_lens_alpha_rect, 0, 0, 1, 1);
       gl.uniform1i(u.u_q02_lens_alpha_mode, 0);
+      if (u.u_q02_lens_alpha_composite) gl.uniform1i(u.u_q02_lens_alpha_composite, 1);
+      if (u.u_q02_lens_plate_mode) gl.uniform1i(u.u_q02_lens_plate_mode, 1);
     }
 
     gl.bindVertexArray(this.vao);

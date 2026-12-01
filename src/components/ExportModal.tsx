@@ -2,6 +2,7 @@ import { getMargarinePreset } from '../presets/margarine';
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../stores/editorStore';
 import { useMaskUiStore } from '../stores/maskUiStore';
+import { useDepthUiStore } from '../stores/depthUiStore';
 import { prepareExportImage, triggerSafeDownload } from '../engine/export/imageExporter';
 import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/develop';
 import { loadCubeLut } from '../engine/color/lutLoader';
@@ -134,7 +135,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
         exportImage,
         lut,
         composeDevelop(
-          { adjustments, camera, filmId: activeFilmId, curves, colorMixer, sharpening, geometry, optical: optical ?? undefined, localAdjustments, lensBlur, alphaMatte: useMaskUiStore.getState().matteAlpha ? { width: useMaskUiStore.getState().matteWidth, height: useMaskUiStore.getState().matteHeight, data: useMaskUiStore.getState().matteAlpha! } : null },
+          { adjustments, camera, filmId: activeFilmId, curves, colorMixer, sharpening, geometry, optical: optical ?? undefined, localAdjustments, lensBlur, alphaMatte: useMaskUiStore.getState().matteAlpha ? { width: useMaskUiStore.getState().matteWidth, height: useMaskUiStore.getState().matteHeight, data: useMaskUiStore.getState().matteAlpha! } : null, depthField: useDepthUiStore.getState().field },
           rawDevelopStateFromInfo(rawDevelop),
           { developBaked: true },
         ),

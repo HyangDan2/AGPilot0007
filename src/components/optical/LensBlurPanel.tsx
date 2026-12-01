@@ -10,8 +10,16 @@ import {
   writeMatteResult,
 } from '../../engine/optical/matteResultCache';
 import { planMatteRuntime, matteRuntimeModeOverride } from '../../engine/optical/matteRuntimePolicy';
-import { composeMatteAlpha, softEdgeRatio, strokeCoverage } from '../../engine/optical/subjectMatte';
+import { installMatteSessionRelease } from '../../engine/optical/matteLifecycle';
+import { softEdgeRatio } from '../../engine/optical/subjectMatte';
 import { isMobileDevice, shouldPrewarmMatte } from '../../engine/platform/deviceProfile';
+import { getDepthRunner, DepthRunError } from '../../engine/optical/depthClient';
+import { getModelResidency } from '../../engine/optical/modelResidency';
+import { dropDepthResults, readDepthResult, writeDepthResult } from '../../engine/optical/depthResultCache';
+import { depthModelMegabytes, depthModelIdForTier, depthQualityTierOf } from '../../engine/optical/depthModels';
+import { selectFocusPlane } from '../../engine/optical/hybridOptics';
+import { useDepthUiStore } from '../../stores/depthUiStore';
+import type { DepthWorkerProgress } from '../../engine/optical/depthProtocol';
 import { MatteInspector } from './MatteInspector';
 
 export interface LensBlurPanelProps {
@@ -162,9 +170,42 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const mobile = useMemo(() => isMobileDevice(), []);
   const prewarmStarted = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
-  // Low-res alpha the displayed composition was last refined from (auto base or
-  // composed stroke result); dedupes the effect when nothing changed.
+  // Composition state the displayed alpha was last refined from: the model base
+  // and how many strokes were in the stack. Together they dedupe the effect
+  // when nothing changed — including the case where the last stroke was removed,
+  // which must re-refine so the brush result stops being displayed.
   const compositionBaseRef = useRef<Uint8Array | null>(null);
+  const compositionStrokesRef = useRef(0);
+
+  // WO-HF-02 · WO-03/04 — depth map state and the residency registration that
+  // lets the depth runner release this runner's session (and vice versa).
+  const depthField = useDepthUiStore((store) => store.field);
+  const depthStatus = useDepthUiStore((store) => store.status);
+  const depthProgress = useDepthUiStore((store) => store.progress);
+  const depthPhase = useDepthUiStore((store) => store.phase);
+  const depthFailure = useDepthUiStore((store) => store.failure);
+  const depthError = useDepthUiStore((store) => store.error);
+  const depthTimings = useDepthUiStore((store) => store.timings);
+  const depthModelInfo = useDepthUiStore((store) => store.model);
+  const depthVersion = useDepthUiStore((store) => store.version);
+  const depthQuality = useDepthUiStore((store) => store.quality);
+  const setDepthQuality = useDepthUiStore((store) => store.setQuality);
+  const activateDepthPhoto = useDepthUiStore((store) => store.activateDepthPhoto);
+  const beginDepth = useDepthUiStore((store) => store.beginDepth);
+  const setDepthProgress = useDepthUiStore((store) => store.setDepthProgress);
+  const setDepthPhase = useDepthUiStore((store) => store.setDepthPhase);
+  const setDepthRunning = useDepthUiStore((store) => store.setDepthRunning);
+  const setDepthField = useDepthUiStore((store) => store.setDepthField);
+  const setDepthFailure = useDepthUiStore((store) => store.setDepthFailure);
+  const clearDepthState = useDepthUiStore((store) => store.clearDepth);
+
+  useEffect(() => {
+    const runner = getSubjectMatteRunner();
+    return getModelResidency().register('matte', {
+      release: () => runner.releaseSession('residency'),
+      holds: () => runner.hasSession,
+    });
+  }, []);
 
   useEffect(() => {
     const node = panelRef.current;
@@ -257,12 +298,25 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const photoKey = image?.workspaceKey ?? image?.sourceUrl ?? null;
   useEffect(() => {
     activateMattePhoto(photoKey);
+    // WO-HF-02 · WO-03: the depth map belongs to one photo as well.
+    activateDepthPhoto(photoKey);
     setMatteTimings(null, null);
     compositionBaseRef.current = null;
+    compositionStrokesRef.current = 0;
     // P0.1: a photo switch is a natural release point — the next press rebuilds
     // one session instead of holding the previous photo's arenas next to it.
     if (mobile) void getSubjectMatteRunner().releaseSession('photo-change');
-  }, [photoKey, activateMattePhoto, mobile, setMatteTimings]);
+    // The depth session is heavier than its cache is useful: drop it on a photo
+    // switch for every device class.
+    void getDepthRunner().releaseSession('photo-change');
+  }, [photoKey, activateMattePhoto, activateDepthPhoto, mobile, setMatteTimings]);
+
+  // WO-HF-02 · WO-01: a backgrounded/navigated-away phone tab releases the
+  // session instead of carrying it into the next visit (see matteLifecycle.ts).
+  useEffect(
+    () => installMatteSessionRelease(getSubjectMatteRunner(), { mobile }),
+    [mobile],
+  );
 
   const softRatio = useMemo(
     () => (matteAlpha ? softEdgeRatio(matteAlpha) : 0),
@@ -352,8 +406,11 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
       // decode: the model squashes to its grid anyway, and createImageBitmap on
       // a 48 MP element is another allocation iOS cannot afford next to the model.
       const source = mobile ? image.previewCanvas : image.originalElement;
-      runner
-        .segment(source, onProgress, image.previewCanvas)
+      // WO-HF-02 · WO-04: a depth session must not stay resident while the
+      // matte graph is built (sequential execution, previous model released).
+      getModelResidency()
+        .claim('matte')
+        .then(() => runner.segment(source, onProgress, image.previewCanvas))
         .then((result) => {
           setMatteAlpha(result.alpha, {
             width: result.width,
@@ -414,20 +471,33 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
 
   useEffect(() => {
     if (!matteLowAlpha || !image) return;
-    // Strokes are normalized; rasterize them on the grid the model alpha uses.
-    const gridSize = Math.round(Math.sqrt(matteLowAlpha.length)) || undefined;
-    const add = strokeCoverage(matteAdd, gridSize);
-    const erase = strokeCoverage(matteErase, gridSize);
-    if (!add && !erase && compositionBaseRef.current === matteLowAlpha) return;
+    const strokeCount =
+      (matteAdd?.reduce((total, mask) => total + (mask.kind === 'brush' ? mask.strokes.length : 0), 0) ?? 0) +
+      (matteErase?.reduce((total, mask) => total + (mask.kind === 'brush' ? mask.strokes.length : 0), 0) ?? 0);
+    if (
+      strokeCount === 0 &&
+      compositionBaseRef.current === matteLowAlpha &&
+      compositionStrokesRef.current === 0
+    ) {
+      return;
+    }
     let cancelled = false;
     // Debounce: a stroke commits per pointer frame; refine once it settles.
     const timer = window.setTimeout(() => {
-      const low = composeMatteAlpha(matteLowAlpha, add, erase);
+      // Composition (stroke rasterization) and the edge-aware upsample both run
+      // in the worker: a brush action no longer blocks the UI thread — the 512
+      // grid cost 1.7 s per 200-point stroke on the main thread.
       getSubjectMatteRunner()
-        .refine(low, image.previewCanvas)
+        .refineMatte({
+          baseAlpha: matteLowAlpha,
+          add: matteAdd,
+          erase: matteErase,
+          guide: image.previewCanvas,
+        })
         .then((result) => {
           if (cancelled) return;
-          compositionBaseRef.current = low;
+          compositionBaseRef.current = matteLowAlpha;
+          compositionStrokesRef.current = strokeCount;
           setMatteAlpha(result.alpha, { width: result.width, height: result.height, lowAlpha: matteLowAlpha });
         })
         .catch((error: unknown) => {
@@ -440,6 +510,109 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
       window.clearTimeout(timer);
     };
   }, [matteAdd, matteErase, matteLowAlpha, image, setMatteAlpha, setMatteFailure]);
+
+  // WO-HF-02 · WO-03 — depth map: inference is per photo and explicit; the
+  // planner never re-runs the model for an aperture/bokeh change (WO-04).
+  const depthBusy = depthStatus === 'loading' || depthStatus === 'running';
+  const depthTierOfField = depthModelInfo ? depthQualityTierOf(depthModelInfo.id) : null;
+
+  const runDepth = useCallback(() => {
+    if (!image || disabled || depthBusy) return;
+    const runner = getDepthRunner({ mobile, quality: depthQuality });
+    const key = image.workspaceKey ?? image.sourceUrl ?? null;
+    const modelId = depthModelIdForTier(depthQuality);
+    const grid = runner.gridSize;
+    const cached = readDepthResult(key, modelId, grid);
+    if (cached) {
+      setDepthField(cached.field, {
+        modelId: cached.modelId,
+        grid: cached.grid,
+        inferMs: cached.inferMs,
+        timings: null,
+      });
+      return;
+    }
+    beginDepth();
+    let phaseShown = false;
+    const onProgress = (progress: DepthWorkerProgress) => {
+      setDepthPhase(progress.phase);
+      if (progress.total) {
+        const ratio = progress.ratio ?? Math.min(1, (progress.loaded ?? 0) / progress.total);
+        setDepthProgress(ratio, { loaded: progress.loaded ?? 0, total: progress.total });
+      }
+      if (!phaseShown && (progress.phase === 'create' || progress.phase === 'warmup' || progress.phase === 'infer')) {
+        phaseShown = true;
+        setDepthRunning();
+      }
+    };
+    const source = mobile ? image.previewCanvas : image.originalElement;
+    const start = async () => {
+      // A tier switch needs a fresh session: the worker keeps the one it built.
+      if (runner.hasSession && depthTierOfField && depthTierOfField !== depthQuality) {
+        await runner.releaseSession('manual');
+      }
+      return runner.run(source, { quality: depthQuality, onProgress });
+    };
+    void start()
+      .then((result) => {
+        setDepthField(result.field, {
+          modelId: result.modelId,
+          grid: result.inputSize,
+          inferMs: result.inferMs,
+          timings: result.timings,
+        });
+        writeDepthResult(key, result.modelId, result.inputSize, result.field, result.inferMs);
+      })
+      .catch((error: unknown) => {
+        const code = error instanceof DepthRunError ? error.code : 'runtime';
+        setDepthFailure(code, (error as Error)?.message ?? String(error));
+      });
+  }, [
+    image,
+    disabled,
+    depthBusy,
+    mobile,
+    depthQuality,
+    depthTierOfField,
+    beginDepth,
+    setDepthPhase,
+    setDepthProgress,
+    setDepthRunning,
+    setDepthField,
+    setDepthFailure,
+  ]);
+
+  const clearDepth = useCallback(() => {
+    if (disabled) return;
+    clearDepthState();
+    dropDepthResults(photoKey);
+    void getDepthRunner().releaseSession('clear');
+    onCommitStart?.();
+    onChange({ depthFocus: null, depthFocusRange: null });
+    onCommitEnd?.();
+  }, [disabled, clearDepthState, photoKey, onCommitStart, onChange, onCommitEnd]);
+
+  // Focus plane the engine would use for the live photo (subject median depth).
+  const autoFocus = useMemo(() => {
+    if (!depthField) return null;
+    const alpha = matteAlpha ? { width: matteWidth, height: matteHeight, data: matteAlpha } : null;
+    return selectFocusPlane(depthField, alpha);
+  }, [depthField, depthVersion, matteAlpha, matteWidth, matteHeight]);
+
+  const depthFailureText = (() => {
+    switch (depthFailure) {
+      case 'network':
+        return 'Depth model download failed. Check the connection and retry.';
+      case 'integrity':
+        return 'Depth model checksum mismatch; the download was rejected. Retry.';
+      case 'unsupported':
+        return 'Depth inference failed. The subject blur is used instead.';
+      case 'runtime':
+        return 'Depth analysis failed. The subject blur is used instead.';
+      default:
+        return null;
+    }
+  })();
 
   const matteFailureText = (() => {
     if (gpuState === 'unavailable' && !mobile) return 'WebGPU adapter unavailable. Use Chrome/Edge with hardware acceleration and HTTPS or localhost.';
@@ -509,6 +682,37 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const matteRunDisabled = disabled || !image || matteBusy || (!mobile && gpuState !== 'ready');
 
   const blurAmount = state.blurAmount ?? 1;
+  const blurMode = state.blurMode ?? 'subject';
+
+  const depthStatusText = (() => {
+    const ratio = depthProgress != null ? ` ${Math.round(depthProgress * 100)}%` : '';
+    if (depthStatus === 'loading') {
+      switch (depthPhase) {
+        case 'cache':
+          return 'Checking cached model…';
+        case 'module':
+          return 'Loading runtime…';
+        case 'download':
+          return `Downloading depth model${ratio}`;
+        case 'verify':
+          return `Verifying depth model${ratio}`;
+        case 'create':
+          return 'Preparing depth session…';
+        case 'warmup':
+          return 'Warming up depth model…';
+        default:
+          return 'Loading depth model…';
+      }
+    }
+    if (depthStatus === 'running') {
+      return depthPhase === 'normalize' ? 'Normalizing depth…' : 'Estimating depth…';
+    }
+    if (depthStatus === 'ready' && depthModelInfo) {
+      return `Ready · ${depthModelInfo.grid} grid${depthModelInfo.inferMs > 0 ? ` · ${(depthModelInfo.inferMs / 1000).toFixed(2)} s` : ''}`;
+    }
+    if (depthStatus === 'error') return 'Failed';
+    return 'Not analyzed';
+  })();
   const paintActive = storePainting;
 
   const patch = (extra: Partial<LensBlurState>) => {
@@ -550,6 +754,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     clearMatte();
     setMatteTimings(null, null);
     compositionBaseRef.current = null;
+    compositionStrokesRef.current = 0;
     dropMatteResults(photoKey);
     if (mobile) void getSubjectMatteRunner().releaseSession('clear');
     committed({ matteAdd: null, matteErase: null });
@@ -587,6 +792,175 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
         <p className="pl-24 text-[11px] leading-snug text-[color:var(--ui-text-8a94a6)]" data-testid="lens-blur-hint">
           Generate a subject matte to blur the background. Lens blur stays off while no matte exists.
         </p>
+      )}
+
+      {/* WO-HF-02 · WO-05: blur mode. Subject = shipped matte defocus;
+          Depth = hybrid optical engine (relative depth + matte). */}
+      <div className={rowClass}>
+        <span className={labelClass}>Blur mode</span>
+        <div className="flex flex-1 items-center gap-1">
+          <button
+            type="button"
+            data-testid="lens-blur-mode-subject"
+            aria-pressed={blurMode === 'subject'}
+            disabled={disabled}
+            onClick={() => {
+              if (blurMode === 'subject') return;
+              committed({ blurMode: 'subject' });
+              // WO-04: leaving depth mode hands the depth session back.
+              void getDepthRunner().releaseSession('mode');
+            }}
+            className={`${chipClass} ${blurMode === 'subject' ? activeChip : idleChip}`}
+            title="Blur everything outside the subject matte (shipped behaviour)"
+          >
+            Subject
+          </button>
+          <button
+            type="button"
+            data-testid="lens-blur-mode-depth"
+            aria-pressed={blurMode === 'depth'}
+            disabled={disabled}
+            onClick={() => committed({ blurMode: 'depth' })}
+            className={`${chipClass} ${blurMode === 'depth' ? activeChip : idleChip}`}
+            title="Optical depth of field: the matte picks the focus plane, the depth map sets each pixel's defocus"
+          >
+            Depth
+          </button>
+        </div>
+      </div>
+
+      {blurMode === 'depth' && (
+        <div className="flex flex-col gap-2 rounded border border-[color:var(--ui-border-1e2430)] p-2" data-testid="depth-section">
+          <div className={rowClass}>
+            <span className="text-[11px] text-[color:var(--ui-text-8a94a6)]">Depth map</span>
+            <span
+              className="min-w-0 flex-1 truncate text-right text-[11px] tabular-nums text-[color:var(--ui-text-c8cfda)]"
+              data-testid="depth-status"
+            >
+              {depthStatusText}
+            </span>
+          </div>
+          <div className={rowClass}>
+            <button
+              type="button"
+              data-testid={depthField ? 'depth-regenerate' : 'depth-analyze'}
+              disabled={disabled || !image || depthBusy}
+              onClick={runDepth}
+              className={`${chipClass} ${depthField ? 'border-[color:var(--ui-border-1e2430)]' : 'border-[color:var(--ui-accent)]'} text-[color:var(--ui-text-c8cfda)] hover:border-[color:var(--ui-accent)]`}
+              title="Estimate the relative depth map for this photo (one inference, cached)"
+            >
+              {depthField ? 'Re-analyze depth' : 'Analyze depth'}
+            </button>
+            {depthField && (
+              <button
+                type="button"
+                data-testid="depth-clear"
+                disabled={disabled || depthBusy}
+                onClick={clearDepth}
+                className={`${chipClass} ${idleChip}`}
+              >
+                Clear depth
+              </button>
+            )}
+            <span className="flex-1" />
+            {depthField && depthTimings && (
+              <span className="text-[11px] tabular-nums text-[color:var(--ui-text-8a94a6)]" data-testid="depth-timing">
+                {(depthTimings.inferMs / 1000).toFixed(2)} s infer
+              </span>
+            )}
+          </div>
+          {!depthField && !depthBusy && (
+            <p className="text-[10px] leading-snug text-[color:var(--ui-text-8a94a6)]" data-testid="depth-hint">
+              {`First use downloads Depth Anything V2 Small (~${depthModelMegabytes()} MiB, quality tier ~49 MiB) and caches it on this device. Until then the subject blur is shown.`}
+            </p>
+          )}
+          <div className={rowClass}>
+            <span className={labelClass}>Quality</span>
+            <select
+              data-testid="depth-quality"
+              className="flex-1 rounded border border-[color:var(--ui-border-1e2430)] bg-[var(--ui-bg-11141a)] px-2 py-1 text-[11px] text-[color:var(--ui-text-c8cfda)]"
+              value={depthQuality}
+              disabled={disabled || depthBusy}
+              onChange={(event) => setDepthQuality(event.target.value === 'quality' ? 'quality' : 'default')}
+            >
+              <option value="default">Standard (q4f16, ~19 MiB)</option>
+              <option value="quality">Quality (fp16, ~50 MiB)</option>
+            </select>
+          </div>
+          {depthBusy && (
+            <div className="h-1 w-full overflow-hidden rounded bg-[var(--ui-bg-11141a)]" data-testid="depth-progress">
+              <div
+                className="h-full bg-[var(--ui-accent)] transition-[width] duration-150"
+                style={{ width: `${Math.round((depthProgress ?? 0) * 100)}%` }}
+              />
+            </div>
+          )}
+          {depthFailureText && (
+            <span
+              className="text-[11px] text-[color:var(--ui-text-red-400,#f87171)]"
+              data-testid="depth-error"
+              title={depthError ?? undefined}
+            >
+              {depthFailureText}
+            </span>
+          )}
+          {depthField && (
+            <>
+              <div className={rowClass}>
+                <span className={labelClass}>Focus point</span>
+                <input
+                  type="range"
+                  data-testid="depth-focus"
+                  className={rangeClass}
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={state.depthFocus ?? autoFocus?.depth ?? 0.5}
+                  disabled={disabled || !depthField}
+                  {...commit}
+                  onChange={(event) => patch({ depthFocus: Number(event.target.value) })}
+                />
+                <span className={valueClass} data-testid="depth-focus-value">
+                  {state.depthFocus == null ? 'Auto' : percent(state.depthFocus)}
+                </span>
+              </div>
+              <div className={rowClass}>
+                <span className={labelClass}>Focus range</span>
+                <input
+                  type="range"
+                  data-testid="depth-focus-range"
+                  className={rangeClass}
+                  min={0.04}
+                  max={0.6}
+                  step={0.01}
+                  value={state.depthFocusRange ?? autoFocus?.range ?? 0.12}
+                  disabled={disabled || !depthField}
+                  {...commit}
+                  onChange={(event) => patch({ depthFocusRange: Number(event.target.value) })}
+                />
+                <span className={valueClass} data-testid="depth-focus-range-value">
+                  {state.depthFocusRange == null ? 'Auto' : percent(state.depthFocusRange)}
+                </span>
+              </div>
+              <div className={rowClass}>
+                <span className="flex-1 text-[10px] leading-snug text-[color:var(--ui-text-8a94a6)]" data-testid="depth-focus-source">
+                  {state.depthFocus == null && autoFocus
+                    ? `Focused on the subject (depth ${autoFocus.depth.toFixed(2)}, band ${autoFocus.range.toFixed(2)})`
+                    : 'Manual focus point'}
+                </span>
+                <button
+                  type="button"
+                  data-testid="depth-focus-auto"
+                  disabled={disabled || (state.depthFocus == null && state.depthFocusRange == null)}
+                  onClick={() => committed({ depthFocus: null, depthFocusRange: null })}
+                  className={`${chipClass} ${idleChip}`}
+                >
+                  Subject
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       )}
 
       <div className="flex flex-col gap-2 rounded border border-[color:var(--ui-border-1e2430)] p-2" data-testid="matte-section">

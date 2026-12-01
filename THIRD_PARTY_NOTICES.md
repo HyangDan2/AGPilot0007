@@ -657,7 +657,19 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 * **Privacy**: user pixels are processed only in a browser module worker; only the model weights are downloaded, never images
 * **Notice**: subject segmentation is opt-in (the "Auto subject" action). The weight file is verified by size and SHA-256 before the inference session is created and cached locally in Cache Storage. This entry ships with the Step 1 matte feature.
 
-### 6. onnxruntime-web 1.31.1 — vendored runtime assets
+### 6a. Depth Anything V2 Small ONNX (Depth Blur) — model weights distributed with the app
+
+* **License**: Apache License 2.0
+* **Models**: `depth-anything-v2-small-q4f16` (default tier) and `depth-anything-v2-small-fp16` (quality tier) — Depth Anything V2 Small, 392 px desktop / 336 px phone grid (dynamic H×W, multiple of 14)
+* **Pinned source**: https://huggingface.co/onnx-community/depth-anything-v2-small at revision `4472b736` — `onnx/model_q4f16.onnx` (19,126,267 bytes, SHA-256 `eca72971aea64216d767c70c534160de53b5435b588d362bac6dbd5a73f9bf1e`) and `onnx/model_fp16.onnx` (49,642,442 bytes, SHA-256 `2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04`)
+* **Upstream**: https://github.com/DepthAnything/Depth-Anything-V2 (Apache-2.0); model card of `depth-anything/Depth-Anything-V2-Small` (Apache-2.0)
+* **License source**: model card `license: apache-2.0`; upstream repository `LICENSE` (Apache-2.0)
+* **Distributed copy**: `public/models/depth-anything-v2-small-q4f16.onnx` (default tier) is served same-origin (excluded from PWA precache; fetched only when the user runs `Analyze depth`). The fp16 quality tier's same-origin path is reserved but the 49.6 MB file is not committed yet (the Git Data API push path rejects a payload that size); the worker fetches the pinned upstream URL for it and verifies the same SHA-256 before use.
+* **Runtime**: onnxruntime-web 1.31.1 (WASM EP), same vendored build as the subject matte; loaded lazily in the depth module worker
+* **Privacy**: depth inference runs only in a browser module worker; only the model weights are downloaded, never images
+* **Notice**: depth estimation is opt-in per photo. The weight file is verified by size and SHA-256 before the inference session is created and cached in Cache Storage. The model produces *relative* depth only; the app never converts it to metric distance.
+
+### 6b. onnxruntime-web 1.31.1 — vendored runtime assets
 
 * **License**: MIT License
 * **Copyright**: Copyright (c) Microsoft Corporation

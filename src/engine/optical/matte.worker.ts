@@ -9,6 +9,9 @@ import {
 import { MatteModelError, loadMatteWeights, type MatteCacheStorageLike } from './matteModel';
 import { resolveMatteModel, type MatteModelSpec } from './matteModels';
 import { planMatteRuntime, type MatteRuntimeMode } from './matteRuntimePolicy';
+import { composeMatteAlpha } from './subjectMatte';
+import { composeMaskStack } from '../local/maskRaster';
+import type { MaskData } from '../contracts/masks';
 import { cleanMatteAlpha } from './matteCleanup';
 import { refineMatteAlpha } from './matteRefine';
 import {
@@ -562,28 +565,60 @@ async function handleRun(
 
 function handleRefine(
   id: number,
-  lowAlpha: Uint8Array,
+  lowAlpha: Uint8Array | undefined,
   guide: { bitmap: ImageBitmap; width: number; height: number },
   lowSizeHint?: number,
+  baseAlpha?: Uint8Array,
+  add?: MaskData[] | null,
+  erase?: MaskData[] | null,
 ): void {
+  // Counted like a run: a `release` that arrives during a refinement must wait,
+  // otherwise the session dies under an inference that is still reading it.
+  running += 1;
   try {
     progress(id, { phase: 'refine', ratio: 0.5 });
+    let composed = lowAlpha;
+    let lowSize =
+      lowSizeHint ?? (composed && composed.length > 0 ? gridEdgeOf(composed) : (activeSpec?.inputSize ?? 0));
+    let composeMs = 0;
+    if (baseAlpha && baseAlpha.length > 0) {
+      // Brush composition runs here, not on the UI thread (WO-HF-02 · WO-01).
+      const composeStart = performance.now();
+      const edge = lowSizeHint ?? gridEdgeOf(baseAlpha);
+      const addCoverage = add && add.length > 0 ? composeMaskStack(add, edge, edge) : null;
+      const eraseCoverage = erase && erase.length > 0 ? composeMaskStack(erase, edge, edge) : null;
+      composed = composeMatteAlpha(baseAlpha, addCoverage, eraseCoverage);
+      lowSize = edge;
+      composeMs = performance.now() - composeStart;
+    }
     // The composed alpha already contains the cleaned model base plus the
     // user's strokes: only the edge-aware upsample runs here, so brush work is
     // never suppressed.
-    const lowSize = lowSizeHint ?? (lowAlpha.length > 0 ? gridEdgeOf(lowAlpha) : (activeSpec?.inputSize ?? 0));
-    if (lowSize <= 0) throw new Error('Refinement needs the matte grid size');
+    if (!composed || lowSize <= 0) throw new Error('Refinement needs the matte grid size');
+    const refineStart = performance.now();
     const refined = refineMatteAlpha({
       guide: nativeRgba(guide.bitmap, guide.width, guide.height),
       width: guide.width,
       height: guide.height,
       lowGuide: squareRgba(guide.bitmap, lowSize),
-      lowAlpha,
+      lowAlpha: composed,
       lowSize,
     });
-    post({ id, type: 'refined', alpha: refined, width: guide.width, height: guide.height }, [
-      refined.buffer as ArrayBuffer,
-    ]);
+    const refineMs = performance.now() - refineStart;
+    post(
+      {
+        id,
+        type: 'refined',
+        alpha: refined,
+        width: guide.width,
+        height: guide.height,
+        lowAlpha: composed,
+        lowSize,
+        refineMs,
+        composeMs,
+      },
+      [refined.buffer as ArrayBuffer, composed.buffer as ArrayBuffer],
+    );
   } catch (error) {
     fail(id, error);
   } finally {
@@ -604,6 +639,9 @@ scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
         height: message.guideHeight,
       },
       message.lowSize,
+      message.baseAlpha,
+      message.add,
+      message.erase,
     );
     return;
   }
@@ -625,6 +663,9 @@ scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
     return;
   }
   if (message.type === 'init') {
+    // A prewarm build is also "using" the session path: a release must queue
+    // behind it instead of clearing `ready` while the graph is being built.
+    running += 1;
     initialize(message.id, message.ortUrl, message.modelUrl, message.mobile, message.mode)
       .then((state) =>
         post({
@@ -637,7 +678,10 @@ scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
           timings: state.build,
         }),
       )
-      .catch((error) => fail(message.id, error));
+      .catch((error) => fail(message.id, error))
+      .finally(() => {
+        running -= 1;
+      });
     return;
   }
   if (message.type === 'release' || message.type === 'dispose') {

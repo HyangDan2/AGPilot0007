@@ -23,7 +23,8 @@ import { LensBlurOverlay } from './optical/LensBlurOverlay';
 import { isFeatureVisible } from '../config/featureVisibility';
 import { useMaskUiStore } from '../stores/maskUiStore';
 import { createQ02RenderRegistry } from '../engine/optical/modules';
-import { planLensBlur } from '../engine/optical/lensBlur';
+import { planLensStage } from '../engine/optical/lensPlan';
+import { useDepthUiStore } from '../stores/depthUiStore';
 import type { LensBlurPlan } from '../engine/contracts/lensBlur';
 import { loadCubeLut, ParsedLut3D } from '../engine/color/lutLoader';
 import { FILM_PROFILES } from '../films/registry';
@@ -163,6 +164,7 @@ export const Viewport: React.FC = () => {
     height: number;
     maxTextureSize: number;
     alpha: Uint8Array | null;
+    depth: Float32Array | null;
     plan: LensBlurPlan | null;
   } | null>(null);
   const histogramCanvas = useRef<HTMLCanvasElement | null>(null);
@@ -256,6 +258,10 @@ export const Viewport: React.FC = () => {
     const alpha = alphaData
       ? { width: matte.matteWidth, height: matte.matteHeight, data: alphaData }
       : null;
+    // WO-HF-02 · WO-03: the depth field is the other half of the plan identity.
+    // A new field (or a photo switch) must replan; an aperture/bokeh change does
+    // too because `state` is a new object, and never re-runs inference.
+    const depthField = useDepthUiStore.getState().field;
     const cache = lensCacheRef.current;
     if (
       cache &&
@@ -263,7 +269,8 @@ export const Viewport: React.FC = () => {
       cache.width === width &&
       cache.height === height &&
       cache.maxTextureSize === maxTextureSize &&
-      cache.alpha === alphaData
+      cache.alpha === alphaData &&
+      cache.depth === (depthField?.data ?? null)
     ) {
       return cache.plan;
     }
@@ -275,15 +282,23 @@ export const Viewport: React.FC = () => {
       depthBuffer = new Float32Array(pixels);
       lensDepthBufferRef.current = depthBuffer;
     }
-    const plan = planLensBlur(
+    const stage = planLensStage(
       { ...state, quality: 'preview' },
       { width, height },
       { maxTextureSize },
       alpha,
-      { depthBuffer },
+      { depthBuffer, depth: depthField },
     );
-    lensCacheRef.current = { state, width, height, maxTextureSize, alpha: alphaData ?? null, plan };
-    return plan;
+    lensCacheRef.current = {
+      state,
+      width,
+      height,
+      maxTextureSize,
+      alpha: alphaData ?? null,
+      depth: depthField?.data ?? null,
+      plan: stage.plan,
+    };
+    return stage.plan;
   }, []);
 
   // Coalesced, latest-wins preview rendering (P0 iOS crash hotfix): a slider

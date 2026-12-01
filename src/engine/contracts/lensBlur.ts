@@ -36,7 +36,25 @@ export interface LensBlurState {
    */
   matteAdd?: MaskData[] | null;
   matteErase?: MaskData[] | null;
+  /**
+   * WO-HF-02 · WO-05 — blur mode. `subject` is the shipped matte-only defocus;
+   * `depth` is the hybrid optical mode (relative depth + matte). Defaults to
+   * `subject`, so every existing recipe keeps its exact output.
+   */
+  blurMode?: LensBlurMode;
+  /**
+   * Depth mode focus point as relative depth (0 = nearest, 1 = farthest).
+   * null/absent = derive the plane from the selected subject's own depth.
+   */
+  depthFocus?: number | null;
+  /**
+   * Depth mode in-focus band width in relative depth. null/absent = derive from
+   * the subject's depth spread.
+   */
+  depthFocusRange?: number | null;
 }
+
+export type LensBlurMode = 'subject' | 'depth';
 
 export interface LensBlurCapability {
   maxTextureSize: number;
@@ -83,8 +101,34 @@ export interface LensBlurPlan {
   alpha?: AlphaMatte | null;
   /** True when the gather reads the background plate and composites by alpha. */
   alphaMode?: boolean;
+  /**
+   * WO-HF-02 · WO-03 — whether the final colour is alpha-composited over the
+   * sharp scene. Subject mode does (the whole matte stays sharp); depth mode
+   * does not, because there the CoC curve decides sharpness and the alpha only
+   * separates foreground colour from the bokeh.
+   */
+  alphaComposite?: boolean;
+  /**
+   * WO-HF-02 · WO-03 — whether the gather reads the background plate (subject
+   * mode) or the graded scene (depth mode). Depth mode gathers the scene and
+   * stops taps at the matte instead: a subject pixel with a small CoC must see
+   * its own neighbourhood, not a plate where its colour was removed.
+   */
+  plateMode?: boolean;
   /** Frame-space UV rect (`x0,y0,x1,y1`) the gather scene covers (tiled crops). */
   alphaRect?: [number, number, number, number];
+  /**
+   * WO-HF-02 · WO-03 — `depth` when the plan came from the hybrid optical
+   * engine. The depth channel then holds a packed CoC curve (see
+   * `hybridOptics.encodeCocField`) rather than a physical depth field.
+   */
+  depthMode?: LensBlurMode;
+  /**
+   * Alpha tap-rejection strength (0..1) at the subject boundary: taps whose
+   * matte coverage differs from the centre pixel stop contributing, which is
+   * the halo/ghosting guard for the hybrid path.
+   */
+  alphaGuard?: number;
 }
 
 /** Q02 implements this in `src/engine/optical/lensBlur*`; null keeps the byte-equal path. */
@@ -105,7 +149,6 @@ export const LENS_BLUR_LIMITS = Object.freeze({
   haloSuppression: Object.freeze({ min: 0, max: 1 }),
   blurAmount: Object.freeze({ min: 0, max: 2 }),
 });
-
 export const LENS_BLUR_DEFAULTS: Required<LensBlurState> = Object.freeze({
   enabled: false,
   focusPlane: 0.5,
@@ -122,6 +165,9 @@ export const LENS_BLUR_DEFAULTS: Required<LensBlurState> = Object.freeze({
   blurAmount: 1,
   matteAdd: null,
   matteErase: null,
+  blurMode: 'subject',
+  depthFocus: null,
+  depthFocusRange: null,
 });
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
@@ -129,6 +175,11 @@ const finite = (value: unknown): value is number => typeof value === 'number' &&
 
 function normalized(value: unknown, fallback: number, min: number, max: number): number {
   return finite(value) ? clamp(value, min, max) : fallback;
+}
+
+/** Optional 0..1 field: absent/invalid stays null ("derive from the subject"). */
+function normalizedNullable(value: unknown): number | null {
+  return finite(value) ? clamp(value, 0, 1) : null;
 }
 
 /** Deterministic normalization; invalid/absent fields fall back to defaults. */
@@ -161,6 +212,9 @@ export function normalizeLensBlur(state: Partial<LensBlurState>): LensBlurState 
     blurAmount: normalized(source.blurAmount, LENS_BLUR_DEFAULTS.blurAmount, LENS_BLUR_LIMITS.blurAmount.min, LENS_BLUR_LIMITS.blurAmount.max),
     matteAdd: matteAdd && matteAdd.length > 0 ? matteAdd : null,
     matteErase: matteErase && matteErase.length > 0 ? matteErase : null,
+    blurMode: source.blurMode === 'depth' ? 'depth' : 'subject',
+    depthFocus: normalizedNullable(source.depthFocus),
+    depthFocusRange: normalizedNullable(source.depthFocusRange),
   };
 }
 
@@ -188,16 +242,28 @@ export function validateLensBlur(value: unknown): asserts value is LensBlurState
       key !== 'haloSuppression' &&
       key !== 'blurAmount' &&
       key !== 'matteAdd' &&
-      key !== 'matteErase'
+      key !== 'matteErase' &&
+      key !== 'blurMode' &&
+      key !== 'depthFocus' &&
+      key !== 'depthFocusRange'
     ) {
       throw new Error(`Unknown lens blur field: ${key}`);
     }
   }
   if (typeof blur.enabled !== 'boolean') throw new Error('Invalid lens blur enabled value');
+  if (blur.blurMode !== undefined && blur.blurMode !== 'subject' && blur.blurMode !== 'depth') {
+    throw new Error('Invalid lens blur mode');
+  }
   const checkRange = (key: string, min: number, max: number): void => {
     const raw = blur[key];
     if (!finite(raw) || raw < min || raw > max) throw new Error(`Invalid lens blur ${key}`);
   };
+  if (blur.depthFocus !== undefined && blur.depthFocus !== null) {
+    checkRange('depthFocus', 0, 1);
+  }
+  if (blur.depthFocusRange !== undefined && blur.depthFocusRange !== null) {
+    checkRange('depthFocusRange', 0, 1);
+  }
   checkRange('focusPlane', LENS_BLUR_LIMITS.focusPlane.min, LENS_BLUR_LIMITS.focusPlane.max);
   checkRange('focusRange', LENS_BLUR_LIMITS.focusRange.min, LENS_BLUR_LIMITS.focusRange.max);
   checkRange('aperture', LENS_BLUR_LIMITS.aperture.min, LENS_BLUR_LIMITS.aperture.max);
