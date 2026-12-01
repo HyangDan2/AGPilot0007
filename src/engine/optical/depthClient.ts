@@ -270,6 +270,7 @@ export class DepthRunner {
           type: 'run',
           bitmap,
           size: options.size ?? this.gridSize,
+          ortUrl: this.ortUrl,
           modelUrl: defaultModelUrl(quality),
           quality: quality === 'quality',
           mobile: this.mobile,
