@@ -1,5 +1,7 @@
 # WO-02 — Depth Estimation 예비 검토 및 후보 선정
 
+> **갱신(WO-03)**: 이 문서는 모델 선정 근거다. 선정된 Depth Anything V2 Small은 WO-03에서 제품 엔진(`planHybridLensBlur`)과 UI(Blur Mode: Depth)에 연결됐다 — 구조·수식·검증은 [`WO-03_DEPTH_AWARE_ENGINE.md`](./WO-03_DEPTH_AWARE_ENGINE.md), 결과 비교는 [`DEPTH_BLUR_GALLERY.md`](./DEPTH_BLUR_GALLERY.md).
+
 - 대상: `HyangDan2/AGPilot0007` · 브랜치 `beta` @ `3fa66c29005718c3bb1581297b54a1250b41e8b8`
 - 작업 브랜치: `feature/hf-02-depth-aware-blur` (main·beta 미병합)
 - 상태: **예비 검토 완료 / 모델 선정 1안 제시 — PO 승인 대기**. 제품 UI에는 아직 연결하지 않았다(WO-03 이후).
