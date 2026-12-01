@@ -21,6 +21,7 @@ import { selectFocusPlane } from '../../engine/optical/hybridOptics';
 import { useDepthUiStore } from '../../stores/depthUiStore';
 import type { DepthWorkerProgress } from '../../engine/optical/depthProtocol';
 import { MatteInspector } from './MatteInspector';
+import { focusLabelSource, focusSourceHint, focusSourceLabel } from './focusLabels';
 
 export interface LensBlurPanelProps {
   state: LensBlurState;
@@ -592,12 +593,28 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
     onCommitEnd?.();
   }, [disabled, clearDepthState, photoKey, onCommitStart, onChange, onCommitEnd]);
 
-  // Focus plane the engine would use for the live photo (subject median depth).
+  // Focus plane the engine would use for the live photo.
+  //
+  // This is the auto-focus link the work order asks for: the plane is a function
+  // of the depth field *and* the current subject matte, so a matte that arrives
+  // after `Analyze depth` (the `Auto subject` flow) recomputes it here with no
+  // user action — the sliders, the source label and the render all move to the
+  // subject's own depth. `matteAlpha` is the store's composed matte, so a brush
+  // correction re-derives the plane the same way. While `depthFocus` is null the
+  // engine derives the same plane on its own for the render (see
+  // `planLensStage`), which is what keeps the label and the picture in step.
   const autoFocus = useMemo(() => {
     if (!depthField) return null;
     const alpha = matteAlpha ? { width: matteWidth, height: matteHeight, data: matteAlpha } : null;
     return selectFocusPlane(depthField, alpha);
   }, [depthField, depthVersion, matteAlpha, matteWidth, matteHeight]);
+
+  // Which plane the panel is reporting: the subject's, the scene's (no matte),
+  // or the user's own focus point.
+  const focusLabelState = { selection: autoFocus, manualDepth: state.depthFocus != null };
+  const focusSource = focusLabelSource(focusLabelState);
+  const focusLabel = focusSourceLabel(focusLabelState);
+  const focusHint = focusSourceHint(focusSource);
 
   const depthFailureText = (() => {
     switch (depthFailure) {
@@ -943,10 +960,12 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
                 </span>
               </div>
               <div className={rowClass}>
-                <span className="flex-1 text-[10px] leading-snug text-[color:var(--ui-text-8a94a6)]" data-testid="depth-focus-source">
-                  {state.depthFocus == null && autoFocus
-                    ? `Focused on the subject (depth ${autoFocus.depth.toFixed(2)}, band ${autoFocus.range.toFixed(2)})`
-                    : 'Manual focus point'}
+                <span
+                  className="flex-1 text-[10px] leading-snug text-[color:var(--ui-text-8a94a6)]"
+                  data-testid="depth-focus-source"
+                  data-focus-source={focusSource}
+                >
+                  {focusLabel}
                 </span>
                 <button
                   type="button"
@@ -958,6 +977,14 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
                   Subject
                 </button>
               </div>
+              {focusHint && (
+                <p
+                  className="pl-24 text-[10px] leading-snug text-[color:var(--ui-text-8a94a6)]"
+                  data-testid="depth-focus-fallback-hint"
+                >
+                  {focusHint}
+                </p>
+              )}
             </>
           )}
         </div>
