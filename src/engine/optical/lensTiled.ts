@@ -24,6 +24,8 @@ import {
   type SubjectBlurMapping,
 } from './lensBlur';
 import { alphaDepthField, normalizeAlphaMatte, type AlphaMatte } from './alphaMatte';
+import type { DepthField } from './depthInference';
+import { hybridMaxCoc, hybridTileCoc, selectFocusPlane, type FocusSelection } from './hybridOptics';
 
 /** Preferred lens tile core edge; halo grows the rendered crop around it. */
 export const LENS_TILE_CORE_EDGE = 4096;
@@ -74,6 +76,19 @@ export interface LensTileTemplate {
   alpha: AlphaMatte | null;
   guardBand: number;
   guardStrength: number;
+  /**
+   * WO-HF-02 · WO-03 — hybrid depth mode. Present when the frame uses the
+   * depth-aware engine; each tile then packs its own CoC slice from the
+   * grid-resolution relative depth field, so a tiled export never allocates a
+   * frame-sized float map.
+   */
+  hybrid: {
+    depth: DepthField;
+    focus: FocusSelection;
+    /** CoC ceiling in short-side units before the per-tile rescale. */
+    maxCoc: number;
+    alphaGuard: number;
+  } | null;
 }
 
 function assertDimension(value: number, label: string): void {
@@ -131,6 +146,7 @@ export function createLensTileTemplate(
   frameSize: { width: number; height: number },
   capability: LensBlurCapability,
   alpha?: AlphaMatte | null,
+  depth?: DepthField | null,
 ): LensTileTemplate | null {
   const { width, height } = frameSize;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
@@ -141,6 +157,52 @@ export function createLensTileTemplate(
   const normalized = normalizeLensBlur({ ...state, quality: 'export' });
   if (isNeutralLensBlur(normalized)) return null;
   const matte = normalizeAlphaMatte(alpha);
+
+  // WO-HF-02 · WO-03: depth mode exports through the same hybrid engine as the
+  // preview. Without a depth field the subject plan runs (WO-04 fallback).
+  if (normalized.blurMode === 'depth' && depth && depth.data.length === depth.width * depth.height) {
+    const focus = selectFocusPlane(depth, matte, {
+      manualDepth: normalized.depthFocus,
+      manualRange: normalized.depthFocusRange,
+    });
+    const maxCocShortSide = hybridMaxCoc(normalized);
+    if (!(maxCocShortSide > 0)) return null;
+    const shortSidePx = Math.min(width, height);
+    let budget = suggestTaps(maxCocShortSide, shortSidePx, 'export');
+    if (capability.maxTaps !== undefined) {
+      budget = Math.min(budget, Math.max(0, Math.floor(Number.isFinite(capability.maxTaps) ? capability.maxTaps : 0)));
+    }
+    if (budget < 2) return null;
+    const taps = apertureTapWeights(apertureFromState(normalized), budget);
+    if (taps.length < 2) return null;
+    let maxTapRadius = 0;
+    for (const tap of taps) maxTapRadius = Math.max(maxTapRadius, Math.hypot(tap.offset.x, tap.offset.y));
+    const maxCocPx = maxCocShortSide * shortSidePx;
+    return {
+      state: normalized,
+      aperture: normalized.aperture,
+      // The packed CoC curve uses the frozen shader's inverse form.
+      focusPlane: 0.5,
+      focusRange: 0,
+      falloff: 0.5,
+      maxCocShortSide,
+      maxCocPx,
+      taps,
+      psf: psfTextureData(taps),
+      halo: Math.ceil(maxCocPx * maxTapRadius) + 2,
+      paintedDepth: false,
+      subjectMask: null,
+      alpha: matte,
+      guardBand: 0.08,
+      guardStrength: 0,
+      hybrid: {
+        depth,
+        focus,
+        maxCoc: maxCocShortSide,
+        alphaGuard: matte ? Math.min(1, Math.max(0, normalized.haloSuppression ?? 1)) * 0.85 : 0,
+      },
+    };
+  }
   const subjectMask = matte ? null : subjectMasksOf(normalized);
   const hasLegacyDepth =
     !!normalized.depthMask && normalized.depthMask.some((mask) => mask.enabled);
@@ -186,6 +248,7 @@ export function createLensTileTemplate(
     alpha: matte,
     guardBand: subject ? subject.guardBand : DEPTH_GUARD_BAND,
     guardStrength: matte ? 0 : subject ? subject.guardStrength : DEPTH_GUARD_STRENGTH,
+    hybrid: null,
   };
 }
 
@@ -202,11 +265,17 @@ export function planLensTileStage(
   const { width, height } = crop;
   const count = width * height;
   const out = depthOut && depthOut.length >= count ? depthOut.subarray(0, count) : undefined;
-  const depth = template.alpha
-    ? alphaDepthField(template.alpha, width, height)
-    : template.subjectMask
-      ? rasterizeSubjectDepthRegion(template.subjectMask, frameSize.width, frameSize.height, crop, out)
-      : rasterizeDepthMaskRegion(template.state.depthMask, frameSize.width, frameSize.height, crop, out);
+  const depth = template.hybrid
+    ? hybridTileCoc(template.hybrid.depth, template.hybrid.focus, template.maxCocPx / Math.min(width, height), {
+        frameWidth: frameSize.width,
+        frameHeight: frameSize.height,
+        region: crop,
+      }).encoded
+    : template.alpha
+      ? alphaDepthField(template.alpha, width, height)
+      : template.subjectMask
+        ? rasterizeSubjectDepthRegion(template.subjectMask, frameSize.width, frameSize.height, crop, out)
+        : rasterizeDepthMaskRegion(template.state.depthMask, frameSize.width, frameSize.height, crop, out);
   const alphaRect: [number, number, number, number] | undefined = template.alpha
     ? [
         crop.x / frameSize.width,
@@ -238,6 +307,8 @@ export function planLensTileStage(
     alpha: template.alpha,
     alphaMode: !!template.alpha,
     alphaRect,
+    depthMode: template.hybrid ? 'depth' : 'subject',
+    alphaGuard: template.hybrid?.alphaGuard ?? 0,
   };
 }
 

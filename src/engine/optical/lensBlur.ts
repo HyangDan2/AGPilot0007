@@ -9,7 +9,7 @@ import {
 } from '../contracts/lensBlur';
 import type { MaskData } from '../contracts/masks';
 import { composeMaskStack, composeMaskStackRegion, type MaskRegion } from '../local/maskRaster';
-import { alphaDepthField, normalizeAlphaMatte, type AlphaMatte } from './alphaMatte';
+import { alphaDepthField, normalizeAlphaMatte, sampleAlpha, type AlphaMatte } from './alphaMatte';
 
 /**
  * Lens blur engine (CP4-02 + WO-HF-01.3). The depth model is an
@@ -519,6 +519,7 @@ export function blurRgbaReference(
   const scaleV = Math.max(1, 1 / aspect);
   const guardBand = Math.max(plan.guardBand, 1e-4);
   const boost = plan.highlightBoost;
+  const alphaGuard = plan.alphaMode && plan.alpha ? clamp(finite(plan.alphaGuard, 0), 0, 1) : 0;
   const taps = tapsFromPsf(plan);
   const out = new Float32Array(src.length);
   const sample = [0, 0, 0, 0];
@@ -541,6 +542,7 @@ export function blurRgbaReference(
       }
       const du = coc / scaleU;
       const dv = coc / scaleV;
+      const centerAlpha = alphaGuard > 0 && plan.alpha ? sampleAlpha(plan.alpha, u, v) : 0;
       let r = 0;
       let g = 0;
       let b = 0;
@@ -553,6 +555,12 @@ export function blurRgbaReference(
         if (useGuard && plan.depth) {
           const tapDepth = depthAt(plan.depth, width, height, su, sv);
           weight *= 1 - plan.guardStrength * smoothstep(guardBand * 0.5, guardBand, Math.abs(tapDepth - centerDepth));
+        }
+        // WO-HF-02 · WO-03 alpha tap guard — mirrors the shader branch exactly,
+        // so the CPU reference and the WebGL gather stay the same curve.
+        if (alphaGuard > 0 && plan.alpha) {
+          const tapAlpha = sampleAlpha(plan.alpha, su, sv);
+          weight *= 1 - alphaGuard * smoothstep(0.2, 0.8, Math.abs(tapAlpha - centerAlpha));
         }
         if (boost > 0) {
           const luma = 0.2126 * sample[0] + 0.7152 * sample[1] + 0.0722 * sample[2];
@@ -604,6 +612,8 @@ uniform sampler2D u_q02_lens_plate;
 uniform sampler2D u_q02_lens_alpha;
 uniform vec4 u_q02_lens_alpha_rect;
 uniform int u_q02_lens_alpha_mode;
+uniform int u_q02_lens_alpha_composite;
+uniform int u_q02_lens_plate_mode;
 uniform int u_q02_lens_taps;
 uniform int u_q02_lens_use_depth;
 uniform float u_q02_lens_aspect;
@@ -613,6 +623,7 @@ uniform float u_q02_lens_falloff;
 uniform float u_q02_lens_max_coc;
 uniform vec4 u_q02_lens_guard;
 uniform float u_q02_lens_highlight_boost;
+uniform float u_q02_lens_alpha_guard;
 
 float q02_lens_depth(vec2 uv) {
   if (u_q02_lens_use_depth == 1) return texture(u_q02_lens_depth, uv).r;
@@ -655,13 +666,22 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     if (i >= u_q02_lens_taps) break;
     vec4 tap = texelFetch(u_q02_lens_psf, ivec2(i, 0), 0);
     vec2 suv = uv + tap.xy * step_uv;
-    vec3 sampled = u_q02_lens_alpha_mode == 1
+    vec3 sampled = (u_q02_lens_alpha_mode == 1 && u_q02_lens_plate_mode == 1)
       ? q02_lens_source(color, suv)
       : texture(u_q02_lens_scene, suv).rgb;
     float weight = tap.z;
     if (u_q02_lens_guard.y > 0.0 && u_q02_lens_use_depth == 1) {
       float tapDepth = texture(u_q02_lens_depth, suv).r;
       weight *= 1.0 - u_q02_lens_guard.y * smoothstep(band * 0.5, band, abs(tapDepth - centerDepth));
+    }
+    // WO-HF-02 · WO-03: alpha tap rejection. A tap that lands on the other
+    // side of the subject boundary contributes nothing, so the gather cannot
+    // smear subject colour outward (halo, ghosting) or background colour
+    // inward.
+    if (u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_guard > 0.0) {
+      float centerAlpha = q02_lens_alpha(uv);
+      float tapAlpha = q02_lens_alpha(suv);
+      weight *= 1.0 - u_q02_lens_alpha_guard * smoothstep(0.2, 0.8, abs(tapAlpha - centerAlpha));
     }
     if (u_q02_lens_highlight_boost > 0.0) {
       float luma = dot(sampled, vec3(0.2126, 0.7152, 0.0722));
@@ -676,7 +696,9 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
 
 vec3 q02_lens_composite(vec3 scene, vec2 uv) {
   vec3 blurred = q02_lens_blur(scene, uv);
-  if (u_q02_lens_alpha_mode == 1) {
+  // Subject mode composites the sharp scene back under the matte; depth mode
+  // leaves the CoC curve in charge of sharpness (WO-HF-02 · WO-03).
+  if (u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_composite == 1) {
     float a = clamp(q02_lens_alpha(uv), 0.0, 1.0);
     return mix(blurred, scene, a);
   }

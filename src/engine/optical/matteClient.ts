@@ -547,7 +547,9 @@ export class SubjectMatteRunner {
    * Weights stay in Cache Storage, so the next run rebuilds without a download
    * and without paying the runtime-module evaluation again.
    */
-  releaseSession(reason: 'idle' | 'clear' | 'photo-change' | 'manual' | 'hidden' = 'manual'): Promise<void> {
+  releaseSession(
+    reason: 'idle' | 'clear' | 'photo-change' | 'manual' | 'hidden' | 'residency' = 'manual',
+  ): Promise<void> {
     this.clearIdleTimer();
     if (!this.worker || !this.ready) return Promise.resolve();
     this.ready = false;
@@ -612,6 +614,11 @@ export class SubjectMatteRunner {
   /** True when no worker is alive. */
   get isIdle(): boolean {
     return this.worker === null;
+  }
+
+  /** True while the worker holds a built session (residency policy input). */
+  get hasSession(): boolean {
+    return this.ready;
   }
 
   dispose(): void {

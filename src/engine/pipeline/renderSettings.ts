@@ -9,6 +9,7 @@ import type { MaskData } from '../contracts/masks';
 import type { LocalAdjustmentState } from '../contracts/localAdjustments';
 import type { LensBlurState, LensBlurPlan } from '../contracts/lensBlur';
 import type { AlphaMatte } from '../optical/alphaMatte';
+import type { DepthField } from '../optical/depthInference';
 import type { LocalStagePlan } from './localStageSeam';
 
 export type CompareMode = 'none' | 'original' | 'split';
@@ -44,6 +45,12 @@ export interface RenderSettings {
    * alpha × PSF contract. Null/absent keeps the legacy depth-guide behaviour.
    */
   alphaMatte?: AlphaMatte | null;
+  /**
+   * WO-HF-02 · WO-03 — relative depth field for the depth-aware lens mode.
+   * Only read when `lensBlur.blurMode === 'depth'`; absent falls back to the
+   * subject-matte plan.
+   */
+  depthField?: DepthField | null;
 }
 
 /**
