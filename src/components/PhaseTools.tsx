@@ -1,5 +1,6 @@
-import { Aperture, Thermometer } from 'lucide-react';
+import { Aperture, Crop, Thermometer } from 'lucide-react';
 import { LensBlurPanel } from './optical/LensBlurPanel';
+import { GuidedUprightPanel } from './geometry/GuidedUprightPanel';
 import { DevelopPanel } from './raw/DevelopPanel';
 import { useEditorStore } from '../stores/editorStore';
 import { isFeatureVisible } from '../config/featureVisibility';
@@ -21,6 +22,10 @@ const sectionHeader =
  *
  * Lens blur keeps its own subject-matte correction brush, separate from the
  * local adjustment engine.
+ *
+ * WO-HF-03 adds one new entry point, `Geometry`, and it contains Guided Upright
+ * only: the legacy crop/rotate/straighten/perspective controls stay deleted and
+ * `FEATURE_VISIBILITY.geometry` stays false.
  */
 export function PhaseTools() {
   const { image, lensBlur, setLensBlur, rawDevelop, develop, setDevelop } = useEditorStore();
@@ -31,6 +36,15 @@ export function PhaseTools() {
 
   return (
     <div data-testid="phase-tools" className="space-y-6">
+      {image && isFeatureVisible('guidedUpright') && (
+        <section className="space-y-2" data-testid="geometry-section">
+          <div className={sectionHeader}>
+            <Crop className="w-3.5 h-3.5" />
+            <span className="flex-1">Geometry</span>
+          </div>
+          <GuidedUprightPanel />
+        </section>
+      )}
       {image && isFeatureVisible('subjectMatteLensBlur') && (
         <section className="space-y-2" data-testid="lens-blur-section">
           <div className={sectionHeader}>

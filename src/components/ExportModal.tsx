@@ -4,6 +4,7 @@ import { useEditorStore } from '../stores/editorStore';
 import { useMaskUiStore } from '../stores/maskUiStore';
 import { useDepthUiStore } from '../stores/depthUiStore';
 import { prepareExportImage, triggerSafeDownload } from '../engine/export/imageExporter';
+import { frameProjection, projectAlphaToFrame, projectDepthToFrame } from '../engine/geometry/frameProjection';
 import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/develop';
 import { loadCubeLut } from '../engine/color/lutLoader';
 import { FILM_PROFILES } from '../films/registry';
@@ -131,11 +132,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
       await useEditorStore.getState().flushDevelop();
       const exportImage = useEditorStore.getState().image ?? image;
 
+      // The matte and depth were produced on the captured photo; once geometry or
+      // the guided warp is active they must be read in the same frame as the
+      // pixels, or the blur boundary drifts off the subject (WO-HF-04 case D).
+      const projection = frameProjection(
+        geometry,
+        optical,
+        image.originalHeight > 0 ? image.originalWidth / image.originalHeight : 1,
+      );
+      const exportAlpha = projectAlphaToFrame(
+        useMaskUiStore.getState().matteAlpha
+          ? {
+              width: useMaskUiStore.getState().matteWidth,
+              height: useMaskUiStore.getState().matteHeight,
+              data: useMaskUiStore.getState().matteAlpha!,
+            }
+          : null,
+        projection,
+      );
+      const exportDepth = projectDepthToFrame(useDepthUiStore.getState().field, projection);
+
       const result = await prepareExportImage(
         exportImage,
         lut,
         composeDevelop(
-          { adjustments, camera, filmId: activeFilmId, curves, colorMixer, sharpening, geometry, optical: optical ?? undefined, localAdjustments, lensBlur, alphaMatte: useMaskUiStore.getState().matteAlpha ? { width: useMaskUiStore.getState().matteWidth, height: useMaskUiStore.getState().matteHeight, data: useMaskUiStore.getState().matteAlpha! } : null, depthField: useDepthUiStore.getState().field },
+          { adjustments, camera, filmId: activeFilmId, curves, colorMixer, sharpening, geometry, optical: optical ?? undefined, localAdjustments, lensBlur, alphaMatte: exportAlpha, depthField: exportDepth },
           rawDevelopStateFromInfo(rawDevelop),
           { developBaked: true },
         ),

@@ -11,8 +11,14 @@
  * saved recipes still load and render; only the user-facing entry is gone.
  */
 export const FEATURE_VISIBILITY = Object.freeze({
-  /** Geometry panel: crop / rotate / straighten / perspective. Engine kept. */
+  /**
+   * Geometry panel: crop / rotate / straighten / perspective. Engine kept.
+   * Stays false — the legacy controls are gone for good; WO-HF-03 exposes its
+   * Guided Upright tool under its own key instead.
+   */
   geometry: false,
+  /** WO-HF-03 Guided Upright: the Geometry entry point with nothing else in it. */
+  guidedUpright: true,
   /** Local masks: brush / linear / radial / luminance / colour range. Engine kept. */
   localMasks: false,
   /** Legacy lens blur controls: paint subject, radial depth, focus plane/range, blades. */

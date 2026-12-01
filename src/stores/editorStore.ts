@@ -10,8 +10,15 @@ import type { DecodedSource } from '../engine/contracts/imageBuffer';
 import type { RawDevelopInfo, RawRedevelopDecoded, RawRedeveloper } from '../engine/raw/rawPreview';
 import { FilmId, AdjustmentSettings, DEFAULT_ADJUSTMENTS, CustomRecipe } from '../types/film';
 import { FILM_PROFILES } from '../films/registry';
-import { loadSavedRecipes, persistRecipes, validateRecipeJSON, shouldWriteRecipeV9, shouldWriteRecipeV10 } from './recipeStore';
-import { IDENTITY_GEOMETRY, normalizeGeometry, type GeometryTransform } from '../engine/contracts/geometry';
+import { loadSavedRecipes, persistRecipes, validateRecipeJSON, shouldWriteRecipeV9, shouldWriteRecipeV10, shouldWriteRecipeV11 } from './recipeStore';
+import { IDENTITY_GEOMETRY, normalizeCrop, normalizeGeometry, type CropRect, type GeometryTransform } from '../engine/contracts/geometry';
+import {
+  EMPTY_GUIDED_UPRIGHT,
+  normalizeGuidedUpright,
+  sameGuidedUpright,
+  type GuidedUprightState,
+} from '../engine/contracts/guidedUpright';
+import { geometryWithCrop } from '../engine/geometry/guidedUprightPlan';
 import { normalizeOpticalTransform } from '../engine/optical/transform';
 import type { OpticalTransform } from '../engine/contracts/optical';
 import { normalizeLocalAdjustments, type LocalAdjustmentState } from '../engine/contracts/localAdjustments';
@@ -20,6 +27,7 @@ import { normalizeDevelop, isNeutralDevelop, rawDevelopStateFromInfo, type RawDe
 import { RECIPE_SCHEMA_V8 } from '../engine/contracts/recipeV8';
 import { RECIPE_SCHEMA_V9 } from '../engine/contracts/recipeV9';
 import { RECIPE_SCHEMA_V10 } from '../engine/contracts/recipeV10';
+import { RECIPE_SCHEMA_V11 } from '../engine/contracts/recipeV11';
 import { useMaskUiStore } from './maskUiStore';
 
 import { getMargarinePreset, MARGARINE_PRESETS } from '../presets/margarine';
@@ -145,8 +153,11 @@ export interface EditorSnapshot {
   optical: OpticalTransform | null;
   localAdjustments: LocalAdjustmentState;
   lensBlur: LensBlurState;
+  /** Absent on the few literal sources (fresh photo, test fixtures) means "no guides". */
+  guidedUpright?: GuidedUprightState;
 }
 
+/* Snapshot shape is declared once, above; see EditorSnapshot. */
 interface SnapshotSource {
   sharpening: SharpeningSettings;
   colorMixer: ColorMixerSettings;
@@ -159,6 +170,7 @@ interface SnapshotSource {
   optical: OpticalTransform | null;
   localAdjustments: LocalAdjustmentState;
   lensBlur: LensBlurState;
+  guidedUpright?: GuidedUprightState;
 }
 
 function snapshotOf(state: SnapshotSource, overrides: Partial<EditorSnapshot> = {}): EditorSnapshot {
@@ -174,6 +186,7 @@ function snapshotOf(state: SnapshotSource, overrides: Partial<EditorSnapshot> = 
     optical: state.optical ? normalizeOpticalTransform(state.optical) : null,
     localAdjustments: normalizeLocalAdjustments(state.localAdjustments),
     lensBlur: normalizeLensBlur(state.lensBlur),
+    guidedUpright: normalizeGuidedUpright(state.guidedUpright),
     ...overrides,
   };
 }
@@ -188,7 +201,7 @@ function pushSnapshot(
 
 function sameSnapshot(a:EditorSnapshot,b:EditorSnapshot|undefined){
   if(!b)return false;
-  const values=(s:EditorSnapshot)=>[s.sharpening,s.colorMixer,s.curves,s.camera,s.adjustments,s.activeFilmId,s.activePresetId,s.geometry,s.optical,s.localAdjustments,s.lensBlur];
+  const values=(s:EditorSnapshot)=>[s.sharpening,s.colorMixer,s.curves,s.camera,s.adjustments,s.activeFilmId,s.activePresetId,s.geometry,s.optical,s.localAdjustments,s.lensBlur,s.guidedUpright];
   return JSON.stringify(values(a))===JSON.stringify(values(b));
 }
 
@@ -232,6 +245,17 @@ interface EditorState extends MixerUI {
   optical: OpticalTransform | null;
   localAdjustments: LocalAdjustmentState;
   isCropEditing: boolean;
+  guidedUpright: GuidedUprightState;
+  setGuidedUpright: (patch: Partial<GuidedUprightState>, commit?: boolean) => void;
+  /** One history step: guides, warp matrix and valid-region crop together. */
+  applyGuidedUpright: (input: {
+    state?: GuidedUprightState;
+    optical: OpticalTransform | null;
+    crop: CropRect | null;
+    /** False keeps a live preview out of the undo stack. */
+    commit?: boolean;
+  }) => void;
+  resetGuidedUpright: () => void;
   setCropEditing: (value: boolean) => void;
   setGeometry: (value: GeometryTransform, commit?: boolean) => void;
   setOptical: (value: OpticalTransform | null, commit?: boolean) => void;
@@ -362,6 +386,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   camera: normalizeCamera(),
   geometry: IDENTITY_GEOMETRY,
   optical: null,
+  guidedUpright: { ...EMPTY_GUIDED_UPRIGHT, guides: [] },
   localAdjustments: normalizeLocalAdjustments(undefined),
   hasOldSchoolSettings: false,
   isCameraEffectsOpen: false,
@@ -444,6 +469,48 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({...snapshot,history,historyIndex:history.length-1,canUndo:history.length>1,canRedo:false});
   },
   setCropEditing: (value) => set({ isCropEditing: value }),
+  setGuidedUpright: (patch, commit = false) => {
+    const state = get();
+    const guidedUpright = normalizeGuidedUpright({ ...state.guidedUpright, ...patch });
+    if (!commit) { set({ guidedUpright }); return; }
+    if (sameGuidedUpright(guidedUpright, state.guidedUpright)) { set({ guidedUpright }); return; }
+    const history = pushSnapshot(state, snapshotOf(state, { guidedUpright }));
+    if (!history) { set({ guidedUpright }); return; }
+    set({ guidedUpright, history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false });
+  },
+  applyGuidedUpright: (input) => {
+    const state = get();
+    const guidedUpright = normalizeGuidedUpright(input.state ?? state.guidedUpright);
+    const optical = input.optical ? normalizeOpticalTransform(input.optical) : null;
+    const geometry = geometryWithCrop(state.geometry, input.crop ? normalizeCrop(input.crop) : null);
+    if (input.commit === false) {
+      set({ guidedUpright, optical, geometry });
+      return;
+    }
+    const history = pushSnapshot(state, snapshotOf(state, { guidedUpright, optical, geometry }));
+    if (!history) {
+      set({ guidedUpright, optical, geometry });
+      return;
+    }
+    set({ guidedUpright, optical, geometry, history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false });
+  },
+  resetGuidedUpright: () => {
+    const state = get();
+    const guidedUpright = normalizeGuidedUpright({
+      ...EMPTY_GUIDED_UPRIGHT,
+      mode: state.guidedUpright.mode,
+      constrainCrop: state.guidedUpright.constrainCrop,
+      keepAspect: state.guidedUpright.keepAspect,
+      active: state.guidedUpright.active,
+    });
+    const geometry = geometryWithCrop(state.geometry, null);
+    const history = pushSnapshot(state, snapshotOf(state, { guidedUpright, optical: null, geometry }));
+    if (!history) {
+      set({ guidedUpright, optical: null, geometry });
+      return;
+    }
+    set({ guidedUpright, optical: null, geometry, history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false });
+  },
   setGeometry: (value, commit = true) => {
     const state=get(), geometry=normalizeGeometry(value);
     if(!commit){set({geometry});return;}
@@ -530,10 +597,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const geometry = IDENTITY_GEOMETRY;
     const optical: OpticalTransform | null = null;
     const localAdjustments = normalizeLocalAdjustments(undefined);
-    const snapshot = snapshotOf(state,{camera,geometry,optical,localAdjustments,lensBlur:normalizeLensBlur({})});
+    // A new photo starts with no guides: they describe the previous frame.
+    const guidedUpright = normalizeGuidedUpright({
+      ...EMPTY_GUIDED_UPRIGHT,
+      mode: state.guidedUpright.mode,
+      constrainCrop: state.guidedUpright.constrainCrop,
+      keepAspect: state.guidedUpright.keepAspect,
+    });
+    const snapshot = snapshotOf(state,{camera,geometry,optical,localAdjustments,lensBlur:normalizeLensBlur({}),guidedUpright});
     set({
       isCameraEffectsOpen: false, mixerTool:'none', mixerVisualize:false,
-      camera, geometry, optical, localAdjustments,
+      camera, geometry, optical, localAdjustments, guidedUpright,
       history: [snapshot], historyIndex: 0, canUndo: false, canRedo: false,
       isColorMixerOpen:false,mixerPointId:null,
       isCropEditing:false,
@@ -675,6 +749,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   saveCurrentAsRecipe: async (name: string) => {
     const state = get();
+    const writeV11 = shouldWriteRecipeV11(state);
     const writeV10 = shouldWriteRecipeV10(state);
     const writeV9 = writeV10 || shouldWriteRecipeV9(state);
     const optical = state.optical ? normalizeOpticalTransform(state.optical) : null;
@@ -690,12 +765,13 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       adjustments: { ...state.adjustments },
       createdAt: Date.now(),
       updatedAt: Date.now(),
-      schemaVersion: writeV10 ? RECIPE_SCHEMA_V10 : writeV9 ? RECIPE_SCHEMA_V9 : RECIPE_SCHEMA_V8,
+      schemaVersion: writeV11 ? RECIPE_SCHEMA_V11 : writeV10 ? RECIPE_SCHEMA_V10 : writeV9 ? RECIPE_SCHEMA_V9 : RECIPE_SCHEMA_V8,
       geometry: normalizeGeometry(state.geometry),
       ...(writeV9 && optical ? { optical } : {}),
       ...(writeV9 && localAdjustments.groups.length > 0 ? { localAdjustments } : {}),
       ...(writeV10 && !isNeutralLensBlur(lensBlur) ? { lensBlur } : {}),
       ...(writeV10 && develop && !isNeutralDevelop(develop) ? { develop } : {}),
+      ...(writeV11 ? { guidedUpright: normalizeGuidedUpright(state.guidedUpright) } : {}),
       sharpening:normalizeSharpening(state.sharpening),
       colorMixer:normalizeColorMixer(state.colorMixer),
       curves: normalizeCurves(state.curves),
@@ -741,6 +817,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const state=get();
     const geometry=normalizeGeometry(recipe.geometry);
     const optical=recipe.optical?normalizeOpticalTransform(recipe.optical):null;
+    const guidedUpright=normalizeGuidedUpright(recipe.guidedUpright);
     const localAdjustments=normalizeLocalAdjustments(recipe.localAdjustments);
     const lensBlur=normalizeLensBlur(recipe.lensBlur ?? {});
     const develop=recipe.develop && state.rawDevelop ? normalizeDevelop(recipe.develop) : null;
@@ -754,6 +831,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       adjustments:{...recipe.adjustments},
       geometry,
       optical,
+      guidedUpright,
       localAdjustments,
       lensBlur,
     });
@@ -765,6 +843,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       adjustments: { ...recipe.adjustments },
       geometry,
       optical,
+      guidedUpright,
       localAdjustments,
       lensBlur,
       ...(develop ? { develop } : {}),

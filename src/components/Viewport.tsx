@@ -20,6 +20,7 @@ import { clampPreviewSize } from '../engine/platform/deviceProfile';
 import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/develop';
 import { geometryOutputSize } from '../engine/optical/geometry';
 import { LensBlurOverlay } from './optical/LensBlurOverlay';
+import { GuidedUprightOverlay } from './geometry/GuidedUprightOverlay';
 import { isFeatureVisible } from '../config/featureVisibility';
 import { useMaskUiStore } from '../stores/maskUiStore';
 import { createQ02RenderRegistry } from '../engine/optical/modules';
@@ -27,6 +28,7 @@ import { planLensStage } from '../engine/optical/lensPlan';
 import { useDepthUiStore } from '../stores/depthUiStore';
 import type { LensBlurPlan } from '../engine/contracts/lensBlur';
 import { lensStageCacheMatches, type LensStageCacheEntry } from './optical/lensStageCache';
+import { frameProjection, projectAlphaToFrame, projectDepthToFrame } from '../engine/geometry/frameProjection';
 import { loadCubeLut, ParsedLut3D } from '../engine/color/lutLoader';
 import { FILM_PROFILES } from '../films/registry';
 import { isWorkspaceVideo } from '../engine/image/workspace';
@@ -261,13 +263,27 @@ export const Viewport: React.FC = () => {
     // WO-HF-02 · WO-03: the depth field is the other half of the plan identity.
     // A new field (or a photo switch) must replan; an aperture/bokeh change does
     // too because `state` is a new object, and never re-runs inference.
-    const depthField = useDepthUiStore.getState().field;
+    const rawDepth = useDepthUiStore.getState().field;
+    // WO-HF-03 · WO-04: geometry and the guided warp move the photo, so the
+    // matte and depth are read in the output frame too. Projection is cached by
+    // transform, so a slider drag pays for it once, and an unwarped photo gets
+    // its own buffers back untouched.
+    const currentImage = imageRef.current;
+    const projection = currentImage
+      ? frameProjection(
+          geometryRef.current,
+          opticalRef.current,
+          currentImage.originalHeight > 0 ? currentImage.originalWidth / currentImage.originalHeight : 1,
+        )
+      : null;
+    const depthField = projectDepthToFrame(rawDepth, projection);
+    const projectedAlpha = projectAlphaToFrame(alpha, projection);
     const cacheKey = {
       state,
       width,
       height,
       maxTextureSize,
-      alpha: alphaData ?? null,
+      alpha: projectedAlpha?.data ?? null,
       depth: depthField?.data ?? null,
     };
     const cache = lensCacheRef.current;
@@ -284,7 +300,7 @@ export const Viewport: React.FC = () => {
       { ...state, quality: 'preview' },
       { width, height },
       { maxTextureSize },
-      alpha,
+      projectedAlpha,
       { depthBuffer, depth: depthField },
     );
     lensCacheRef.current = { ...cacheKey, plan: stage.plan };
@@ -912,9 +928,14 @@ export const Viewport: React.FC = () => {
                 }}
                 className="rounded border border-[color:var(--ui-border-1e2430)] bg-[var(--ui-bg-11141a)] block shadow-lg"
               />
-              {/* Geometry and Local Masks overlays have no renderer: the panels
-                  and their canvas entry points were deleted (not CSS-hidden) and
-                  FEATURE_VISIBILITY keeps both off on PC and mobile. */}
+              {/* WO-HF-03: guide lines live on the photo itself, so the drag
+                  maps straight to the pixels the source stage samples. */}
+              {image && isFeatureVisible('guidedUpright') && (
+                <GuidedUprightOverlay className="z-10" />
+              )}
+              {/* Local Masks overlay has no renderer: the panel and its canvas
+                  entry point were deleted (not CSS-hidden) and
+                  FEATURE_VISIBILITY keeps it off on PC and mobile. */}
               {image && isFeatureVisible('subjectMatteLensBlur') && isLensBlurDepthEditing && (
                 <LensBlurOverlay
                   className="z-10"

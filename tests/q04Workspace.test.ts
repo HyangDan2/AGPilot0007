@@ -10,6 +10,7 @@ import {
 } from '../src/poc/q04/editStateAdapter';
 import type { CustomRecipe } from '../src/types/film';
 import { computeVirtualWindow, indexAtOffset, scrollOffsetForIndex } from '../src/poc/q04/virtualization';
+import { RECIPE_SCHEMA_MAX } from '../src/engine/contracts/recipeValidation';
 import { virtualRange } from '../src/engine/image/workspace';
 import { DEFAULT_ADJUSTMENTS } from '../src/types/film';
 import { DEFAULT_CAMERA } from '../src/types/camera';
@@ -290,7 +291,7 @@ describe('Q04 EditState ↔ Q01 shared state adapter (IF-04)', () => {
     const shared = toSharedEditState(createEditState(), geometry);
     const v8 = recipeFromSharedEditState(toSharedEditState(framedEdit(), geometry), { id: 'rcp-v8', name: 'V8' });
 
-    expect(() => applyStoredRecipeToShared(shared, { ...v8, schemaVersion: 11 })).toThrow('Unsupported recipe version');
+    expect(() => applyStoredRecipeToShared(shared, { ...v8, schemaVersion: RECIPE_SCHEMA_MAX + 1 })).toThrow('Unsupported recipe version');
     const legacy = { ...v8, schemaVersion: 7 } as CustomRecipe;
     delete (legacy as { geometry?: unknown }).geometry;
     expect(() => applyStoredRecipeToShared(shared, legacy)).not.toThrow();

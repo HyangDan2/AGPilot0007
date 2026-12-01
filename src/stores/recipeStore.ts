@@ -23,6 +23,16 @@ import {
   hasRecipeV10Fields,
   validateRecipeV10,
 } from '../engine/contracts/recipeV10';
+import {
+  RECIPE_SCHEMA_V11,
+  hasRecipeV11Fields,
+  validateRecipeV11,
+} from '../engine/contracts/recipeV11';
+import {
+  guidedUprightIsNeutral,
+  normalizeGuidedUpright,
+  type GuidedUprightState,
+} from '../engine/contracts/guidedUpright';
 import { normalizeDevelop, isNeutralDevelop, type RawDevelopState } from '../engine/contracts/develop';
 import { normalizeLensBlur, isNeutralLensBlur, type LensBlurState } from '../engine/contracts/lensBlur';
 import { normalizeLocalAdjustments, localAdjustmentsActive, type LocalAdjustmentState } from '../engine/contracts/localAdjustments';
@@ -34,8 +44,15 @@ import { ADJUSTMENT_DEFINITIONS } from '../types/adjustments';
 import { getMargarinePreset } from '../presets/margarine';
 
 const RECIPES_IDB_KEY = resolveRecipeStorageKey((import.meta as any).env?.BASE_URL || '');
-/** Highest version the app can write; v10 is emitted only when v10 features are active. */
-export const CURRENT_SCHEMA_VERSION = RECIPE_SCHEMA_V10;
+/** Highest version the app can write; each feature group upgrades the record it needs. */
+export const CURRENT_SCHEMA_VERSION = RECIPE_SCHEMA_V11;
+
+/** v11 is written when the photo carries Guided Upright guide lines. */
+export function shouldWriteRecipeV11(state: {
+  guidedUpright?: GuidedUprightState | null;
+}): boolean {
+  return !!state.guidedUpright && !guidedUprightIsNeutral(state.guidedUpright);
+}
 
 /** v9 is written when optical or local adjustments are active (and no v10 feature is). */
 export function shouldWriteRecipeV9(state: {
@@ -94,13 +111,20 @@ function migrateRecipe(recipe: any): CustomRecipe {
   if (hasV9Fields && (declaredVersion === null || declaredVersion < RECIPE_SCHEMA_V9)) {
     throw new Error('Unexpected v9 field in recipe');
   }
-  if (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V10) {
+  const hasV11Fields = hasRecipeV11Fields(recipe);
+  if (hasV11Fields && (declaredVersion === null || declaredVersion < RECIPE_SCHEMA_V11)) {
+    throw new Error('Unexpected v11 field in recipe');
+  }
+  if (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V11) {
+    validateRecipeV11(recipe);
+  } else if (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V10) {
     validateRecipeV10(recipe);
   } else if (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V9) {
     validateRecipeV9(recipe);
   } else if (hasGeometry || (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V8)) {
     validateRecipeV8Geometry(recipe);
   }
+  const keepsV11 = declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V11;
   const keepsV10 = declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V10;
   const keepsV9 = !keepsV10 && declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V9 && hasV9Fields;
   const baseFilmId: FilmId = Object.hasOwn(FILM_PROFILES, recipe.baseFilmId) ? recipe.baseFilmId : 'FS-001';
@@ -118,7 +142,7 @@ function migrateRecipe(recipe: any): CustomRecipe {
     adjustments,
     createdAt: typeof recipe.createdAt === 'number' ? recipe.createdAt : Date.now(),
     updatedAt: typeof recipe.updatedAt === 'number' ? recipe.updatedAt : Date.now(),
-    schemaVersion: keepsV10 ? RECIPE_SCHEMA_V10 : keepsV9 ? RECIPE_SCHEMA_V9 : RECIPE_SCHEMA_V8,
+    schemaVersion: keepsV11 ? RECIPE_SCHEMA_V11 : keepsV10 ? RECIPE_SCHEMA_V10 : keepsV9 ? RECIPE_SCHEMA_V9 : RECIPE_SCHEMA_V8,
     geometry: hasGeometry ? normalizeRecipeV8Geometry(recipe) : IDENTITY_GEOMETRY,
     ...((keepsV9 || keepsV10) && Object.prototype.hasOwnProperty.call(recipe, 'optical')
       ? { optical: normalizeOpticalTransform(recipe.optical) }
@@ -131,6 +155,9 @@ function migrateRecipe(recipe: any): CustomRecipe {
       : {}),
     ...(keepsV10 && Object.prototype.hasOwnProperty.call(recipe, 'develop')
       ? { develop: normalizeDevelop(recipe.develop) }
+      : {}),
+    ...(keepsV11 && Object.prototype.hasOwnProperty.call(recipe, 'guidedUpright')
+      ? { guidedUpright: normalizeGuidedUpright(recipe.guidedUpright) }
       : {}),
     ...normalizeRecipeFeatures(recipe, adjustments),
   };

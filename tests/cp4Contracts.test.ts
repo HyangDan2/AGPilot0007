@@ -310,9 +310,9 @@ describe('CP4 recipe V10 (write 10, read 1-10)', () => {
     highlightRecovery: 0.25,
   });
 
-  it('declares 10 as both the write ceiling and the readable maximum', () => {
-    expect(CURRENT_SCHEMA_VERSION).toBe(10);
-    expect(RECIPE_SCHEMA_MAX).toBe(10);
+  it('declares the highest written schema as the readable maximum', () => {
+    expect(CURRENT_SCHEMA_VERSION).toBe(RECIPE_SCHEMA_MAX);
+    expect(RECIPE_SCHEMA_MAX).toBeGreaterThanOrEqual(10);
   });
 
   it('writes v10 intent only when lens blur or develop is active', () => {
@@ -390,9 +390,11 @@ describe('CP4 recipe V10 (write 10, read 1-10)', () => {
     ).toThrow(/exposure/);
   });
 
-  it('rejects versions beyond 10', () => {
+  it('rejects versions beyond the readable maximum', () => {
     expect(() =>
-      validateRecipeJSON(JSON.stringify({ ...recipeBase, schemaVersion: 11, geometry: IDENTITY_GEOMETRY })),
+      validateRecipeJSON(
+        JSON.stringify({ ...recipeBase, schemaVersion: RECIPE_SCHEMA_MAX + 1, geometry: IDENTITY_GEOMETRY }),
+      ),
     ).toThrow(/Unsupported recipe version/);
   });
 });

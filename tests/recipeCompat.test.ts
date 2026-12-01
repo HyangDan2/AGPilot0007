@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { validateRecipeJSON } from '../src/stores/recipeStore';
 import { DEFAULT_ADJUSTMENTS } from '../src/types/film';
 import { IDENTITY_GEOMETRY, assertRecipeVersionSupported, toRecipeV8 } from '../src/engine/contracts';
+import { RECIPE_SCHEMA_MAX } from '../src/engine/contracts/recipeValidation';
 import type { CustomRecipe } from '../src/types/film';
 
 describe('Recipe feature registry compatibility (schemas 1-8)', () => {
@@ -48,7 +49,7 @@ describe('Recipe feature registry compatibility (schemas 1-8)', () => {
   });
 
   it('rejects future schema versions', () => {
-    expect(() => validateRecipeJSON(JSON.stringify({ ...base, schemaVersion: 11 }))).toThrow(/Unsupported recipe version/);
+    expect(() => validateRecipeJSON(JSON.stringify({ ...base, schemaVersion: RECIPE_SCHEMA_MAX + 1 }))).toThrow(/Unsupported recipe version/);
   });
 
   it('round-trips v8 framing through JSON without losing values', () => {

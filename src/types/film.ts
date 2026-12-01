@@ -7,6 +7,7 @@ import type { OpticalTransform } from '../engine/contracts/optical';
 import type { LocalAdjustmentState } from '../engine/contracts/localAdjustments';
 import type { LensBlurState } from '../engine/contracts/lensBlur';
 import type { RawDevelopState } from '../engine/contracts/develop';
+import type { GuidedUprightState } from '../engine/contracts/guidedUpright';
 export type FilmId =
   | 'identity'
   | 'FS-001'
@@ -82,6 +83,8 @@ export interface CustomRecipe {
   localAdjustments?: LocalAdjustmentState;
   lensBlur?: LensBlurState;
   develop?: RawDevelopState;
+  /** WO-HF-03: guide lines, axis and crop policy (recipe schema 11+). */
+  guidedUpright?: GuidedUprightState;
   sharpening?:SharpeningSettings;
   colorMixer?: ColorMixerSettings;
   curves?: ToneCurves;

@@ -207,6 +207,13 @@ ${GEOMETRY_SHADER_CHUNK}
 void main() {
   vec2 p = q02_geometry_output_to_source(vUv);
   p = q02_optical_corrected_to_source(p);
+  // Outside the photo there is nothing to clamp onto: the valid-region edge is
+  // the boundary, so a warp that is shown uncropped reads as empty, not smeared
+  // (WO-HF-03 · WO-03 "OFF: transform and empty area shown").
+  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) {
+    outColor = vec4(0.0);
+    return;
+  }
   outColor = texture(u_q02_source, p);
 }`;
 
@@ -413,6 +420,37 @@ function sampleBilinear(
   }
 }
 
+export interface RgbaSourcePixels {
+  width: number;
+  height: number;
+  data: Uint8Array | Uint8ClampedArray;
+}
+
+/**
+ * The CPU mirror of the source stage's fragment shader: for every output pixel,
+ * map it back to the source and sample bilinearly. Pixels that map outside the
+ * photo stay transparent, exactly like the shader's boundary branch. Exported so
+ * QA tooling renders the same math the app does instead of its own copy.
+ */
+export function warpRgbaReference(
+  source: RgbaSourcePixels,
+  output: { width: number; height: number },
+  map: (point: { x: number; y: number }) => { x: number; y: number },
+  into?: Uint8ClampedArray | null,
+): Uint8ClampedArray {
+  const data = into ?? new Uint8ClampedArray(output.width * output.height * 4);
+  for (let y = 0; y < output.height; y++) {
+    const v = (y + 0.5) / output.height;
+    for (let x = 0; x < output.width; x++) {
+      const u = (x + 0.5) / output.width;
+      const point = map({ x: u, y: v });
+      if (!(point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1)) continue;
+      sampleBilinear(source, point.x, point.y, data, (y * output.width + x) * 4);
+    }
+  }
+  return data;
+}
+
 function renderCpu(
   canvas: HTMLCanvasElement | OffscreenCanvas,
   source: Q02SourceStageSource,
@@ -427,21 +465,11 @@ function renderCpu(
   if (!context) return false;
   const pixels = sourcePixels(source, sourceWidth, sourceHeight);
   const image = context.createImageData(outputWidth, outputHeight);
-  const out = image.data;
   const sourceAspect = sourceWidth / sourceHeight;
-
-  for (let y = 0; y < outputHeight; y++) {
-    const v = (y + 0.5) / outputHeight;
-    for (let x = 0; x < outputWidth; x++) {
-      const u = (x + 0.5) / outputWidth;
-      const geometryPoint = geometryOutputToSource({ x: u, y: v }, geometry, sourceAspect);
-      const sourcePoint = optical
-        ? opticalCorrectedToSource(geometryPoint, optical)
-        : geometryPoint;
-      sampleBilinear(pixels, sourcePoint.x, sourcePoint.y, out, (y * outputWidth + x) * 4);
-    }
-  }
-
+  warpRgbaReference(pixels, { width: outputWidth, height: outputHeight }, (point) => {
+    const geometryPoint = geometryOutputToSource(point, geometry, sourceAspect);
+    return optical ? opticalCorrectedToSource(geometryPoint, optical) : geometryPoint;
+  }, image.data);
   context.putImageData(image, 0, 0);
   return true;
 }
