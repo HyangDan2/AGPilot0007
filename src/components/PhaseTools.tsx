@@ -1,5 +1,4 @@
-import { Aperture, Thermometer } from 'lucide-react';
-import { LensBlurPanel } from './optical/LensBlurPanel';
+import { Thermometer } from 'lucide-react';
 import { DevelopPanel } from './raw/DevelopPanel';
 import { useEditorStore } from '../stores/editorStore';
 import { isFeatureVisible } from '../config/featureVisibility';
@@ -9,54 +8,30 @@ const sectionHeader =
 
 /**
  * Photo editing tools shared by the desktop AdjustmentPanel and the mobile
- * tools sheet, so a feature cannot appear in one layout and stay missing in
- * the other.
- *
- * HOTFIX — Mobile Legacy UI Removal: the legacy Geometry section (crop / rotate
- * / straighten / perspective) and the legacy Local Masks section (brush /
- * linear / radial / luminance / colour range) have no renderer here; they were
- * deleted, not hidden with CSS. `FEATURE_VISIBILITY` keeps both off for every
- * layout. The geometry engine, its state contracts and recipe compatibility
- * stay intact — old recipes still load and render.
- *
- * Lens blur keeps its own subject-matte correction brush, separate from the
- * local adjustment engine.
+ * tools sheet. Lens Blur & Subject Matte now lives in its own floating overlay
+ * (`LensBlurOverlayPanel`) alongside Color Lab, Tone Curve and Camera Effects,
+ * keeping the sidebar clean and preserving PC viewport dimensions.
  */
 export function PhaseTools() {
-  const { image, lensBlur, setLensBlur, rawDevelop, develop, setDevelop } = useEditorStore();
+  const { image, rawDevelop, develop, setDevelop } = useEditorStore();
 
   const asShot = rawDevelop?.report?.asShotTemperatureK != null
     ? { temperatureK: rawDevelop.report.asShotTemperatureK, tint: 0 }
     : null;
 
+  if (!image || !rawDevelop || !develop || !isFeatureVisible('rawDevelop')) {
+    return null;
+  }
+
   return (
     <div data-testid="phase-tools" className="space-y-6">
-      {image && isFeatureVisible('subjectMatteLensBlur') && (
-        <section className="space-y-2" data-testid="lens-blur-section">
-          <div className={sectionHeader}>
-            <Aperture className="w-3.5 h-3.5" />
-            <span className="flex-1">Lens blur</span>
-          </div>
-          <LensBlurPanel
-            state={lensBlur}
-            onChange={(patch) => {
-              setLensBlur(patch, false);
-              if (patch.enabled === false) useEditorStore.getState().setLensBlurDepthEditing(false);
-            }}
-            onCommitStart={() => setLensBlur({}, false)}
-            onCommitEnd={() => setLensBlur({}, true)}
-          />
-        </section>
-      )}
-      {image && rawDevelop && develop && isFeatureVisible('rawDevelop') && (
-        <section className="space-y-2" data-testid="develop-section">
-          <div className={sectionHeader}>
-            <Thermometer className="w-3.5 h-3.5" />
-            <span className="flex-1">RAW develop</span>
-          </div>
-          <DevelopPanel state={develop} asShot={asShot} onChange={setDevelop} />
-        </section>
-      )}
+      <section className="space-y-2" data-testid="develop-section">
+        <div className={sectionHeader}>
+          <Thermometer className="w-3.5 h-3.5" />
+          <span className="flex-1">RAW develop</span>
+        </div>
+        <DevelopPanel state={develop} asShot={asShot} onChange={setDevelop} />
+      </section>
     </div>
   );
 }

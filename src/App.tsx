@@ -3,6 +3,7 @@ import {ThemeFab} from './components/ThemeFab';
 import {ColorMixerButton} from './components/ColorMixer';
 import {ToneCurveButton} from './components/ToneCurve';
 import {CameraEffectsButton} from './components/CameraEffects';
+import {LensBlurButton} from './components/optical/LensBlurOverlayPanel';
 import { WorkspaceStrip } from './components/Workspace';
 import { VideoWorkspace } from './components/video/VideoWorkspace';
 import { FilterSetModal } from './components/FilterSet';
@@ -135,7 +136,7 @@ export const App: React.FC = () => {
               onClose={isTabletAdjustmentsOpen ? () => setIsTabletAdjustmentsOpen(false) : undefined}
             /></div>
             {!rightCollapsed&&<button type="button" aria-label="Collapse right sidebar" title="Collapse Adjustments" onClick={toggleRight} className="hidden xl:grid absolute left-0 top-1/2 z-10 -translate-y-1/2 place-items-center rounded-r border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-121722)] px-0.5 py-3 text-[color:var(--ui-text-slate200)]"><ChevronRight className="h-4 w-4"/></button>}
-            {rightCollapsed&&<aside aria-label="Collapsed adjustment sidebar" className="hidden xl:flex w-10 flex-col items-center gap-2 border-l border-[color:var(--ui-border-slate700)] bg-[var(--ui-bg-0d0f14)] py-3"><button type="button" aria-label="Expand right sidebar" title="Show Adjustments" onClick={toggleRight} className="rounded border border-[color:var(--ui-border-slate600)] p-1 text-[color:var(--ui-text-slate200)]"><ChevronLeft className="h-4 w-4"/></button><ColorMixerButton/><ToneCurveButton/><CameraEffectsButton/></aside>}
+            {rightCollapsed&&<aside aria-label="Collapsed adjustment sidebar" className="hidden xl:flex w-10 flex-col items-center gap-2 border-l border-[color:var(--ui-border-slate700)] bg-[var(--ui-bg-0d0f14)] py-3"><button type="button" aria-label="Expand right sidebar" title="Show Adjustments" onClick={toggleRight} className="rounded border border-[color:var(--ui-border-slate600)] p-1 text-[color:var(--ui-text-slate200)]"><ChevronLeft className="h-4 w-4"/></button><ColorMixerButton/><ToneCurveButton/><CameraEffectsButton/><LensBlurButton/></aside>}
           </div>
         </div>
 

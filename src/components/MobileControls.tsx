@@ -2,6 +2,7 @@ import {SharpeningControls} from './Sharpening';
 import { ColorMixerButton } from './ColorMixer';
 import { ToneCurveButton, CurveToolbar } from './ToneCurve';
 import { CameraEffectsButton } from './CameraEffects';
+import { LensBlurButton } from './optical/LensBlurOverlayPanel';
 import { FilterSetCard } from './FilterSet';
 import { PhaseTools } from './PhaseTools';
 import { ResetValueButton, RESET_VALUE_HINT } from './ResetValueButton';
@@ -220,7 +221,7 @@ export const MobileControls: React.FC = () => {
           <Wrench className="w-3.5 h-3.5 text-[color:var(--ui-text-amber-400)]" />
           Tools
         </button><ColorMixerButton onOpen={()=>setIsOpen(false)} /><ToneCurveButton onOpen={()=>setIsOpen(false)} />
-        <CameraEffectsButton onOpen={()=>setIsOpen(false)} /></>}
+        <CameraEffectsButton onOpen={()=>setIsOpen(false)} /><LensBlurButton onOpen={()=>setIsOpen(false)} /></>}
       </div>
 
 
@@ -239,6 +240,7 @@ export const MobileControls: React.FC = () => {
             <ColorMixerButton onOpen={()=>setIsOpen(false)} />
             <ToneCurveButton onOpen={()=>setIsOpen(false)} />
             <CameraEffectsButton onOpen={()=>setIsOpen(false)} />
+            <LensBlurButton onOpen={()=>setIsOpen(false)} />
             <div className="flex shrink-0 items-center gap-3 ml-3">
               <button onClick={resetAdjustments} title="Reset" aria-label="Reset adjustments" className="p-1 text-[color:var(--ui-text-slate400)]"><RotateCcw className="w-4 h-4" /></button>
               <button ref={closeRef} onClick={closeSheet} aria-label="Close adjustments" className="p-1 text-[color:var(--ui-text-slate300)]"><X className="w-5 h-5" /></button>

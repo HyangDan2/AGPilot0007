@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Maximize2, SlidersHorizontal, X } from 'lucide-react';
 import type { LensBlurState } from '../../engine/contracts/lensBlur';
 import { useEditorStore } from '../../stores/editorStore';
 import { useMaskUiStore } from '../../stores/maskUiStore';
@@ -120,9 +122,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   className = '',
 }) => {
   const lensPaintMode = useMaskUiStore((store) => store.lensPaintMode);
-  const lensBrushRadius = useMaskUiStore((store) => store.lensBrushRadius);
   const setLensPaintMode = useMaskUiStore((store) => store.setLensPaintMode);
-  const setLensBrushRadius = useMaskUiStore((store) => store.setLensBrushRadius);
   const storePainting = useEditorStore((store) => store.isLensBlurDepthEditing);
   const setPainting = useEditorStore((store) => store.setLensBlurDepthEditing);
 
@@ -174,6 +174,8 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const [modelLoadProgress, setModelLoadProgress] = useState<number | null>(null);
   const [modelLoadPhase, setModelLoadPhase] = useState<MatteWorkerPhase | null>(null);
   const [usedCacheResult, setUsedCacheResult] = useState(false);
+  const [isModelModalOpen, setIsModelModalOpen] = useState(false);
+  const [isInspectorModalOpen, setIsInspectorModalOpen] = useState(false);
 
   const compositionBaseRef = useRef<Uint8Array | null>(null);
   const compositionStrokesRef = useRef(0);
@@ -812,85 +814,110 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
           </span>
         </div>
 
-        {/* Capability-gated Neural Network Selector */}
-        <div className="space-y-1">
-          <label
-            htmlFor="matte-model-select"
-            className="flex items-center justify-between text-[10px] text-[color:var(--ui-text-slate400)]"
-          >
-            <span>AI model ({mobile ? 'Mobile' : 'PC'})</span>
-            <span className="font-mono uppercase">{activeOption.provider}</span>
-          </label>
-          <select
-            id="matte-model-select"
-            data-testid="matte-model-select"
-            className={selectClass}
-            value={activeCandidate.id}
-            disabled={disabled || matteBusy}
-            onChange={(event) => {
-              setSelectedMatteModelId(event.target.value);
-            }}
-          >
-            {modelOptions.map((option) => (
-              <option key={option.id} value={option.id} disabled={!option.enabled}>
-                {option.enabled
-                  ? `${option.label}${option.recommended ? ' ★' : ''}`
-                  : `${option.shortLabel} — ${option.disabledReason}`}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Explicit Load / Unload + Extract Actions (2-column grid, never overflows) */}
-        <div className="grid grid-cols-2 gap-1.5">
-          {modelLoading ? (
-            <button
-              type="button"
-              data-testid="matte-cancel"
-              onClick={handleCancelLoad}
-              className={`${btnBase} ${btnSecondary}`}
-            >
-              Cancel load
-            </button>
-          ) : isSelectedModelLoaded ? (
-            <button
-              type="button"
-              data-testid="matte-unload-model"
-              disabled={disabled || matteBusy}
-              onClick={handleUnloadModel}
-              className={`${btnBase} ${btnSecondary}`}
-              title="Release the loaded neural network from memory"
-            >
-              Unload model
-            </button>
-          ) : (
-            <button
-              type="button"
-              data-testid="matte-load-model"
-              disabled={disabled || matteBusy || !activeOption.enabled}
-              onClick={handleLoadModel}
-              className={`${btnBase} ${btnSecondary}`}
-              title={`Download & initialize ${activeOption.shortLabel} (~${activeOption.megabytes} MB)`}
-            >
-              Load ({activeOption.megabytes} MB)
-            </button>
-          )}
-
+        {/* Compact 1-row AI Model Chip -> Opens AI Model Selection Modal */}
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-[color:var(--ui-border-1e2430)] bg-[var(--ui-bg-11141a)] px-2.5 py-2">
+          <div className="min-w-0">
+            <div className="text-[10px] text-[color:var(--ui-text-slate400)]">
+              AI model · {mobile ? 'Mobile' : 'PC'} · {activeOption.provider.toUpperCase()}
+            </div>
+            <div className="truncate text-[11px] font-semibold text-[color:var(--ui-text-slate200)]" data-testid="matte-active-model">
+              {activeOption.shortLabel} ({activeOption.megabytes} MB)
+              {isSelectedModelLoaded ? ' · Loaded' : ''}
+            </div>
+          </div>
           <button
             type="button"
-            data-testid={matteAlpha ? 'matte-regenerate' : 'matte-auto'}
-            disabled={matteRunDisabled}
-            onClick={() => runAutoSubject(matteAlpha !== null)}
-            className={`${btnBase} ${btnPrimary}`}
-            title={
-              matteAlpha
-                ? 'Re-run segmentation with the selected model'
-                : 'Extract subject matte (loads selected model if needed)'
-            }
+            data-testid="matte-open-model-modal"
+            disabled={disabled}
+            onClick={() => setIsModelModalOpen(true)}
+            className={`${btnBase} ${btnSecondary} shrink-0 gap-1 px-2 py-1`}
           >
-            {matteAlpha ? 'Regenerate' : 'Auto subject'}
+            <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+            Model
           </button>
         </div>
+
+        {/* Primary Matte Actions */}
+        {!matteAlpha ? (
+          <div className="grid grid-cols-1 gap-1.5">
+            <button
+              type="button"
+              data-testid="matte-auto"
+              disabled={matteRunDisabled}
+              onClick={() => runAutoSubject(false)}
+              className={`${btnBase} ${btnPrimary} w-full`}
+              title="Extract subject matte (loads selected model if needed)"
+            >
+              Auto subject
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                data-testid="matte-regenerate"
+                disabled={matteRunDisabled}
+                onClick={() => runAutoSubject(true)}
+                className={`${btnBase} ${btnPrimary} px-1.5`}
+                title="Re-run segmentation with the selected model"
+              >
+                Regen
+              </button>
+              <button
+                type="button"
+                data-testid="lens-paint-mode-subject"
+                aria-pressed={paintActive && lensPaintMode === 'subject'}
+                disabled={disabled}
+                onClick={() => toggleBrush('subject')}
+                className={`${btnBase} ${paintActive ? btnPrimary : btnSecondary} px-1.5`}
+                title="Refine subject matte with brush (auto-hides popup)"
+              >
+                Brush
+              </button>
+              <button
+                type="button"
+                data-testid="matte-open-inspector"
+                disabled={disabled}
+                onClick={() => setIsInspectorModalOpen(true)}
+                className={`${btnBase} ${btnSecondary} gap-1 px-1.5`}
+                title="Open full-size Cutout / Alpha / Edges inspector"
+              >
+                <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                Inspect
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                data-testid="matte-undo"
+                className={`${btnBase} ${btnSecondary} py-1`}
+                disabled={disabled || !canUndo}
+                onClick={() => undo()}
+              >
+                Undo
+              </button>
+              <button
+                type="button"
+                data-testid="matte-redo"
+                className={`${btnBase} ${btnSecondary} py-1`}
+                disabled={disabled || !canRedo}
+                onClick={() => redo()}
+              >
+                Redo
+              </button>
+              <button
+                type="button"
+                data-testid="matte-clear"
+                disabled={disabled || matteStatus === 'running'}
+                onClick={clearSubject}
+                className={`${btnBase} ${btnSecondary} py-1`}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
 
         {matteBusy && (
           <div
@@ -908,7 +935,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
 
         {usedCacheResult && matteAlpha && (
           <p className="text-[10px] text-[color:var(--ui-text-slate400)]" data-testid="matte-cache-note">
-            Cached matte applied — click Regenerate to re-run.
+            Cached matte applied — click Regen to re-run.
           </p>
         )}
 
@@ -922,107 +949,239 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
           </div>
         )}
 
-        {/* Brush Refinement + Clear + Collapsible Inspector */}
-        {matteAlpha && (
-          <div className="space-y-2 border-t border-[color:var(--ui-border-1e2430)] pt-2">
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                data-testid="lens-paint-mode-subject"
-                aria-pressed={paintActive && lensPaintMode === 'subject'}
-                disabled={disabled}
-                onClick={() => toggleBrush('subject')}
-                className={`${btnBase} ${paintActive && lensPaintMode === 'subject' ? btnPrimary : btnSecondary}`}
-              >
-                + Add brush
-              </button>
-              <button
-                type="button"
-                data-testid="lens-paint-mode-erase"
-                aria-pressed={paintActive && lensPaintMode === 'erase'}
-                disabled={disabled}
-                onClick={() => toggleBrush('erase')}
-                className={`${btnBase} ${paintActive && lensPaintMode === 'erase' ? btnPrimary : btnSecondary}`}
-              >
-                − Erase brush
-              </button>
-            </div>
-
-            {paintActive && (
-              <div className="space-y-1">
-                <div className={sliderHeaderClass}>
-                  <span className={sliderLabelClass}>Brush size</span>
-                  <span className={sliderValueClass} data-testid="lens-brush-size-value">
-                    {percent(lensBrushRadius)}
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  data-testid="lens-brush-size"
-                  className={rangeClass}
-                  min={0.02}
-                  max={0.4}
-                  step={0.01}
-                  value={lensBrushRadius}
-                  disabled={disabled}
-                  onChange={(event) => setLensBrushRadius(Number(event.target.value))}
-                />
-              </div>
-            )}
-
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                data-testid="matte-undo"
-                className={`${btnBase} ${btnSecondary}`}
-                disabled={disabled || !canUndo}
-                onClick={() => undo()}
-              >
-                Undo
-              </button>
-              <button
-                type="button"
-                data-testid="matte-redo"
-                className={`${btnBase} ${btnSecondary}`}
-                disabled={disabled || !canRedo}
-                onClick={() => redo()}
-              >
-                Redo
-              </button>
-              <button
-                type="button"
-                data-testid="matte-clear"
-                disabled={disabled || matteStatus === 'running'}
-                onClick={clearSubject}
-                className={`${btnBase} ${btnSecondary}`}
-              >
-                Clear
-              </button>
-            </div>
-
-            <details
-              className="rounded-md border border-[color:var(--ui-border-1e2430)] bg-[var(--ui-bg-11141a)]/60 p-2"
-              data-testid="matte-inspector-details"
+        {/* AI Model Selection & Explicit Load Modal */}
+        {isModelModalOpen &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              data-testid="matte-model-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="AI Subject Matte Model"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setIsModelModalOpen(false);
+              }}
             >
-              <summary className="cursor-pointer select-none text-[11px] font-medium text-[color:var(--ui-text-slate300)]">
-                Inspect cutout & edges
-              </summary>
-              <div className="mt-2">
-                <MatteInspector
-                  alpha={matteAlpha}
-                  width={matteWidth}
-                  height={matteHeight}
-                  image={image?.previewCanvas ?? null}
-                  view={matteView}
-                  zoom={matteZoom}
-                  strokes={refineStrokes}
-                  onViewChange={setMatteView}
-                  onZoomChange={setMatteZoom}
-                />
+              <div className="w-full max-w-md overflow-hidden rounded-2xl border border-[color:var(--ui-border-2b3548)] bg-[var(--ui-bg-121722)] text-xs text-[color:var(--ui-text-slate200)] shadow-2xl">
+                <div className="flex items-center justify-between border-b border-[color:var(--ui-border-1e2430)] px-4 py-3">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[color:var(--ui-text-slate100)]">
+                      AI Subject Matte Model
+                    </h2>
+                    <p className="text-[11px] text-[color:var(--ui-text-slate400)]">
+                      {mobile
+                        ? 'Mobile environment: only memory-safe WASM models are enabled.'
+                        : gpuProbe.hasWebGpu && gpuProbe.hasShaderF16
+                          ? 'PC (WebGPU f16): all 3 models are available.'
+                          : 'PC (CPU/WASM): lightweight models are enabled.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close model modal"
+                    onClick={() => setIsModelModalOpen(false)}
+                    className="rounded p-1 text-[color:var(--ui-text-slate400)] hover:text-[color:var(--ui-text-slate100)]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2 p-4">
+                  <select
+                    data-testid="matte-model-select"
+                    aria-label="AI model select"
+                    className={selectClass}
+                    value={activeCandidate.id}
+                    disabled={disabled || matteBusy}
+                    onChange={(event) => setSelectedMatteModelId(event.target.value)}
+                  >
+                    {modelOptions.map((option) => (
+                      <option key={option.id} value={option.id} disabled={!option.enabled}>
+                        {option.enabled
+                          ? `${option.label}${option.recommended ? ' ★' : ''}`
+                          : `${option.shortLabel} — ${option.disabledReason}`}
+                      </option>
+                    ))}
+                  </select>
+
+                  <div className="space-y-1.5 pt-1">
+                    {modelOptions.map((option) => {
+                      const selected = option.id === activeCandidate.id;
+                      const loaded = option.id === loadedMatteModelId;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          disabled={!option.enabled || matteBusy}
+                          onClick={() => setSelectedMatteModelId(option.id)}
+                          className={`w-full rounded-xl border p-2.5 text-left transition-colors ${
+                            !option.enabled
+                              ? 'border-[color:var(--ui-border-1e2430)] bg-[var(--ui-bg-0d0f14)]/50 opacity-50 cursor-not-allowed'
+                              : selected
+                                ? 'border-indigo-500 bg-indigo-500/10 ring-1 ring-indigo-500/30'
+                                : 'border-[color:var(--ui-border-2b3548)] bg-[var(--ui-bg-11141a)] hover:border-indigo-400'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[color:var(--ui-text-slate100)]">
+                              {option.shortLabel} · {option.megabytes} MB
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {loaded && (
+                                <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-400">
+                                  Loaded
+                                </span>
+                              )}
+                              {option.recommended && option.enabled && (
+                                <span className="rounded bg-[color:var(--ui-accent)]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[color:var(--ui-accent)]">
+                                  Recommended
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-[color:var(--ui-text-slate400)]">
+                            {option.enabled
+                              ? `${option.inputSize}×${option.inputSize} grid · ${option.provider.toUpperCase()}`
+                              : option.disabledReason}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {matteBusy && (
+                    <div className="space-y-1 pt-1">
+                      <div className="flex justify-between text-[10px] text-[color:var(--ui-text-slate400)]">
+                        <span>{matteStatusText}</span>
+                        <span>{Math.round(progressFraction * 100)}%</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ui-bg-11141a)]">
+                        <div
+                          className="h-full bg-[var(--ui-accent)] transition-[width] duration-150"
+                          style={{ width: `${Math.round(progressFraction * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-[color:var(--ui-border-1e2430)] px-4 py-3">
+                  {modelLoading ? (
+                    <button
+                      type="button"
+                      data-testid="matte-cancel"
+                      onClick={handleCancelLoad}
+                      className={`${btnBase} ${btnSecondary}`}
+                    >
+                      Cancel load
+                    </button>
+                  ) : isSelectedModelLoaded ? (
+                    <button
+                      type="button"
+                      data-testid="matte-unload-model"
+                      disabled={disabled || matteBusy}
+                      onClick={handleUnloadModel}
+                      className={`${btnBase} ${btnSecondary}`}
+                    >
+                      Unload model
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      data-testid="matte-load-model"
+                      disabled={disabled || matteBusy || !activeOption.enabled}
+                      onClick={handleLoadModel}
+                      className={`${btnBase} ${btnPrimary}`}
+                    >
+                      Load ({activeOption.megabytes} MB)
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setIsModelModalOpen(false)}
+                    className={`${btnBase} ${btnSecondary}`}
+                  >
+                    Done
+                  </button>
+                </div>
               </div>
-            </details>
-          </div>
-        )}
+            </div>,
+            document.body,
+          )}
+
+        {/* Full-Size Cutout / Alpha / Edges Inspector Lightbox Modal */}
+        {isInspectorModalOpen &&
+          matteAlpha &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              data-testid="matte-inspector-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Inspect Subject Matte"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setIsInspectorModalOpen(false);
+              }}
+            >
+              <div className="flex max-h-[90dvh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[color:var(--ui-border-2b3548)] bg-[var(--ui-bg-121722)] text-xs text-[color:var(--ui-text-slate200)] shadow-2xl">
+                <div className="flex items-center justify-between border-b border-[color:var(--ui-border-1e2430)] px-4 py-3">
+                  <h2 className="text-sm font-semibold text-[color:var(--ui-text-slate100)]">
+                    Subject Matte Inspector
+                  </h2>
+                  <button
+                    type="button"
+                    aria-label="Close inspector"
+                    onClick={() => setIsInspectorModalOpen(false)}
+                    className="rounded p-1 text-[color:var(--ui-text-slate400)] hover:text-[color:var(--ui-text-slate100)]"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="flex-1 overflow-auto p-4">
+                  <MatteInspector
+                    alpha={matteAlpha}
+                    width={matteWidth}
+                    height={matteHeight}
+                    image={image?.previewCanvas ?? null}
+                    view={matteView}
+                    zoom={matteZoom}
+                    strokes={refineStrokes}
+                    onViewChange={setMatteView}
+                    onZoomChange={setMatteZoom}
+                    viewportClassName="max-h-[65dvh]"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-[color:var(--ui-border-1e2430)] px-4 py-2.5">
+                  <span className="text-[11px] text-[color:var(--ui-text-slate400)]">
+                    Check hair & edge transitions at 400%, then refine with the brush if needed.
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsInspectorModalOpen(false);
+                        toggleBrush('subject');
+                      }}
+                      className={`${btnBase} ${btnPrimary}`}
+                    >
+                      Refine with brush
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsInspectorModalOpen(false)}
+                      className={`${btnBase} ${btnSecondary}`}
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )}
 
         {/* Developer diagnostics hidden unless ?debug=1 or localStorage flag is set */}
         {showDebug && matteTimings && (

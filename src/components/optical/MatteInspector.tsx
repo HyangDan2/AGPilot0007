@@ -14,6 +14,7 @@ export interface MatteInspectorProps {
   onViewChange: (view: MatteView) => void;
   onZoomChange: (zoom: 100 | 400) => void;
   className?: string;
+  viewportClassName?: string;
 }
 
 const VIEWS: { value: MatteView; label: string }[] = [
@@ -52,6 +53,7 @@ export function MatteInspector({
   onViewChange,
   onZoomChange,
   className = '',
+  viewportClassName = 'max-h-72',
 }: MatteInspectorProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const edgeStrength = useMemo(
@@ -174,7 +176,7 @@ export function MatteInspector({
         ))}
       </div>
       <div
-        className={`max-h-72 overflow-auto rounded border border-[color:var(--ui-border-1e2430)] ${checkerboard}`}
+        className={`${viewportClassName} overflow-auto rounded border border-[color:var(--ui-border-1e2430)] ${checkerboard}`}
         data-testid="matte-inspector-viewport"
       >
         <canvas

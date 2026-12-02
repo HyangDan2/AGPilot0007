@@ -61,10 +61,10 @@ test.describe('mobile entry never loads the matte model', () => {
 
     await openPhoto(page);
 
-    await page.getByTestId('mobile-tools-open').click();
-    await expect(page.getByTestId('mobile-tools-panel')).toBeVisible();
-    const status = page.getByTestId('mobile-tools-panel').getByTestId('matte-status');
-    await status.scrollIntoViewIfNeeded();
+    await page.getByTestId('lens-blur-toggle').last().click();
+    const overlay = page.getByTestId('lens-blur-overlay-panel');
+    await expect(overlay).toBeVisible();
+    const status = overlay.getByTestId('matte-status');
     await expect(status).toBeVisible();
 
     // Give the panel's idle callbacks a chance to misbehave.

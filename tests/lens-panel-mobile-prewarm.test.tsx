@@ -209,7 +209,7 @@ afterEach(async () => {
 });
 
 describe('LensBlurPanel model selection & explicit load policy', () => {
-  it('never auto-prewarms on mobile and disables BiRefNet 512 in the dropdown', async () => {
+  it('never auto-prewarms on mobile and disables BiRefNet 512 in the model modal', async () => {
     charDevice(IPHONE_UA);
     const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
     resetDeviceProfileCache();
@@ -218,7 +218,14 @@ describe('LensBlurPanel model selection & explicit load policy', () => {
 
     expect(runner.prewarmCalls).toBe(0);
     expect(runner.loadCalls).toHaveLength(0);
-    const select = container.querySelector<HTMLSelectElement>('[data-testid="matte-model-select"]')!;
+
+    const openModal = container.querySelector<HTMLButtonElement>('[data-testid="matte-open-model-modal"]')!;
+    expect(openModal).not.toBeNull();
+    await act(async () => {
+      openModal.click();
+    });
+
+    const select = document.body.querySelector<HTMLSelectElement>('[data-testid="matte-model-select"]')!;
     expect(select).not.toBeNull();
     expect(select.value).toBe('modnet-512-fp16');
     const qualityOption = Array.from(select.options).find((o) => o.value === 'birefnet-lite-512-fp16');
@@ -243,7 +250,7 @@ describe('LensBlurPanel model selection & explicit load policy', () => {
     expect(runner.segments[0].options).toEqual({ modelId: 'modnet-512-fp16', provider: 'wasm' });
   });
 
-  it('never auto-prewarms on desktop either, and loads only when Load button is clicked', async () => {
+  it('never auto-prewarms on desktop either, and loads only when Load button is clicked in the modal', async () => {
     charDevice(DESKTOP_UA, 0, true);
     const { resetDeviceProfileCache } = await import('../src/engine/platform/deviceProfile');
     resetDeviceProfileCache();
@@ -252,17 +259,23 @@ describe('LensBlurPanel model selection & explicit load policy', () => {
 
     expect(runner.prewarmCalls).toBe(0);
     expect(runner.loadCalls).toHaveLength(0);
-    const select = container.querySelector<HTMLSelectElement>('[data-testid="matte-model-select"]')!;
+
+    const openModal = container.querySelector<HTMLButtonElement>('[data-testid="matte-open-model-modal"]')!;
+    await act(async () => {
+      openModal.click();
+    });
+
+    const select = document.body.querySelector<HTMLSelectElement>('[data-testid="matte-model-select"]')!;
     expect(select.value).toBe('birefnet-lite-512-fp16');
 
-    const loadBtn = container.querySelector<HTMLButtonElement>('[data-testid="matte-load-model"]')!;
+    const loadBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="matte-load-model"]')!;
     expect(loadBtn).not.toBeNull();
     await act(async () => {
       loadBtn.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     expect(runner.loadCalls).toEqual([{ modelId: 'birefnet-lite-512-fp16', provider: 'webgpu' }]);
-    expect(container.querySelector('[data-testid="matte-unload-model"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="matte-unload-model"]')).not.toBeNull();
   });
 
   it('starts the download only when Auto subject is pressed, from the preview canvas', async () => {

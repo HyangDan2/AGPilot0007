@@ -20,6 +20,7 @@ import { clampPreviewSize } from '../engine/platform/deviceProfile';
 import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/develop';
 import { geometryOutputSize } from '../engine/optical/geometry';
 import { LensBlurOverlay } from './optical/LensBlurOverlay';
+import { LensBlurOverlayPanel } from './optical/LensBlurOverlayPanel';
 import { isFeatureVisible } from '../config/featureVisibility';
 import { useMaskUiStore } from '../stores/maskUiStore';
 import { createQ02RenderRegistry } from '../engine/optical/modules';
@@ -1018,6 +1019,7 @@ export const Viewport: React.FC = () => {
               </div>
             )}
             <ColorMixerPanel />
+            <LensBlurOverlayPanel />
             {sharpeningMask&&<button type="button" data-photo-overlay onClick={()=>useEditorStore.getState().setSharpeningMask(false)} className="absolute right-3 top-3 z-30 rounded border border-[color:var(--ui-border-slate500)] bg-[var(--ui-bg-111722)] px-2 py-1 text-xs text-[color:var(--ui-text-amber-300)]">마스크 보기 종료 ×</button>}
             <DetailLoupe />
             <>{isToneCurveOpen && <Histogram bins={histogram} />}</>
