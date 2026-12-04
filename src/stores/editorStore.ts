@@ -141,6 +141,29 @@ export async function decodeEditorImage(file: File | Blob, signal?: AbortSignal)
   }
 }
 
+/**
+ * WO-HF-03.1 — guided upright edit transaction.
+ *
+ * The tool is an editing session: while it is open every change is a draft that
+ * the renderer shows but the undo stack does not record. Apply writes the draft
+ * as one history entry; Cancel puts back everything the session touched,
+ * including the history array and its cursor, so the photo behaves as if the
+ * tool had never been opened.
+ */
+export interface GuidedUprightSessionBaseline {
+  guidedUpright: GuidedUprightState;
+  optical: OpticalTransform | null;
+  geometry: GeometryTransform;
+  history: EditorSnapshot[];
+  historyIndex: number;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+export interface GuidedUprightSession {
+  baseline: GuidedUprightSessionBaseline;
+}
+
 export interface EditorSnapshot {
   sharpening: SharpeningSettings;
   colorMixer: ColorMixerSettings;
@@ -246,7 +269,15 @@ interface EditorState extends MixerUI {
   localAdjustments: LocalAdjustmentState;
   isCropEditing: boolean;
   guidedUpright: GuidedUprightState;
+  /** Open guided-upright editing transaction, null when the tool is closed. */
+  guidedUprightSession: GuidedUprightSession | null;
   setGuidedUpright: (patch: Partial<GuidedUprightState>, commit?: boolean) => void;
+  /** Opens the transaction and arms the overlay; a no-op when already open. */
+  beginGuidedUprightSession: () => void;
+  /** Closes the transaction with one history entry carrying guides·matrix·crop. */
+  commitGuidedUprightSession: () => void;
+  /** Closes the transaction and restores the state (and history) from entry. */
+  cancelGuidedUprightSession: () => void;
   /** One history step: guides, warp matrix and valid-region crop together. */
   applyGuidedUpright: (input: {
     state?: GuidedUprightState;
@@ -387,6 +418,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   geometry: IDENTITY_GEOMETRY,
   optical: null,
   guidedUpright: { ...EMPTY_GUIDED_UPRIGHT, guides: [] },
+  guidedUprightSession: null,
   localAdjustments: normalizeLocalAdjustments(undefined),
   hasOldSchoolSettings: false,
   isCameraEffectsOpen: false,
@@ -472,18 +504,99 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   setGuidedUpright: (patch, commit = false) => {
     const state = get();
     const guidedUpright = normalizeGuidedUpright({ ...state.guidedUpright, ...patch });
-    if (!commit) { set({ guidedUpright }); return; }
+    // Inside a session every change is a draft: the single history entry is
+    // written by commitGuidedUprightSession, never by a drag or a toggle.
+    if (!commit || state.guidedUprightSession) { set({ guidedUpright }); return; }
     if (sameGuidedUpright(guidedUpright, state.guidedUpright)) { set({ guidedUpright }); return; }
     const history = pushSnapshot(state, snapshotOf(state, { guidedUpright }));
     if (!history) { set({ guidedUpright }); return; }
     set({ guidedUpright, history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false });
+  },
+  beginGuidedUprightSession: () => {
+    const state = get();
+    if (state.guidedUprightSession) {
+      if (!state.guidedUpright.active) set({ guidedUpright: { ...state.guidedUpright, active: true } });
+      return;
+    }
+    set({
+      guidedUprightSession: {
+        baseline: {
+          guidedUpright: state.guidedUpright,
+          optical: state.optical,
+          geometry: state.geometry,
+          history: state.history,
+          historyIndex: state.historyIndex,
+          canUndo: state.canUndo,
+          canRedo: state.canRedo,
+        },
+      },
+      guidedUpright: { ...state.guidedUpright, active: true },
+    });
+  },
+  commitGuidedUprightSession: () => {
+    const state = get();
+    const session = state.guidedUprightSession;
+    const guidedUpright = normalizeGuidedUpright({ ...state.guidedUpright, active: false });
+    if (!session) {
+      set({ guidedUpright });
+      return;
+    }
+    const baseline = session.baseline;
+    const snapshot = snapshotOf(state, {
+      guidedUpright,
+      optical: state.optical,
+      geometry: state.geometry,
+    });
+    // A session that changed nothing must not add an empty undo step.
+    if (sameSnapshot(snapshot, baseline.history[baseline.historyIndex])) {
+      set({
+        guidedUpright,
+        guidedUprightSession: null,
+        history: baseline.history,
+        historyIndex: baseline.historyIndex,
+        canUndo: baseline.canUndo,
+        canRedo: baseline.canRedo,
+      });
+      return;
+    }
+    const history = [
+      ...baseline.history.slice(0, baseline.historyIndex + 1),
+      snapshot,
+    ].slice(-50);
+    set({
+      guidedUpright,
+      guidedUprightSession: null,
+      history,
+      historyIndex: history.length - 1,
+      canUndo: history.length > 1,
+      canRedo: false,
+    });
+  },
+  cancelGuidedUprightSession: () => {
+    const state = get();
+    const session = state.guidedUprightSession;
+    if (!session) {
+      set({ guidedUpright: normalizeGuidedUpright({ ...state.guidedUpright, active: false }) });
+      return;
+    }
+    const baseline = session.baseline;
+    set({
+      guidedUpright: baseline.guidedUpright,
+      optical: baseline.optical,
+      geometry: baseline.geometry,
+      history: baseline.history,
+      historyIndex: baseline.historyIndex,
+      canUndo: baseline.canUndo,
+      canRedo: baseline.canRedo,
+      guidedUprightSession: null,
+    });
   },
   applyGuidedUpright: (input) => {
     const state = get();
     const guidedUpright = normalizeGuidedUpright(input.state ?? state.guidedUpright);
     const optical = input.optical ? normalizeOpticalTransform(input.optical) : null;
     const geometry = geometryWithCrop(state.geometry, input.crop ? normalizeCrop(input.crop) : null);
-    if (input.commit === false) {
+    if (input.commit === false || state.guidedUprightSession) {
       set({ guidedUpright, optical, geometry });
       return;
     }
@@ -504,6 +617,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       active: state.guidedUpright.active,
     });
     const geometry = geometryWithCrop(state.geometry, null);
+    // Reset inside a session clears the draft only; Apply still decides whether
+    // there is a history entry to write.
+    if (state.guidedUprightSession) {
+      set({ guidedUpright, optical: null, geometry });
+      return;
+    }
     const history = pushSnapshot(state, snapshotOf(state, { guidedUpright, optical: null, geometry }));
     if (!history) {
       set({ guidedUpright, optical: null, geometry });
@@ -611,6 +730,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       history: [snapshot], historyIndex: 0, canUndo: false, canRedo: false,
       isColorMixerOpen:false,mixerPointId:null,
       isCropEditing:false,
+      guidedUprightSession: null,
       sharpeningMask:false,isSharpeningDragging:false,detailZoomReturn:null,
       image: img,
       rawSource,
@@ -704,6 +824,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   undo: () => {
+    // An open editing session owns history until Apply or Cancel.
+    if (get().guidedUprightSession) return;
     const { historyIndex, history } = get();
     if (historyIndex > 0) {
       const newIndex = historyIndex - 1;
@@ -720,6 +842,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   redo: () => {
+    if (get().guidedUprightSession) return;
     const { historyIndex, history } = get();
     if (historyIndex < history.length - 1) {
       const newIndex = historyIndex + 1;

@@ -164,6 +164,159 @@ describe('Guided Upright store integration', () => {
   });
 });
 
+describe('FIX-03 — guided upright edit transaction', () => {
+  beforeEach(() => {
+    resetFrameProjectionCache();
+    store.setState(store.getInitialState(), true);
+    store.getState().setImage(photo());
+  });
+
+  /** Solves and applies through the same path the panel and overlay use. */
+  function draft(lines: GuideLine[], commit = true) {
+    const state = store.getState();
+    const solved = planGuidedUpright({
+      state: { ...state.guidedUpright, guides: lines },
+      sourceAspect: ASPECT,
+    });
+    if (!solved.ok) throw new Error(solved.reason);
+    store.getState().applyGuidedUpright({
+      state: { ...state.guidedUpright, guides: lines },
+      optical: solved.plan.optical,
+      crop: solved.plan.crop,
+      commit,
+    });
+  }
+
+  const secondGuide: GuideLine[] = [
+    guides[0],
+    { a: { x: 0.7, y: 0.1 }, b: { x: 0.755, y: 0.9 } },
+  ];
+
+  it('keeps every draft out of the undo stack until Apply, then writes one entry', () => {
+    const before = store.getState();
+    const historyLength = before.history.length;
+
+    before.beginGuidedUprightSession();
+    expect(store.getState().guidedUprightSession).not.toBeNull();
+    expect(store.getState().guidedUpright.active).toBe(true);
+
+    // Two guides drawn, the axis switched, both re-solved: all of it draft.
+    store.getState().setGuidedUpright({ guides: [guides[0]] }, true);
+    draft(guides);
+    store.getState().setGuidedUpright({ mode: 'horizontal' }, true);
+    store.getState().setGuidedUpright({ mode: 'vertical' }, true);
+    draft(secondGuide);
+
+    const drafting = store.getState();
+    expect(drafting.optical).not.toBeNull();
+    expect(drafting.geometry.crop).not.toBeNull();
+    expect(drafting.history.length, 'drafts never add history').toBe(historyLength);
+    expect(drafting.historyIndex).toBe(before.historyIndex);
+
+    store.getState().commitGuidedUprightSession();
+    const applied = store.getState();
+    expect(applied.guidedUprightSession).toBeNull();
+    expect(applied.guidedUpright.active).toBe(false);
+    expect(applied.history.length).toBe(historyLength + 1);
+    expect(applied.guidedUpright.guides[1].b.x).toBeCloseTo(secondGuide[1].b.x, 6);
+    expect(applied.optical).not.toBeNull();
+
+    // One Undo takes guides, matrix and crop back together; Redo puts them back.
+    store.getState().undo();
+    expect(store.getState().guidedUpright.guides).toHaveLength(0);
+    expect(store.getState().optical).toBeNull();
+    expect(store.getState().geometry.crop).toBeNull();
+    expect(store.getState().historyIndex).toBe(historyLength - 1);
+
+    store.getState().redo();
+    expect(store.getState().guidedUpright.guides[1].b.x).toBeCloseTo(secondGuide[1].b.x, 6);
+    expect(store.getState().optical).not.toBeNull();
+    expect(store.getState().geometry.crop).not.toBeNull();
+  });
+
+  it('Cancel restores the entry state and the history exactly', () => {
+    draft(guides);
+    store.getState().undo(); // start from an untouched frame with a redo available
+    const entry = store.getState();
+    const entryHistory = entry.history;
+    const entryIndex = entry.historyIndex;
+    const entryCanRedo = entry.canRedo;
+    expect(entryCanRedo).toBe(true);
+
+    entry.beginGuidedUprightSession();
+    store.getState().setGuidedUpright({ guides: secondGuide }, false);
+    draft(secondGuide);
+    store.getState().setGuidedUpright({ constrainCrop: false }, true);
+    draft(secondGuide);
+    expect(store.getState().optical).not.toBeNull();
+
+    store.getState().cancelGuidedUprightSession();
+    const cancelled = store.getState();
+    expect(cancelled.guidedUprightSession).toBeNull();
+    expect(cancelled.guidedUpright.active).toBe(false);
+    expect(cancelled.guidedUpright.guides).toHaveLength(0);
+    expect(cancelled.optical).toBeNull();
+    expect(cancelled.geometry.crop).toBeNull();
+    expect(cancelled.history, 'the history array is the entry one').toBe(entryHistory);
+    expect(cancelled.historyIndex).toBe(entryIndex);
+    expect(cancelled.canRedo).toBe(true);
+
+    // And the redo that was pending before the tool opened still works.
+    store.getState().redo();
+    expect(store.getState().optical).not.toBeNull();
+  });
+
+  it('commits nothing when the tool opened and closed without a change', () => {
+    const before = store.getState();
+    const historyLength = before.history.length;
+    before.beginGuidedUprightSession();
+    store.getState().commitGuidedUprightSession();
+    const after = store.getState();
+    expect(after.history.length).toBe(historyLength);
+    expect(after.guidedUpright.active).toBe(false);
+    expect(after.canUndo).toBe(false);
+  });
+
+  it('keeps Reset inside the session as a draft and lets Cancel bring it back', () => {
+    draft(guides);
+    const committed = store.getState();
+    const historyLength = committed.history.length;
+
+    committed.beginGuidedUprightSession();
+    store.getState().resetGuidedUpright();
+    const reset = store.getState();
+    expect(reset.optical).toBeNull();
+    expect(reset.guidedUpright.guides).toHaveLength(0);
+    expect(reset.history.length, 'Reset is draft-only inside a session').toBe(historyLength);
+
+    store.getState().cancelGuidedUprightSession();
+    const cancelled = store.getState();
+    expect(cancelled.guidedUpright.guides).toHaveLength(2);
+    expect(cancelled.optical).not.toBeNull();
+    expect(cancelled.history.length).toBe(historyLength);
+  });
+
+  it('blocks Undo/Redo while the session owns the history', () => {
+    draft(guides);
+    const historyLength = store.getState().history.length;
+    store.getState().beginGuidedUprightSession();
+    store.getState().undo();
+    expect(store.getState().optical).not.toBeNull();
+    expect(store.getState().history.length).toBe(historyLength);
+    store.getState().commitGuidedUprightSession();
+  });
+
+  it('a guide drawn with swapped endpoints stores one identical correction', () => {
+    draft(guides);
+    const forward = store.getState().optical?.homography;
+    const entry = store.getState();
+    entry.beginGuidedUprightSession();
+    draft([{ a: guides[0].b, b: guides[0].a }, { a: guides[1].b, b: guides[1].a }]);
+    store.getState().commitGuidedUprightSession();
+    expect(store.getState().optical?.homography).toEqual(forward);
+  });
+});
+
 describe('frameProjection — AI metadata follows the warp (case D)', () => {
   beforeEach(() => {
     resetFrameProjectionCache();

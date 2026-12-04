@@ -166,3 +166,12 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - 레시피 스키마 11이 기준선(`guidedUpright`)을 저장합니다. 스키마 상한 검사를 고칠 때 `CURRENT_SCHEMA_VERSION`/`RECIPE_SCHEMA_MAX` 하드코딩 대신 두 상수를 비교하세요.
 - 검증: `npx vitest run tests/guided-upright.test.ts tests/guided-upright-store.test.tsx`, `HF03_OUT=docs/uat/hf-03/assets npx vitest run tools/qa/hf03-upright-gallery.test.ts`, UI 캡처 `node tools/qa/hf03-ui-capture.mjs --base http://localhost:5188 --out docs/uat/hf-03/assets/ui` (개발 서버를 먼저 띄우고 `LD_LIBRARY_PATH`에 `.pwlibs` 경로가 필요합니다).
 - 주의: 오버레이 SVG는 viewBox가 1×1이라 `strokeWidth`·`r`을 픽셀 단위로 주면 화면 전체를 덮습니다. `vectorEffect="non-scaling-stroke"` 또는 유저 단위(0.00x)를 쓰세요.
+
+## Guided Upright — WO-HF-03.1 교정 규칙
+
+- 해는 입력 순서에 의존하면 안 됩니다. `canonicalGuides()`가 각 선을 축 방향으로 정렬하고 두 선을 위치로 정렬하며, 목표점의 시작점은 사용자가 그린 시작점과 같은 쪽에 대응시킵니다(`along` 부호). 이 정규화를 건드릴 때는 `tests/guided-upright-direction.test.ts`의 8가지 순서 조합을 반드시 함께 돌리세요.
+- 4점 사영이 병적이면(가까운 평행선) 가드가 `excessive-warp`로 거부하지 않고 두 선이 합의하는 평균 기울기의 **회전**으로 대체합니다. 프레임을 가로지르는 수렴선(간판·건물)은 4점 사영이 그대로 쓰입니다.
+- 편집은 트랜잭션입니다: `beginGuidedUprightSession` → draft 변경(`setGuidedUpright`/`applyGuidedUpright`는 세션 중 이력을 쓰지 않음) → `commitGuidedUprightSession`(1개 엔트리) 또는 `cancelGuidedUprightSession`(이력 배열·인덱스까지 복원). 세션 중 `undo`/`redo`는 차단됩니다.
+- 모바일은 `guidedUpright.active`이면 `MobileControls`가 전용 편집 바(`mobile-upright-editor`)로 바뀌고 조정 시트를 닫습니다. 기준선 핸들은 viewBox 원이 아니라 픽셀 DOM이며 터치에서 히트 반경 30 px입니다. 상세 수치는 기본 접힘입니다.
+- 검증: `npx vitest run tests/guided-upright.test.ts tests/guided-upright-store.test.tsx tests/guided-upright-direction.test.ts`, 실사진 UAT `node tools/qa/hf03-1-uat-capture.mjs --photos <사진폴더> --out docs/uat/hf-03/assets/uat-real`, 모바일 측정 `node tools/qa/hf03-1-mobile-check.mjs --photo <사진>`.
+- 실사진 UAT에서 Lens Blur를 쓰려면 `public/models/birefnet-lite-512-fp16.onnx`(SHA-256 고정)와 `public/ort/1.31.1/` 런타임이 필요합니다. 둘 다 저장소에 커밋하지 않습니다. WebGPU 어댑터가 없는 환경에서는 브라우저 UA를 폰으로 두면 앱의 CPU(WASM) 마테 경로가 돕니다.

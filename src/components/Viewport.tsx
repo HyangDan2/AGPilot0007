@@ -116,6 +116,16 @@ export const Viewport: React.FC = () => {
   // so the canvas always shows the committed crop.
   const frameGeometry = geometry;
 
+  // WO-HF-03.1 — entering the Upright editor on a phone puts the whole photo
+  // back in the frame: a guide line can only be drawn on an edge the user can
+  // see, so a zoomed/panned view is reset to fit when the tool opens.
+  const guidedUprightActive = useEditorStore((s) => s.guidedUpright.active);
+  useEffect(() => {
+    if (!guidedUprightActive) return;
+    if (typeof window === 'undefined' || !window.matchMedia('(max-width: 767px)').matches) return;
+    useEditorStore.getState().resetZoomPan();
+  }, [guidedUprightActive]);
+
   const [containerSize, setContainerSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,

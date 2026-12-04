@@ -4,6 +4,7 @@ import { ToneCurveButton, CurveToolbar } from './ToneCurve';
 import { CameraEffectsButton } from './CameraEffects';
 import { FilterSetCard } from './FilterSet';
 import { PhaseTools } from './PhaseTools';
+import { GuidedUprightPanel } from './geometry/GuidedUprightPanel';
 import { ResetValueButton, RESET_VALUE_HINT } from './ResetValueButton';
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../stores/editorStore';
@@ -144,6 +145,24 @@ export const MobileControls: React.FC = () => {
     return () => { window.removeEventListener('keydown', onKey); media.removeEventListener('change', onResize); };
   }, [isOpen]);
   useEffect(() => { if (isMargarineOpen || isFilterSetOpen) setIsOpen(false); }, [isMargarineOpen,isFilterSetOpen]);
+
+  // WO-HF-03.1 — dedicated Upright editing mode. While the tool is open the
+  // adjustment sheet is gone and the photo owns the screen: the bottom area is
+  // a slim bar in normal flow, so it shrinks the photo instead of covering it
+  // and the guide lines stay fully visible.
+  const uprightEditing = useEditorStore((s) => s.guidedUpright.active || s.guidedUprightSession !== null);
+  useEffect(() => { if (uprightEditing) setIsOpen(false); }, [uprightEditing]);
+
+  if (uprightEditing) {
+    return (
+      <div
+        data-testid="mobile-upright-editor"
+        className="flex flex-col bg-[var(--ui-bg-0e1117)] border-t border-[color:var(--ui-border-1d232f)] z-30 flex-shrink-0 select-none pb-[env(safe-area-inset-bottom)] shadow-2xl"
+      >
+        <GuidedUprightPanel variant="compact" />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col bg-[var(--ui-bg-0e1117)] border-t border-[color:var(--ui-border-1d232f)] z-30 flex-shrink-0 select-none pb-[env(safe-area-inset-bottom)] shadow-2xl">

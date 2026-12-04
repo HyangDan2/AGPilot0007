@@ -24,7 +24,10 @@ import type { GuideLine } from '../../engine/contracts/guidedUpright';
 import { imageAspect, applyGuidedUprightFromGuides } from './guidedUprightActions';
 
 const HANDLE_RADIUS_PX = 22;
+/** Fingers are wider than a mouse: the same drag gets a 44px+ target on touch. */
+const TOUCH_HANDLE_RADIUS_PX = 30;
 const LINE_HIT_PX = 18;
+const TOUCH_LINE_HIT_PX = 24;
 const MIN_LINE_PX = 12;
 
 type DragTarget =
@@ -46,6 +49,12 @@ export function GuidedUprightOverlay({ className = '' }: GuidedUprightOverlayPro
   const frameRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<{ target: DragTarget; origin: GuideLine[]; start: Point2 } | null>(null);
   const [dragging, setDragging] = useState<DragTarget['kind'] | null>(null);
+  const [coarsePointer] = useState(
+    () => typeof window !== 'undefined' && !!window.matchMedia && window.matchMedia('(pointer: coarse)').matches,
+  );
+  const handleRadius = coarsePointer ? TOUCH_HANDLE_RADIUS_PX : HANDLE_RADIUS_PX;
+  const lineHit = coarsePointer ? TOUCH_LINE_HIT_PX : LINE_HIT_PX;
+  const handleSize = coarsePointer ? 30 : 18;
 
   const sourceAspect = image ? imageAspect(image) : 1;
   const inverseOptical = useMemo(() => {
@@ -89,7 +98,7 @@ export function GuidedUprightOverlay({ className = '' }: GuidedUprightOverlayPro
     for (let index = 0; index < drawn.length; index++) {
       for (const end of [0, 1] as const) {
         const point = pixelsFor(drawn[index][end === 0 ? 'a' : 'b']);
-        if (Math.hypot(point.x - pointer.x, point.y - pointer.y) <= HANDLE_RADIUS_PX) {
+        if (Math.hypot(point.x - pointer.x, point.y - pointer.y) <= handleRadius) {
           return { kind: 'endpoint', guide: index, end };
         }
       }
@@ -103,7 +112,7 @@ export function GuidedUprightOverlay({ className = '' }: GuidedUprightOverlayPro
       if (lengthSq < 1) continue;
       const t = Math.max(0, Math.min(1, ((pointer.x - a.x) * dx + (pointer.y - a.y) * dy) / lengthSq));
       const distance = Math.hypot(pointer.x - (a.x + dx * t), pointer.y - (a.y + dy * t));
-      if (distance <= LINE_HIT_PX) return { kind: 'line', guide: index };
+      if (distance <= lineHit) return { kind: 'line', guide: index };
     }
     return null;
   };
@@ -230,19 +239,16 @@ export function GuidedUprightOverlay({ className = '' }: GuidedUprightOverlayPro
               vectorEffect="non-scaling-stroke"
             />
             {([guide.a, guide.b] as Point2[]).map((point, endIndex) => (
-              <circle
-                key={`handle-${endIndex}`}
-                data-testid={`guided-upright-handle-${index}-${endIndex}`}
-                cx={point.x}
-                cy={point.y}
-                // ViewBox is one unit wide: a pixel radius would be hundreds of
-                // user units and paint over the whole photo.
-                r={0.009}
-                fill="rgba(17, 20, 26, 0.9)"
-                stroke="rgba(250, 204, 21, 1)"
-                strokeWidth={2}
-                vectorEffect="non-scaling-stroke"
-              />
+              <text
+                key={`endpoint-label-${endIndex}`}
+                x={point.x}
+                y={point.y}
+                aria-hidden="true"
+                fill="transparent"
+                fontSize={0.001}
+              >
+                {endIndex + 1}
+              </text>
             ))}
             <text
               x={(guide.a.x + guide.b.x) / 2}
@@ -260,6 +266,31 @@ export function GuidedUprightOverlay({ className = '' }: GuidedUprightOverlayPro
           </g>
         ))}
       </svg>
+      {/* Endpoint handles are drawn in pixel space, not in the 1-unit viewBox:
+          a circle in user units would stretch with the photo's aspect, and on a
+          phone the handle has to stay a finger-sized target whatever the frame. */}
+      {drawn.map((guide, index) =>
+        ([
+          ['a', guide.a],
+          ['b', guide.b],
+        ] as const).map(([end, point], endIndex) => (
+          <span
+            key={`handle-${index}-${end}`}
+            data-testid={`guided-upright-handle-${index}-${endIndex}`}
+            data-touch-target-px={handleRadius * 2}
+            aria-hidden="true"
+            className="pointer-events-none absolute rounded-full border-2 border-amber-300 bg-[rgba(17,20,26,0.9)] shadow"
+            style={{
+              left: `${point.x * 100}%`,
+              top: `${point.y * 100}%`,
+              width: `${handleSize}px`,
+              height: `${handleSize}px`,
+              marginLeft: `${-handleSize / 2}px`,
+              marginTop: `${-handleSize / 2}px`,
+            }}
+          />
+        )),
+      )}
     </div>
   );
 }

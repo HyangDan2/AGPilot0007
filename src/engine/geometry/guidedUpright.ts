@@ -283,6 +283,42 @@ export function guideToCorrected(guide: GuideLine, context: GuideContext): [Poin
  * Every rejection names a machine-readable reason so the panel can say what to
  * fix instead of silently doing nothing.
  */
+/**
+ * WO-HF-03.1 — the solve must not depend on how a guide was drawn.
+ *
+ * A guide is two points, and a drag can produce either order (top→bottom or
+ * bottom→top, left→right or right→left); the two guides can also be entered in
+ * either order. None of that is information about the photo, so it must not
+ * reach the numbers. Each guide is oriented along the axis (its start is the
+ * top endpoint for vertical, the left endpoint for horizontal) and the pair is
+ * sorted by position before anything is measured, which makes every one of the
+ * eight permutations produce exactly the same homography and crop.
+ */
+export interface CanonicalGuideSet {
+  /** Oriented and sorted guides, in the order the solve works in. */
+  guides: GuideLine[];
+  /** Canonical index → the index the user's guide had, for reporting. */
+  fromCanonical: number[];
+}
+
+export function canonicalGuides(
+  guides: readonly GuideLine[],
+  mode: GuidedUprightMode,
+): CanonicalGuideSet {
+  const oriented = guides.map((guide) => {
+    const swap = mode === 'vertical'
+      ? guide.a.y > guide.b.y
+      : guide.a.x > guide.b.x;
+    return swap ? { a: guide.b, b: guide.a } : { a: guide.a, b: guide.b };
+  });
+  const midpoint = (guide: GuideLine) =>
+    mode === 'vertical' ? (guide.a.x + guide.b.x) / 2 : (guide.a.y + guide.b.y) / 2;
+  const order = oriented
+    .map((_, index) => index)
+    .sort((left, right) => midpoint(oriented[left]) - midpoint(oriented[right]) || left - right);
+  return { guides: order.map((index) => oriented[index]), fromCanonical: order };
+}
+
 export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResult {
   const state = normalizeGuidedUpright({
     active: true,
@@ -298,12 +334,13 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
   const correctedAspect = rotatedAspect(rotation, sourceAspect);
   const mode = state.mode;
   const axisMetric = mode === 'vertical' ? { x: 0, y: 1 } : { x: 1, y: 0 };
+  const canonical = canonicalGuides(state.guides, mode);
 
   const pre: [MetricPoint, MetricPoint][] = [];
   const targets: [MetricPoint, MetricPoint][] = [];
   const deviations: number[] = [];
 
-  for (const guide of state.guides) {
+  for (const guide of canonical.guides) {
     // The target is where the guide's own source line must land: a guide is
     // stored in source NIS, so it describes the photo, not the current warp.
     // Solving against the guide rather than against its on-screen appearance is
@@ -348,9 +385,15 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
     const midpoint = { x: (metricA.x + metricB.x) / 2, y: (metricA.y + metricB.y) / 2 };
     const half = segment / 2;
     pre.push([metricA, metricB]);
+    // The target keeps the guide's own start at the target's start. Without
+    // this the two correspondences can be crossed (a half turn inside the
+    // solve), which is what made a reversed guide, or a rotated frame whose
+    // axis points the other way in source space, fail instead of correcting.
+    const along = (metricA.x - midpoint.x) * direction.x + (metricA.y - midpoint.y) * direction.y;
+    const sign = along >= 0 ? 1 : -1;
     targets.push([
-      { x: midpoint.x - direction.x * half, y: midpoint.y - direction.y * half },
-      { x: midpoint.x + direction.x * half, y: midpoint.y + direction.y * half },
+      { x: midpoint.x + direction.x * half * sign, y: midpoint.y + direction.y * half * sign },
+      { x: midpoint.x - direction.x * half * sign, y: midpoint.y - direction.y * half * sign },
     ]);
   }
 
@@ -364,6 +407,16 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
     { x: 0, y: 1 },
   ];
 
+  // Report per guide in the order the user entered them, not the order the
+  // solve used, so the panel's "Line 1 / Line 2" keeps meaning what it drew.
+  const byGuide = <T,>(canonicalValues: readonly T[], fallback: T): [T, T] => {
+    const out: T[] = [fallback, fallback];
+    canonical.fromCanonical.forEach((originalIndex, canonicalIndex) => {
+      if (originalIndex === 0 || originalIndex === 1) out[originalIndex] = canonicalValues[canonicalIndex];
+    });
+    return [out[0], out[1]];
+  };
+
   if (vanishingPoint === null && maximumDeviation <= 0.05) {
     return {
       ok: true,
@@ -371,7 +424,7 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
         homography: IDENTITY_MAT3,
         validQuad: corners,
         residualDeg: [0, 0],
-        deviationDeg: [deviations[0], deviations[1]],
+        deviationDeg: byGuide(deviations, 0),
         parallelismDeg: 0,
         vanishingPoint: null,
         skipped: true,
@@ -386,36 +439,76 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
   // coordinate the stage must sample there.
   const from: Point2[] = [targets[0][0], targets[0][1], targets[1][0], targets[1][1]];
   const to: Point2[] = [pre[0][0], pre[0][1], pre[1][0], pre[1][1]];
-  const metricMatrix = homographyFromFourPoints(from, to);
-  if (!metricMatrix) return { ok: false, reason: 'degenerate' };
 
-  // Re-express the metric homography in NIS: NIS → metric is a similarity, so
+  // Re-express a metric homography in NIS: NIS → metric is a similarity, so
   // the matrix is conjugated by the frame's aspect matrix.
   const aspectMatrix: Mat3 = [sourceAspect, 0, -0.5 * sourceAspect, 0, 1, -0.5, 0, 0, 1];
   const aspectInverse: Mat3 = [1 / sourceAspect, 0, 0.5, 0, 1, 0.5, 0, 0, 1];
-  const homography = multiplyMat3(aspectInverse, multiplyMat3(metricMatrix, aspectMatrix)).map((value) =>
-    Math.abs(value) < EPSILON ? 0 : value,
-  );
-  if (!homography.every(Number.isFinite) || !isInvertibleMat3(homography)) {
-    return { ok: false, reason: 'degenerate' };
-  }
+  const toNis = (metricMatrix: Mat3): Mat3 =>
+    multiplyMat3(aspectInverse, multiplyMat3(metricMatrix, aspectMatrix)).map((value) =>
+      Math.abs(value) < EPSILON ? 0 : value,
+    );
 
-  // Guards: no runaway magnification, no folding, image stays near the frame.
-  const validQuad = corners.map((corner) => applyOpticalHomography(homography, corner));
-  for (const corner of validQuad) {
-    if (!Number.isFinite(corner.x) || !Number.isFinite(corner.y)) return { ok: false, reason: 'degenerate' };
-    if (corner.x < -1 || corner.x > 2 || corner.y < -1 || corner.y > 2) return { ok: false, reason: 'excessive-warp' };
+  /** Null when the matrix is usable, otherwise the reason the panel should show. */
+  const guard = (matrix: Mat3 | null): { reason: GuidedUprightFailure; quad: Point2[] } | null => {
+    if (!matrix || !matrix.every(Number.isFinite) || !isInvertibleMat3(matrix)) {
+      return { reason: 'degenerate', quad: [] };
+    }
+    // No runaway magnification, no folding, image stays near the frame.
+    const quad = corners.map((corner) => applyOpticalHomography(matrix, corner));
+    for (const corner of quad) {
+      if (!Number.isFinite(corner.x) || !Number.isFinite(corner.y)) return { reason: 'degenerate', quad };
+      if (corner.x < -1 || corner.x > 2 || corner.y < -1 || corner.y > 2) {
+        return { reason: 'excessive-warp', quad };
+      }
+    }
+    if (!isConvex(quad)) return { reason: 'excessive-warp', quad };
+    if (jacobianSign(matrix) <= 0) return { reason: 'excessive-warp', quad };
+    return null;
+  };
+
+  const metricMatrix = homographyFromFourPoints(from, to);
+  let homography = metricMatrix ? toNis(metricMatrix) : null;
+  let guarded = guard(homography);
+
+  // Two guides that sit close together and point almost the same way leave the
+  // four-point perspective ill-conditioned: it technically fits the guides but
+  // throws the rest of the frame across the screen, which the guards call an
+  // excessive warp. What those guides actually say is a rotation — the average
+  // tilt the two lines agree on — so that is the honest correction to show
+  // instead of a rejection (real photos have plenty of near-parallel edges).
+  if (guarded) {
+    const meanDeviation = (deviations[0] + deviations[1]) / 2;
+    // Sign: the matrix maps corrected → source, so the frame is turned by the
+    // negative of the tilt the guides agree on.
+    const radians = (-meanDeviation * Math.PI) / 180;
+    const rotationMetric: Mat3 = [
+      Math.cos(radians),
+      -Math.sin(radians),
+      0,
+      Math.sin(radians),
+      Math.cos(radians),
+      0,
+      0,
+      0,
+      1,
+    ];
+    const rotated = toNis(rotationMetric);
+    const rotationGuard = guard(rotated);
+    if (rotationGuard) return { ok: false, reason: guarded.reason };
+    homography = rotated;
+    guarded = null;
   }
-  if (!isConvex(validQuad)) return { ok: false, reason: 'excessive-warp' };
-  if (jacobianSign(homography) <= 0) return { ok: false, reason: 'excessive-warp' };
+  const validQuad = guarded ? [] : corners.map((corner) => applyOpticalHomography(homography as Mat3, corner));
+  const matrix = homography as Mat3;
 
   // Residual: measure the guides after the correction, in the frame the user
   // sees, rather than trusting the solve.
-  const corrected = state.guides.map((guide) => {
+  const corrected = canonical.guides.map((guide) => {
     const [a, b] = guideToCorrected(guide, {
       sourceAspect,
       rotation,
-      optical: { version: 1, homography },
+      optical: { version: 1, homography: matrix },
     });
     return {
       a: toMetric(a, correctedAspect),
@@ -423,15 +516,15 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
     };
   });
   const signedAngles = corrected.map((segment) => angleFromAxis(subtract(segment.b, segment.a), mode));
-  const residual: [number, number] = [Math.abs(signedAngles[0]), Math.abs(signedAngles[1])];
+  const residual: [number, number] = byGuide(signedAngles.map(Math.abs), 0);
 
   return {
     ok: true,
     solution: {
-      homography,
+      homography: matrix,
       validQuad,
       residualDeg: residual,
-      deviationDeg: [deviations[0], deviations[1]],
+      deviationDeg: byGuide(deviations, 0),
       parallelismDeg: Math.abs(signedAngles[0] - signedAngles[1]),
       vanishingPoint,
       skipped: false,

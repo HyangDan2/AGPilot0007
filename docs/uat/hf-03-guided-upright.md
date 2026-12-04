@@ -117,3 +117,155 @@ Preview(960 px) · Export(2×) · 차이(×4 강조):
 3. **E2E 스펙 미추가**: UI 캡처는 스펙이 아니라 `tools/qa/hf03-ui-capture.mjs` 실행으로 만들었습니다. Playwright 정식 스펙(`tests/e2e/guided-upright.spec.ts`)은 이번 범위에 넣지 않았습니다.
 4. **타일 Export 실측 미확인**: 타일 경로가 같은 행렬을 쓰는 것은 코드 경로로 확인했지만, 6000 px 실측 타일 이음매는 확인하지 못했습니다.
 5. Case A~D는 **정답을 아는 합성 장면**입니다. 실제 건축 사진으로의 주관적 품질 평가는 별도입니다.
+
+---
+
+# WO-HF-03.1 — Guided Upright Final Correction (FIX-01 ~ FIX-04)
+
+- 기준선: `cd6679e` (`feature/hf-03-guided-upright`, WO-HF-03 산출물)
+- 이번 브랜치: `feature/hf-03-1-upright-correction` — `cd6679e` 위에서 이어서 작업
+- 엔진·프레임 투영 아키텍처는 그대로. Subject Matte / Depth / CoC / PSF 엔진 무수정, Local Masks는 계속 Hide.
+- 아래 실사진은 **합성 장면이 아니라 공개 라이선스 실제 사진**이며, 앱에 업로드해 화면에서 직접 기준선을 드래그한 결과입니다.
+
+## FIX-01 — Guide Direction Independence
+
+### 무엇이 틀렸나
+
+브리프의 첫 항목은 "기준선 시작점·끝점 순서와 기준선 입력 순서에 관계없이 같은 교정"입니다. 재현해 보니 실제로 달랐습니다.
+
+| 입력 | 기존 결과 |
+| --- | --- |
+| 선1 위→아래, 선2 위→아래 | 정상 교정 |
+| 선1 아래→위 (같은 선을 반대로 그림) | `degenerate`(교정 거부) |
+| 두 선 모두 반대로 그림 | `degenerate` / `excessive-warp` |
+
+원인은 두 가지였습니다.
+
+1. **대응점 순서 불일치**: 교정 목표점은 "각 선의 중점 + 축 방향 ±길이/2"로 대칭 생성되는데, 원본 끝점은 사용자가 그린 순서 그대로 대응시켰습니다. 선을 반대로 그리면 목표의 두 점과 원본의 두 점이 **엇갈려** 대응되어, 같은 선이 180° 뒤집힌 변환이 되어 버립니다.
+2. (같은 뿌리) **회전된 프레임**: 회전 90°/270°에서 축 방향이 소스 좌표계에서 반대로 향하기 때문에 같은 엇갈림이 생겨, 회전된 사진은 정상적인 기준선으로도 교정이 거부됐습니다(이번에 함께 해결).
+
+### 어떻게 고쳤나 — `src/engine/geometry/guidedUpright.ts`
+
+- `canonicalGuides()`: 각 기준선을 축 방향으로 정렬(수직은 위→아래, 수평은 좌→우)하고, 두 선을 위치(수직: 중점 x, 수평: 중점 y)로 정렬합니다. **여덟 가지 순서 조합이 같은 입력으로 정규화**됩니다.
+- 목표점 생성 시 `along = (선 시작점 − 중점)·축방향`의 부호를 사용해, 목표의 시작점이 **사용자가 그린 선의 시작점과 같은 쪽**에 놓이도록 대응을 고정합니다.
+- 패널의 "Line 1/Line 2"는 사용자가 그린 순서로 되돌려 표시합니다(`byGuide`).
+
+### 증빙 — `tests/guided-upright-direction.test.ts` (14건)
+
+정확한 행렬(소수 9자리)·Crop 사각형·평행도·유효 quad가 8가지 순서 조합에서 **완전히 동일**함을 확인합니다.
+
+| 케이스 | 조합 | 결과 |
+| --- | --- | --- |
+| 건축 수직, 가로 프레임 | 8가지 | 동일 |
+| 건축 수직, 프레임 90° 회전(수평 축) | 8가지 | 동일 |
+| 건축 수직, 프레임 270° 회전(수평 축) | 8가지 | 동일 |
+| 건축 수직, 상하 반전(180°) | 8가지 | 동일 |
+| 수평(간판), 가로 프레임 | 8가지 | 동일 |
+| 수평(간판), 90°/270° 회전 | 각 8가지 | 동일 |
+| 평행 지평선(무한대 소실점) | 8가지 | 동일 |
+| 이미 수직인 프레임 | 8가지 | 동일(변환 스킵 유지) |
+
+추가로 **가까이 붙은 거의 평행한 두 선**에서 4점 사영이 병적(ill-conditioned)이 되어 프레임 전체가 화면 밖으로 튀던 문제를 확인했습니다(세로 인물 사진에서 두 나무 기둥 사이 0.06 간격 → 코너가 x=3.4까지 이동). 이 경우 4점 해가 가드(코너 범위·볼록성·자코비안)를 통과하지 못하면 **두 선이 합의하는 평균 기울기만큼의 회전**으로 대체합니다. 근거리 평행선에서 정직한 교정은 회전이기 때문이고, 반대로 간판처럼 프레임을 가로지르는 수렴선은 4점 사영이 안정적으로 풀려 그대로 사용합니다.
+
+## FIX-02 — Mobile Editing UX
+
+| 요구 | 구현 |
+| --- | --- |
+| Geometry 편집 중 전용 이미지 편집 모드 | `guidedUpright.active`이면 `MobileControls`가 필름 캐러셀·조정 시트를 내리고 **전용 편집 바**(`mobile-upright-editor`)를 일반 흐름에 렌더 → 사진 영역이 줄어들 뿐 가려지지 않음 |
+| Adjustment Sheet가 이미지·기준선을 가리지 않음 | 편집 진입 시 시트를 닫고, 편집 중에는 시트를 열 수 없음(바로 대체). 측정: 편집 전 시트가 사진 영역 637 px 중 **283 px(44%)**를 덮음 → 편집 중 **0 px** |
+| 사진 전체가 화면에 Fit | 편집 진입 시 모바일에서 줌·팬을 1.0 / (0,0)으로 리셋. 사진 상단 56 px, 하단 바 위까지 전체 표시(`photoAboveBar: true`) |
+| 기준선 양 끝점 터치 조작 영역 | 터치(pointer: coarse)에서 히트 반경 22 → **30 px(지름 60 px)**, 선 히트 18 → 24 px. 핸들은 viewBox 단위 원 대신 **픽셀 크기 DOM**(30 px)으로 그려 종횡비에 늘어나지 않음 |
+| Apply / Cancel / Reset 접근성 | 최소 높이 **44 px** 버튼을 바 안에 고정, 스크롤 없이 뷰포트 안(`insideViewport: true`) |
+| 상세 수치 접기(collapsible) | 기본 **접힘**. `Details`(44 px) 토글로 잔여 각도·평행도·Crop 유지율·Before/After·Crop 정책을 바 **위로** 펼침(높이 195 px, 펼쳐도 기준선 영역과 겹치지 않음: overlay bottom 494 < details top 534) |
+
+| 모바일 — 편집 전(시트가 사진 44%를 덮음) | 모바일 — 전용 편집 모드 | 모바일 — 터치로 기준선 2개 |
+| --- | --- | --- |
+| ![before](./hf-03/assets/uat-real/mobile/mobile-02-adjustment-sheet.png) | ![mode](./hf-03/assets/uat-real/mobile/mobile-03-upright-mode.png) | ![touch](./hf-03/assets/uat-real/mobile/mobile-04-guides-touch.png) |
+
+| 모바일 — 상세 수치 펼침 | 모바일 — Apply 결과 | 모바일 — Cancel 복원 |
+| --- | --- | --- |
+| ![details](./hf-03/assets/uat-real/mobile/mobile-05-details.png) | ![applied](./hf-03/assets/uat-real/mobile/mobile-06-applied.png) | ![cancel](./hf-03/assets/uat-real/mobile/mobile-07-cancelled.png) |
+
+측정값(Chromium 390×844, 터치): 기준선 핸들 30 px(히트 지름 60 px), Apply/Cancel/Reset 모두 44 px, 사진 전체가 바 위에 표시(`photoAboveBar: true`), 페이지 오류 0건.
+
+PC 패널도 같은 규칙입니다 — 상세 수치를 접어도 Apply/Cancel/Reset은 남고, 편집 중에는 Undo/Redo가 잠깁니다(트랜잭션 소유).
+
+| PC — 편집 중(draft, Undo 잠김) | PC — 상세 접힘 | PC — Apply 후 |
+| --- | --- | --- |
+| ![pc draft](./hf-03/assets/uat-real/pc/pc-panel-draft.png) | ![pc collapsed](./hf-03/assets/uat-real/pc/pc-panel-collapsed.png) | ![pc applied](./hf-03/assets/uat-real/pc/pc-panel-applied.png) | 상세 수치는 기본 접힘이며, 펼친 상태에서 표시된 값은 `Line 1 1.15° → 0.00° · Line 2 4.85° → 0.00° · Parallel 0.00° · Crop kept 93%`입니다.
+
+## FIX-03 — Edit Transaction
+
+편집은 이제 **트랜잭션**입니다(`src/stores/editorStore.ts`).
+
+| 동작 | 이전 | 지금 |
+| --- | --- | --- |
+| 편집 중 기준선 드래그·축 전환·Crop 정책 변경 | 조작마다 히스토리 push(여러 Undo 단계) | **draft**: 렌더만 갱신, 히스토리 불변 |
+| Apply | 조작 수만큼 이력 | **정확히 1개** 엔트리(기준선 + Homography + Crop 원자적) |
+| Cancel | 화면만 되돌리고 이력은 남음 | 진입 시점의 **guidedUpright·optical·geometry·history 배열·historyIndex·canUndo/canRedo**까지 그대로 복원 |
+| 세션 중 Undo/Redo | 이력이 깨짐 | 차단(세션이 이력을 소유) |
+| 변경 없는 Apply | 빈 이력 1개 | 이력 추가 없음 |
+| Reset | 즉시 커밋 | 세션 중에는 draft 초기화, Apply가 결정 |
+
+증빙 — `tests/guided-upright-store.test.tsx` (22건, 신규 6건 포함)
+
+- draft 4회(선 1개 → 해 적용 → 축 전환 → 다른 선) 후에도 `history.length` 불변, Apply 후 `+1`
+- Apply → Undo 1회로 기준선·행렬·Crop이 함께 사라지고, Redo로 함께 복원
+- Cancel 후 `history` 배열이 **진입 시점과 동일 참조**, `historyIndex`·`canRedo`까지 복원(세션 전 대기 중이던 Redo도 그대로 동작)
+- 변경 없는 Apply는 이력 0, Reset-in-session은 draft-only
+- 반대로 그린 기준선(끝점 교환)으로 Apply해도 행렬 동일
+
+## FIX-04 — Real Photo UAT
+
+세 장 모두 **실제 사진**입니다. 앱에 업로드 → 화면에서 포인터로 기준선 2개 → Apply → Export 다이얼로그에서 실제 파일 생성.
+
+| 케이스 | 사진 / 출처 | 기준선 | 패널 표시 | 결과 |
+| --- | --- | --- | --- | --- |
+| A 건물 수직 원근 | Hotel Henri, 24th St (Tdorante10, CC BY-SA 4.0) | 2개(Vertical) | −2.45° / 3.00° → **0.00° / 0.00°** · Parallel 0.00° · Crop 69% | 1061×1591 Export |
+| B 비스듬한 간판 수평 | Senator Restaurant (Wiki.cullin, CC0) | 2개(Horizontal) | −12.15° / −11.23° → **0.00° / 0.00°** · Parallel 0.00° · Crop 83% | 1163×1418 Export |
+| C 인물 + Lens Blur | Gion, Kyoto (Basile Morin, CC BY-SA 4.0) | 2개(Vertical) + Lens Blur | 1.15° / 4.85° → **0.00° / 0.00°** · Parallel 0.00° · Crop 93% | 1855×1237 Export |
+
+### Case A — 건물 수직 원근
+
+| 원본 | 기준선 | 교정 결과 | Export |
+| --- | --- | --- | --- |
+| ![a1](./hf-03/assets/uat-real/case-a-building-vertical/01-original.png) | ![a2](./hf-03/assets/uat-real/case-a-building-vertical/02-guides.png) | ![a3](./hf-03/assets/uat-real/case-a-building-vertical/03-corrected.png) | ![a4](./hf-03/assets/uat-real/case-a-building-vertical/04-export.jpg) |
+
+### Case B — 비스듬한 간판의 수평 교정
+
+| 원본 | 기준선(간판 상·하단) | 교정 결과 | Export |
+| --- | --- | --- | --- |
+| ![b1](./hf-03/assets/uat-real/case-b-sign-horizontal/01-original.png) | ![b2](./hf-03/assets/uat-real/case-b-sign-horizontal/02-guides.png) | ![b3](./hf-03/assets/uat-real/case-b-sign-horizontal/03-corrected.png) | ![b4](./hf-03/assets/uat-real/case-b-sign-horizontal/04-export.jpg) |
+
+### Case C — 인물 + Lens Blur 적용 후 원근 교정
+
+Lens Blur는 앱의 실제 경로로 적용했습니다: `Lens blur` 켜기 → `Auto subject` → 마테 생성(`Ready · 2.1% soft edge`, 320 grid) → 기준선 → Apply. 프리뷰·Export 모두 마테를 같은 행렬로 교정 프레임에 투영하므로, **교정 후에도 초점 인물은 선명하고 배경 보케가 피사체 경계를 따라갑니다.**
+
+| Lens Blur 적용(교정 전) | 기준선 | 교정 결과(블러 유지) | Export |
+| --- | --- | --- | --- |
+| ![c0](./hf-03/assets/uat-real/case-c-person-lens-blur/00-lens-blur.png) | ![c2](./hf-03/assets/uat-real/case-c-person-lens-blur/02-guides.png) | ![c3](./hf-03/assets/uat-real/case-c-person-lens-blur/03-corrected.png) | ![c4](./hf-03/assets/uat-real/case-c-person-lens-blur/04-export.jpg) |
+
+사진 출처·라이선스(각 저작자 표시):
+
+- A: [File:24th Street 5th 6th Avs Mid 02 - Hotel Henri.jpg](https://commons.wikimedia.org/wiki/File:24th_Street_5th_6th_Avs_Mid_02_-_Hotel_Henri.jpg) — Tdorante10, CC BY-SA 4.0
+- B: [File:Senator Restaurant neon sign and storefront - Toronto, Canada.jpg](https://commons.wikimedia.org/wiki/File:Senator_Restaurant_neon_sign_and_storefront_-_Toronto,_Canada.jpg) — Wiki.cullin, CC0
+- C: [File:Portrait photograph of a walking woman wearing a red yukata with an oil-paper umbrella, in Gion, Kyoto, Japan.jpg](https://commons.wikimedia.org/wiki/File:Portrait_photograph_of_a_walking_woman_wearing_a_red_yukata_with_an_oil-paper_umbrella,_in_Gion,_Kyoto,_Japan.jpg) — Basile Morin, CC BY-SA 4.0
+- 원본·기준선·교정 결과·Export는 위 표의 파일이며, 캡처 스크립트는 `tools/qa/hf03-1-uat-capture.mjs`(모바일: `tools/qa/hf03-1-mobile-check.mjs`), 원본 수치는 `assets/uat-real/summary.json`입니다.
+
+## Release Gate
+
+- **Production Build 1회**: `tsc && vite build` **성공**(exit 0, 14.96 s, `dist/` 189 MB, PWA precache 56). WO-HF-03에서 컨테이너 `RLIMIT_DATA` 2 GiB 때문에 실패했던 항목으로, `NODE_OPTIONS=--max-old-space-size=1400 --max-semi-space-size=64`로 V8 힙을 상한 안에 두면 통과합니다.
+- 변경 범위 테스트만 수행(전체 스위트 반복 없음):
+  - `tests/guided-upright-direction.test.ts` **14/14**
+  - `tests/guided-upright-store.test.tsx` **22/22**
+  - `tests/guided-upright.test.ts` **21/21** (기존)
+  - `tsc --noEmit` **0 errors**
+- 모바일 조작: 위 FIX-02 표의 Chromium 390×844 터치 측정값(시트 0 px 덮음, 버튼 44 px, 핸들 60 px 히트, 상세 기본 접힘).
+
+## UNVERIFIED (실기기/환경)
+
+1. **실기기(iOS Safari·Android Chrome) 미검증**: 터치 감도, 실제 시트 제스처, 발열은 컨테이너 Chromium으로만 확인했습니다.
+2. **Lens Blur 마테 모델 경로**: 이 컨테이너에는 WebGPU 어댑터가 없어, 앱이 자체 폴백으로 쓰는 **CPU(WASM) U2-Netp 320** 경로로 Case C를 수행했습니다(앱 UI에 `Ready · 2.1% soft edge`, 진단에 `u2netp-320-fp32-compat / wasm` 표시). WebGPU에서 BiRefNet 512가 도는 경로는 이번에 실행하지 못했습니다.
+3. **6000 px 타일 Export 이음매** 미실측(코드 경로상 같은 행렬 사용은 유지).
+4. **실사진 주관 품질 평가**: 세 장 모두 실제 사진이지만, 다양한 촬영 조건(광각 왜곡·렌즈 왜곡)에서의 체감 품질은 별도 검수 대상입니다.
+5. Case C의 인물 사진은 세로 인물 사진이 아니라 3:2 가로 사진(교토 골목)이며, 교정은 좌우 건물 수직선 기준입니다.
