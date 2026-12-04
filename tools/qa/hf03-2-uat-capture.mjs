@@ -146,18 +146,12 @@ try {
       return { undoEnabled: undoButton ? !undoButton.hasAttribute('disabled') : null };
     });
 
-    // Export through the product's Export dialog, at the app's own 50% preset.
+    // Export through the product's Export dialog at its Full (100 %) resolution,
+    // which is the crop the plan produced at the photo's own pixels.
     await page.getByRole('button', { name: /^Export/ }).first().click();
     await page.waitForTimeout(800);
     await page.getByRole('button', { name: /Prepare Photo/ }).first().click();
     await page.waitForSelector('text=Download File', { timeout: 240000 });
-    const half = page.getByRole('button', { name: /^50%$/ }).first();
-    if (await half.count()) {
-      await half.click();
-      await page.waitForTimeout(400);
-      await page.getByRole('button', { name: /Prepare Photo/ }).first().click().catch(() => undefined);
-      await page.waitForSelector('text=Download File', { timeout: 240000 });
-    }
     const downloadPromise = page.waitForEvent('download', { timeout: 120000 });
     await page.getByRole('button', { name: /Download File/ }).first().click();
     const download = await downloadPromise;
