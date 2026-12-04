@@ -173,7 +173,7 @@ Preview(960 px) · Export(2×) · 차이(×4 강조):
 | --- | --- |
 | Geometry 편집 중 전용 이미지 편집 모드 | `guidedUpright.active`이면 `MobileControls`가 필름 캐러셀·조정 시트를 내리고 **전용 편집 바**(`mobile-upright-editor`)를 일반 흐름에 렌더 → 사진 영역이 줄어들 뿐 가려지지 않음 |
 | Adjustment Sheet가 이미지·기준선을 가리지 않음 | 편집 진입 시 시트를 닫고, 편집 중에는 시트를 열 수 없음(바로 대체). 측정: 편집 전 시트가 사진 영역 637 px 중 **283 px(44%)**를 덮음 → 편집 중 **0 px** |
-| 사진 전체가 화면에 Fit | 편집 진입 시 모바일에서 줌·팬을 1.0 / (0,0)으로 리셋. 사진 상단 56 px, 하단 바 위까지 전체 표시(`photoAboveBar: true`) |
+| 사진 전체가 화면에 Fit | 편집 진입 시 모바일에서 줌·팬을 1.0 / (0,0)으로 리셋. 실측: 핀치로 **310 %**까지 확대한 사진이 편집 진입과 동시에 **100 %**로 돌아왔고, 사진은 상단 56 px부터 바 위까지 전체 표시(`photoAboveBar: true`) |
 | 기준선 양 끝점 터치 조작 영역 | 터치(pointer: coarse)에서 히트 반경 22 → **30 px(지름 60 px)**, 선 히트 18 → 24 px. 핸들은 viewBox 단위 원 대신 **픽셀 크기 DOM**(30 px)으로 그려 종횡비에 늘어나지 않음 |
 | Apply / Cancel / Reset 접근성 | 최소 높이 **44 px** 버튼을 바 안에 고정, 스크롤 없이 뷰포트 안(`insideViewport: true`) |
 | 상세 수치 접기(collapsible) | 기본 **접힘**. `Details`(44 px) 토글로 잔여 각도·평행도·Crop 유지율·Before/After·Crop 정책을 바 **위로** 펼침(높이 195 px, 펼쳐도 기준선 영역과 겹치지 않음: overlay bottom 494 < details top 534) |
@@ -181,6 +181,10 @@ Preview(960 px) · Export(2×) · 차이(×4 강조):
 | 모바일 — 편집 전(시트가 사진 44%를 덮음) | 모바일 — 전용 편집 모드 | 모바일 — 터치로 기준선 2개 |
 | --- | --- | --- |
 | ![before](./hf-03/assets/uat-real/mobile/mobile-02-adjustment-sheet.png) | ![mode](./hf-03/assets/uat-real/mobile/mobile-03-upright-mode.png) | ![touch](./hf-03/assets/uat-real/mobile/mobile-04-guides-touch.png) |
+
+| 모바일 — 확대(310%) 후 편집 진입 시 Fit 복귀 | 모바일 — 상세 수치 펼침 | 모바일 — Apply 결과 |
+| --- | --- | --- |
+| ![zoom reset](./hf-03/assets/uat-real/mobile/mobile-08-zoom-reset.png) | ![details](./hf-03/assets/uat-real/mobile/mobile-05-details.png) | ![applied](./hf-03/assets/uat-real/mobile/mobile-06-applied.png) |
 
 | 모바일 — 상세 수치 펼침 | 모바일 — Apply 결과 | 모바일 — Cancel 복원 |
 | --- | --- | --- |
