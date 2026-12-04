@@ -346,7 +346,7 @@ export function GuidedUprightPanel({ variant = 'full' }: GuidedUprightPanelProps
         <button
           type="button"
           data-testid="guided-upright-apply"
-          disabled={guided.guides.length < 2 || !!failed}
+          disabled={!editable || guided.guides.length < 2 || !!failed}
           onClick={apply}
           className={buttonClass}
         >
@@ -355,7 +355,7 @@ export function GuidedUprightPanel({ variant = 'full' }: GuidedUprightPanelProps
         <button
           type="button"
           data-testid="guided-upright-cancel"
-          disabled={!sessionOpen && !guided.guides.length}
+          disabled={!sessionOpen}
           onClick={cancel}
           className={buttonClass}
         >
