@@ -186,9 +186,9 @@ Preview(960 px) · Export(2×) · 차이(×4 강조):
 | --- | --- | --- |
 | ![zoom reset](./hf-03/assets/uat-real/mobile/mobile-08-zoom-reset.png) | ![details](./hf-03/assets/uat-real/mobile/mobile-05-details.png) | ![applied](./hf-03/assets/uat-real/mobile/mobile-06-applied.png) |
 
-| 모바일 — 상세 수치 펼침 | 모바일 — Apply 결과 | 모바일 — Cancel 복원 |
-| --- | --- | --- |
-| ![details](./hf-03/assets/uat-real/mobile/mobile-05-details.png) | ![applied](./hf-03/assets/uat-real/mobile/mobile-06-applied.png) | ![cancel](./hf-03/assets/uat-real/mobile/mobile-07-cancelled.png) |
+| 모바일 — Cancel 복원(편집 바·가이드 사라짐) | 모바일 — 편집 전 화면 |
+| --- | --- |
+| ![cancel](./hf-03/assets/uat-real/mobile/mobile-07-cancelled.png) | ![editor](./hf-03/assets/uat-real/mobile/mobile-01-editor.png) |
 
 측정값(Chromium 390×844, 터치): 기준선 핸들 30 px(히트 지름 60 px), Apply/Cancel/Reset 모두 44 px, 사진 전체가 바 위에 표시(`photoAboveBar: true`), 페이지 오류 0건.
 
