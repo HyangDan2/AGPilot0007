@@ -1,0 +1,46 @@
+[
+  {
+    "case": "case-a-building-vertical",
+    "file": "docs/uat/hf-03/assets/uat-real-03-2/case-a-building-vertical/04-export.jpg",
+    "size": [
+      1123,
+      1684
+    ],
+    "darkShare": 0.804,
+    "emptyEdgePx": {
+      "top": 0,
+      "bottom": 0,
+      "left": 0,
+      "right": 0
+    },
+    "emptyEdgeShare": {
+      "top": 0.0,
+      "bottom": 0.0,
+      "left": 0.0,
+      "right": 0.0
+    },
+    "worstEdgePx": 0
+  },
+  {
+    "case": "case-b-sign-horizontal",
+    "file": "docs/uat/hf-03/assets/uat-real-03-2/case-b-sign-horizontal/04-export.jpg",
+    "size": [
+      1146,
+      1397
+    ],
+    "darkShare": 6.456,
+    "emptyEdgePx": {
+      "top": 0,
+      "bottom": 0,
+      "left": 0,
+      "right": 0
+    },
+    "emptyEdgeShare": {
+      "top": 0.0,
+      "bottom": 0.0,
+      "left": 0.0,
+      "right": 0.0
+    },
+    "worstEdgePx": 0
+  }
+]

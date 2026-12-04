@@ -433,6 +433,27 @@ describe('GuidedUprightPanel', () => {
     expect(metrics!.textContent).toContain('Crop kept');
   });
 
+  it('marks a near-parallel rotation as an approximation, with the residual it leaves', () => {
+    store.getState().setImage(photo(1400, 2450));
+    store.getState().setGuidedUpright(
+      {
+        active: true,
+        mode: 'vertical',
+        guides: [
+          { a: { x: 0.075, y: 0.1 }, b: { x: 0.055, y: 0.6 } },
+          { a: { x: 0.16, y: 0.06 }, b: { x: 0.185, y: 0.5 } },
+        ],
+      },
+      false,
+    );
+    render();
+    const metrics = container.querySelector('[data-testid="guided-upright-metrics"]');
+    expect(metrics?.textContent).toContain('Rotate only · approx.');
+    const note = container.querySelector('[data-testid="guided-upright-approximation"]');
+    expect(note?.textContent).toMatch(/Near-parallel lines/);
+    expect(note?.textContent).toMatch(/Residual\s+\d+\.\d{2}°/);
+  });
+
   it('explains a rejection instead of silently doing nothing', () => {
     const state = store.getState();
     state.setGuidedUpright(

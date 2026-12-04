@@ -108,6 +108,7 @@ export function GuidedUprightPanel({ variant = 'full' }: GuidedUprightPanelProps
 
   const failed = solved && !solved.ok ? solved.reason : null;
   const plan = solved && solved.ok ? solved.plan : null;
+  const approximate = plan?.solution.approximation.applied ? plan.solution.approximation : null;
   const editable = sessionOpen || guided.active;
 
   const axisButtons = (
@@ -153,6 +154,17 @@ export function GuidedUprightPanel({ variant = 'full' }: GuidedUprightPanelProps
       <span className="text-right text-[color:var(--ui-text-slate100)]">
         {plan.solution.parallelismDeg.toFixed(2)}°
       </span>
+      {approximate && (
+        <>
+          <span>Mode</span>
+          <span
+            data-testid="guided-upright-approx"
+            className="text-right text-[color:var(--ui-text-amber-300)]"
+          >
+            Rotate only · approx.
+          </span>
+        </>
+      )}
       <span>Crop kept</span>
       <span className="text-right text-[color:var(--ui-text-slate100)]">
         {Math.round(plan.coverage * 100)}%
@@ -163,6 +175,18 @@ export function GuidedUprightPanel({ variant = 'full' }: GuidedUprightPanelProps
   const message = failed && (
     <p data-testid="guided-upright-message" className="text-[10px] leading-snug text-[color:var(--ui-text-amber-300)]">
       {guidedUprightFailureText(failed)}
+    </p>
+  );
+
+  /** The rotation approximation says so, with the tilt it removed and what is left. */
+  const approximationNote = approximate && plan && (
+    <p
+      data-testid="guided-upright-approximation"
+      className="text-[10px] leading-snug text-[color:var(--ui-text-amber-300)]"
+    >
+      Near-parallel lines: rotation of {approximate.tiltDeg.toFixed(2)}° applied instead of a
+      perspective warp. Residual {plan.solution.residualDeg[0].toFixed(2)}° /{' '}
+      {plan.solution.residualDeg[1].toFixed(2)}°.
     </p>
   );
 
@@ -306,6 +330,7 @@ export function GuidedUprightPanel({ variant = 'full' }: GuidedUprightPanelProps
                 Draw two lines to see the residual angle and the crop the correction keeps.
               </p>
             )}
+            {approximationNote}
             {compareRow}
             {cropToggles}
           </div>
@@ -386,6 +411,7 @@ export function GuidedUprightPanel({ variant = 'full' }: GuidedUprightPanelProps
       {detailsOpen && (
         <div id="guided-upright-details" data-testid="guided-upright-details" className="space-y-2">
           {metrics}
+          {approximationNote}
           {compareRow}
           {cropToggles}
         </div>

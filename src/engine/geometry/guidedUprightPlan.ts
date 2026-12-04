@@ -11,12 +11,15 @@ import type { CropRect, GeometryTransform, RotationQuarter } from '../contracts/
 import { normalizeOpticalTransform } from '../optical/transform';
 import {
   validateOpticalTransform,
+  applyOpticalHomography,
   type OpticalTransform,
   type PerspectiveQuad,
   type Point2,
 } from '../contracts/optical';
 import {
   clipPolygonToBox,
+  FRAME_CORNERS,
+  insetConvexPolygon,
   largestInscribedRect,
   quadArea,
   solveGuidedUpright,
@@ -24,6 +27,9 @@ import {
   type GuidedUprightFailure,
   type GuidedUprightSolution,
 } from './guidedUpright';
+
+/** Crop margin in NIS, so a rounded sample never crosses the photo border. */
+export const VALID_EDGE_MARGIN_NIS = 0.0015;
 
 export type GuidedUprightPlanFailure = GuidedUprightFailure | 'crop-unavailable';
 
@@ -80,7 +86,9 @@ export function planGuidedUpright(input: GuidedUprightPlanInput): GuidedUprightP
     };
   }
 
-  const perspective = perspectiveProvenance(solution.validQuad);
+  const perspective = perspectiveProvenance(
+    FRAME_CORNERS.map((corner) => applyOpticalHomography(solution.homography, corner)),
+  );
   const optical = normalizeOpticalTransform({
     version: 1,
     homography: [...solution.homography],
@@ -95,12 +103,15 @@ export function planGuidedUpright(input: GuidedUprightPlanInput): GuidedUprightP
   );
   const clipped = clipPolygonToBox(correctedQuad);
   const validCoverage = clipped.length >= 3 ? quadArea(clipped) : 0;
+  // The crop is cut from a region inset just inside the photo border, never
+  // flush against it, so no output pixel samples outside the source.
+  const cropRegion = insetConvexPolygon(clipped, VALID_EDGE_MARGIN_NIS);
 
   let crop: CropRect | null = null;
   let coverage = 1;
   if (state.constrainCrop) {
-    const inscribed = clipped.length >= 3
-      ? largestInscribedRect(clipped, { keepAspect: state.keepAspect })
+    const inscribed = cropRegion.length >= 3
+      ? largestInscribedRect(cropRegion, { keepAspect: state.keepAspect })
       : null;
     if (!inscribed) return { ok: false, reason: 'crop-unavailable' };
     crop = {

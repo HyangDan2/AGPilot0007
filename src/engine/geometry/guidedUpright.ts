@@ -45,7 +45,20 @@ export type GuidedUprightFailure =
   | 'degenerate'
   | 'excessive-warp';
 
-export type GuidedUprightWarning = 'guides-parallel';
+export type GuidedUprightWarning = 'guides-parallel' | 'approximate-rotation';
+
+/**
+ * WO-HF-03.2 — when the four-point solve is refused as an excessive warp, the
+ * only correction left is the rotation a genuinely near-parallel pair of guides
+ * agrees on. That is an approximation and it is reported as one: the panel shows
+ * the tilt it used and the residual the photo actually keeps.
+ */
+export interface GuidedUprightApproximation {
+  applied: boolean;
+  kind: 'none' | 'near-parallel-rotation';
+  /** Average tilt of the two guides that the rotation removed, degrees. */
+  tiltDeg: number;
+}
 
 export interface GuidedUprightInput {
   guides: readonly GuideLine[];
@@ -58,8 +71,15 @@ export interface GuidedUprightInput {
 export interface GuidedUprightSolution {
   /** Corrected NIS → source NIS, the matrix the optical stage samples with. */
   homography: Mat3;
-  /** Valid (in-image) quad in corrected NIS, TL TR BR BL order. */
+  /**
+   * Valid region in the corrected (pre-framing) NIS, TL TR BR BL order: every
+   * output point inside it samples a pixel that exists in the photo. It is the
+   * source frame pulled back through the inverse homography (WO-HF-03.2 FIX-01),
+   * not the forward image of the output frame.
+   */
   validQuad: readonly Point2[];
+  /** Whether the result came from the near-parallel rotation approximation. */
+  approximation: GuidedUprightApproximation;
   /** Angle each guide still deviates from its target axis after the correction, degrees. */
   residualDeg: readonly [number, number];
   /** How far each guide was off before the correction, degrees. */
@@ -226,6 +246,88 @@ export function intersectLines(
   const t = (delta.x * d2.y - delta.y * d2.x) / denominator;
   const point = { x: first[0].x + d1.x * t, y: first[0].y + d1.y * t };
   return Number.isFinite(point.x) && Number.isFinite(point.y) ? point : null;
+}
+
+/** The source frame itself, in NIS, TL TR BR BL order. */
+export const FRAME_CORNERS: readonly Point2[] = Object.freeze([
+  { x: 0, y: 0 },
+  { x: 1, y: 0 },
+  { x: 1, y: 1 },
+  { x: 0, y: 1 },
+]) as unknown as readonly Point2[];
+
+/**
+ * The valid region of a correction, in the frame the homography consumes.
+ *
+ * The optical matrix maps a corrected point to the source pixel it samples, so
+ * the places that still show photo are the source frame pulled back through the
+ * inverse matrix. Mapping the output frame forward instead (the WO-HF-03
+ * behaviour) describes where the output corners land in the source, which is a
+ * different quad: a crop derived from it reaches past the photo edge and leaves
+ * an empty strip along the warp's short side (WO-HF-03.2 FIX-01).
+ */
+export function validQuadOf(homography: Mat3): Point2[] | null {
+  const inverse = invertMat3(homography);
+  if (!inverse) return null;
+  const quad = FRAME_CORNERS.map((corner) => applyOpticalHomography(inverse, corner));
+  if (!quad.every((point) => Number.isFinite(point.x) && Number.isFinite(point.y))) return null;
+  return quad;
+}
+
+/** Below this share of the frame the correction has pushed the photo out of view. */
+const MIN_VALID_COVERAGE = 0.05;
+
+// WO-HF-03.2 FIX-02 — what still counts as a near-parallel pair of guides.
+// Two lines whose tilts differ by more than this describe a real convergence
+// (a keystone), not a rotation, and an excessive warp there must be refused.
+const NEAR_PARALLEL_MAX_ANGLE_GAP_DEG = 10;
+/** The lines must meet no closer than this many guide lengths away (or never). */
+const NEAR_PARALLEL_MIN_VANISH_RATIO = 2;
+/** ...and sit within half a guide length of each other: close, near-parallel edges. */
+const NEAR_PARALLEL_MAX_GAP_RATIO = 0.5;
+
+export interface NearParallelReading {
+  nearParallel: boolean;
+  /** Difference between the two guides' tilts, degrees. */
+  angleGapDeg: number;
+  /** Distance to the vanishing point in guide lengths (Infinity when parallel). */
+  vanishRatio: number;
+  /** Perpendicular distance between the guides in guide lengths. */
+  gapRatio: number;
+}
+
+/**
+ * Whether two guides are close and near-parallel, the only case the rotation
+ * approximation is honest for: the four-point perspective is ill-conditioned
+ * there, while a rotation is exactly what the pair asks for.
+ */
+export function readNearParallel(
+  segments: readonly [MetricPoint, MetricPoint][],
+  deviationDeg: readonly number[],
+): NearParallelReading {
+  const midpoints = segments.map(([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }));
+  const lengths = segments.map(([a, b]) => Math.hypot(b.x - a.x, b.y - a.y));
+  const meanLength = (lengths[0] + lengths[1]) / 2;
+  const safeLength = meanLength > 1e-9 ? meanLength : 1;
+  const vanishing = intersectLines(segments[0], segments[1]);
+  const vanishRatio = vanishing
+    ? Math.hypot(vanishing.x - midpoints[0].x, vanishing.y - midpoints[0].y) / safeLength
+    : Infinity;
+  const direction = subtract(segments[0][1], segments[0][0]);
+  const directionLength = vectorLength(direction) || 1;
+  const offset = subtract(midpoints[1], midpoints[0]);
+  const gapRatio =
+    Math.abs(direction.x * offset.y - direction.y * offset.x) / directionLength / safeLength;
+  const angleGapDeg = Math.abs(deviationDeg[0] - deviationDeg[1]);
+  return {
+    nearParallel:
+      angleGapDeg <= NEAR_PARALLEL_MAX_ANGLE_GAP_DEG &&
+      vanishRatio >= NEAR_PARALLEL_MIN_VANISH_RATIO &&
+      gapRatio <= NEAR_PARALLEL_MAX_GAP_RATIO,
+    angleGapDeg,
+    vanishRatio,
+    gapRatio,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -400,12 +502,7 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
   const maximumDeviation = Math.max(...deviations.map(Math.abs));
   const vanishingPoint = intersectLines(pre[0], pre[1]);
   const warnings: GuidedUprightWarning[] = [];
-  const corners: Point2[] = [
-    { x: 0, y: 0 },
-    { x: 1, y: 0 },
-    { x: 1, y: 1 },
-    { x: 0, y: 1 },
-  ];
+  const corners: readonly Point2[] = FRAME_CORNERS;
 
   // Report per guide in the order the user entered them, not the order the
   // solve used, so the panel's "Line 1 / Line 2" keeps meaning what it drew.
@@ -423,6 +520,7 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
       solution: {
         homography: IDENTITY_MAT3,
         validQuad: corners,
+        approximation: { applied: false, kind: 'none', tiltDeg: 0 },
         residualDeg: [0, 0],
         deviationDeg: byGuide(deviations, 0),
         parallelismDeg: 0,
@@ -450,34 +548,43 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
     );
 
   /** Null when the matrix is usable, otherwise the reason the panel should show. */
-  const guard = (matrix: Mat3 | null): { reason: GuidedUprightFailure; quad: Point2[] } | null => {
-    if (!matrix || !matrix.every(Number.isFinite) || !isInvertibleMat3(matrix)) {
-      return { reason: 'degenerate', quad: [] };
-    }
+  const guard = (matrix: Mat3 | null): GuidedUprightFailure | null => {
+    if (!matrix || !matrix.every(Number.isFinite) || !isInvertibleMat3(matrix)) return 'degenerate';
     // No runaway magnification, no folding, image stays near the frame.
     const quad = corners.map((corner) => applyOpticalHomography(matrix, corner));
     for (const corner of quad) {
-      if (!Number.isFinite(corner.x) || !Number.isFinite(corner.y)) return { reason: 'degenerate', quad };
+      if (!Number.isFinite(corner.x) || !Number.isFinite(corner.y)) return 'degenerate';
       if (corner.x < -1 || corner.x > 2 || corner.y < -1 || corner.y > 2) {
-        return { reason: 'excessive-warp', quad };
+        return 'excessive-warp';
       }
     }
-    if (!isConvex(quad)) return { reason: 'excessive-warp', quad };
-    if (jacobianSign(matrix) <= 0) return { reason: 'excessive-warp', quad };
+    if (!isConvex(quad)) return 'excessive-warp';
+    if (jacobianSign(matrix) <= 0) return 'excessive-warp';
+    // The valid region is what the crop will be cut from; if the warp has moved
+    // the photo off the output frame there is nothing left to show.
+    const valid = validQuadOf(matrix);
+    if (!valid) return 'excessive-warp';
+    const visible = clipPolygonToBox(valid);
+    if (visible.length < 3 || quadArea(visible) < MIN_VALID_COVERAGE) return 'excessive-warp';
     return null;
   };
 
   const metricMatrix = homographyFromFourPoints(from, to);
   let homography = metricMatrix ? toNis(metricMatrix) : null;
-  let guarded = guard(homography);
+  let refused = guard(homography);
+  let approximation: GuidedUprightApproximation = { applied: false, kind: 'none', tiltDeg: 0 };
 
-  // Two guides that sit close together and point almost the same way leave the
-  // four-point perspective ill-conditioned: it technically fits the guides but
-  // throws the rest of the frame across the screen, which the guards call an
-  // excessive warp. What those guides actually say is a rotation — the average
-  // tilt the two lines agree on — so that is the honest correction to show
-  // instead of a rejection (real photos have plenty of near-parallel edges).
-  if (guarded) {
+  // WO-HF-03.2 FIX-02 — the rotation fallback is an approximation, not a way to
+  // paper over every rejection. A four-point solve that comes out degenerate, or
+  // that warps the frame beyond use for two guides that actually converge, is
+  // refused with its own reason. Only a pair of close, near-parallel guides —
+  // where the perspective is ill-conditioned and a rotation is what the pair
+  // really describes — is corrected by the average tilt, and the panel is told
+  // that is what happened.
+  if (refused) {
+    if (refused !== 'excessive-warp') return { ok: false, reason: refused };
+    const nearParallel = readNearParallel(pre, deviations);
+    if (!nearParallel.nearParallel) return { ok: false, reason: 'excessive-warp' };
     const meanDeviation = (deviations[0] + deviations[1]) / 2;
     // Sign: the matrix maps corrected → source, so the frame is turned by the
     // negative of the tilt the guides agree on.
@@ -494,13 +601,17 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
       1,
     ];
     const rotated = toNis(rotationMetric);
-    const rotationGuard = guard(rotated);
-    if (rotationGuard) return { ok: false, reason: guarded.reason };
+    if (guard(rotated)) return { ok: false, reason: 'excessive-warp' };
     homography = rotated;
-    guarded = null;
+    refused = null;
+    approximation = { applied: true, kind: 'near-parallel-rotation', tiltDeg: meanDeviation };
+    warnings.push('approximate-rotation');
   }
-  const validQuad = guarded ? [] : corners.map((corner) => applyOpticalHomography(homography as Mat3, corner));
-  const matrix = homography as Mat3;
+  if (!homography || refused) return { ok: false, reason: refused ?? 'degenerate' };
+  const matrix = homography;
+  // The crop is cut from this quad, so it is the inverse image of the photo —
+  // the part of the output that has a pixel to sample.
+  const validQuad = validQuadOf(matrix) ?? corners;
 
   // Residual: measure the guides after the correction, in the frame the user
   // sees, rather than trusting the solve.
@@ -523,6 +634,7 @@ export function solveGuidedUpright(input: GuidedUprightInput): GuidedUprightResu
     solution: {
       homography: matrix,
       validQuad,
+      approximation,
       residualDeg: residual,
       deviationDeg: byGuide(deviations, 0),
       parallelismDeg: Math.abs(signedAngles[0] - signedAngles[1]),
@@ -791,4 +903,58 @@ export function quadArea(quad: readonly Point2[]): number {
     area += a.x * b.y - b.x * a.y;
   }
   return Math.abs(area) / 2;
+}
+
+/**
+ * Moves every edge of a convex polygon inward by `margin` (NIS).
+ *
+ * The valid region's edges are the photo's own border, and the crop is cut flush
+ * against them. A single float rounding at that border is enough for the sampler
+ * to read a coordinate a hair outside the photo and paint a transparent pixel,
+ * so the crop is taken from a region inset by a fraction of a pixel.
+ */
+export function insetConvexPolygon(points: readonly Point2[], margin: number): Point2[] {
+  if (points.length < 3 || !(margin > 0)) return points.map((point) => ({ ...point }));
+  const centroid = {
+    x: points.reduce((sum, point) => sum + point.x, 0) / points.length,
+    y: points.reduce((sum, point) => sum + point.y, 0) / points.length,
+  };
+  let polygon = points.map((point) => ({ ...point }));
+  for (let index = 0; index < points.length && polygon.length >= 3; index++) {
+    const p = points[index];
+    const q = points[(index + 1) % points.length];
+    let nx = -(q.y - p.y);
+    let ny = q.x - p.x;
+    const length = Math.hypot(nx, ny);
+    if (length < 1e-12) continue;
+    nx /= length;
+    ny /= length;
+    if (nx * (centroid.x - p.x) + ny * (centroid.y - p.y) < 0) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const offset = nx * p.x + ny * p.y + margin;
+    const inside = (point: Point2) => nx * point.x + ny * point.y - offset >= 0;
+    const intersection = (a: Point2, b: Point2): Point2 => {
+      const da = nx * a.x + ny * a.y - offset;
+      const db = nx * b.x + ny * b.y - offset;
+      const t = da / (da - db);
+      return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+    };
+    const next: Point2[] = [];
+    for (let cursor = 0; cursor < polygon.length; cursor++) {
+      const current = polygon[cursor];
+      const previous = polygon[(cursor + polygon.length - 1) % polygon.length];
+      const currentInside = inside(current);
+      const previousInside = inside(previous);
+      if (currentInside) {
+        if (!previousInside) next.push(intersection(previous, current));
+        next.push(current);
+      } else if (previousInside) {
+        next.push(intersection(previous, current));
+      }
+    }
+    polygon = next;
+  }
+  return polygon.length >= 3 ? polygon : [];
 }

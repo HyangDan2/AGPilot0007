@@ -273,3 +273,109 @@ Lens Blur는 앱의 실제 경로로 적용했습니다: `Lens blur` 켜기 → 
 3. **6000 px 타일 Export 이음매** 미실측(코드 경로상 같은 행렬 사용은 유지).
 4. **실사진 주관 품질 평가**: 세 장 모두 실제 사진이지만, 다양한 촬영 조건(광각 왜곡·렌즈 왜곡)에서의 체감 품질은 별도 검수 대상입니다.
 5. Case C의 인물 사진은 세로 인물 사진이 아니라 3:2 가로 사진(교토 골목)이며, 교정은 좌우 건물 수직선 기준입니다.
+
+---
+
+# WO-HF-03.2 — Final Crop & Solver Correction (FIX-01 ~ FIX-02)
+
+- 기준선: `0121237` (`feature/hf-03-1-upright-correction`, WO-HF-03.1 산출물)
+- 엔진·프레임 투영 아키텍처, Edit Transaction, Subject Matte / Depth / CoC / PSF 엔진은 그대로입니다. 변경은 `src/engine/geometry/guidedUpright.ts` · `guidedUprightPlan.ts`와 그 결과를 표시하는 패널 두 곳뿐입니다.
+
+## FIX-01 — 유효영역(Valid Region) 방향 교정
+
+### 무엇이 틀렸나
+
+광학 행렬 `H`는 **교정 프레임 → 소스**(출력 픽셀이 어느 소스 픽셀을 샘플할지)입니다. 그런데 유효영역은 `H`를 출력 프레임 모서리에 **정방향**으로 적용해 만들고 있었습니다. 그 값은 "출력 모서리가 소스에서 어디에 놓이는가"이지 "출력의 어디가 사진 안인가"가 아닙니다. 그래서 Crop 사각형이 사진 경계를 넘어가, 워프가 짧아진 쪽 변에 사진이 없는 띠가 남았습니다. 소스 스테이지는 사진 밖 좌표를 투명으로 칠하고, JPEG Export는 그 투명을 검정으로 씁니다.
+
+WO-HF-03.1 산출 Export를 픽셀로 재 보면 그 띠가 그대로 있습니다(완전 검정 행/열의 폭):
+
+| 케이스 | 03.1 Export | 빈 영역 |
+| --- | --- | --- |
+| A Hotel Henri | 1061×1591 | **하단 26 px** (1.6 %) |
+| B Senator 간판 | 1163×1418 | **우측 12 px** (1.0 %) |
+| C Gion 인물 | 1855×1237 | **하단 11 px** (0.9 %) |
+
+### 어떻게 고쳤나 — `src/engine/geometry/guidedUpright.ts`
+
+- `validQuadOf(homography)`: 소스 프레임 네 모서리를 **역행렬**로 되돌려 유효영역을 계산합니다. `solution.validQuad`는 이제 "출력에서 사진이 있는 부분"의 quad입니다.
+- `guard()`: 행렬 안정성(모서리 범위·볼록성·자코비안)에 더해 **유효영역이 프레임에서 차지하는 면적**(최소 5 %)을 확인합니다. 사진이 출력 밖으로 밀려난 교정은 `excessive-warp`로 거부됩니다.
+- `guidedUprightPlan.ts`: Crop은 유효영역을 프레임 박스로 클립한 뒤 **0.0015 NIS 안쪽으로 인셋**(`insetConvexPolygon`)한 폴리곤에서 최대 내접 사각형으로 뽑습니다. 경계에 딱 붙인 사각형은 부동소수 반올림 한 번으로 사진 밖을 샘플할 수 있어서입니다.
+- `perspective` provenance는 유효영역이 아니라 **소스 quad**(`H`를 프레임 모서리에 적용한 값)로 분리했습니다. 계약상 그 필드의 의미가 원래 그것입니다.
+- Preview·전체 Export·타일 Export는 여전히 `planGuidedUpright()` 하나가 만든 같은 행렬·같은 Crop을 씁니다.
+
+### 검증 — 실사진 2장, 제품 경로 그대로
+
+`node tools/qa/hf03-2-uat-capture.mjs` — 업로드 → 화면에서 포인터로 기준선 2개 → Apply → Export 다이얼로그에서 실제 파일 생성(앱의 50 % 프리셋).
+
+| 케이스 | 사진 | 패널 표시 | Export | 빈 영역(상/하/좌/우) |
+| --- | --- | --- | --- | --- |
+| A 건물 수직 | Hotel Henri (Tdorante10, CC BY-SA 4.0) | −2.45° / 3.00° → **0.00° / 0.00°** · Parallel 0.00° · Crop 77 % | 1123×1684 | **0 / 0 / 0 / 0 px** |
+| B 간판 수평 | Senator Restaurant (Wiki.cullin, CC0) | −12.15° / −11.23° → **0.00° / 0.00°** · Parallel 0.00° · Crop 80 % | 1146×1397 | **0 / 0 / 0 / 0 px** |
+
+측정: `python3 tools/qa/hf03-2-margin.py docs/uat/hf-03/assets/uat-real-03-2` — 행/열의 98 % 이상이 검정(휘도 < 6)인 구간의 폭을 각 변에서 셉니다. 원본 수치는 `assets/uat-real-03-2/margin-report.json`, 케이스 메타데이터는 같은 폴더의 `summary.json`입니다.
+
+- Crop 유지율은 A 69 % → 77 %로 **올라갔습니다**. 이전 Crop은 유효영역이 아닌 다른 quad에서 뽑혀 상단을 불필요하게 잘라내고 있었습니다.
+- B는 83 % → 80 %로 조금 줄었습니다. 사진 경계를 넘던 우측 12 px를 실제 유효영역 안으로 물린 결과입니다.
+- 두 장 모두 패널의 `Mode` 행이 없습니다 — 4점 사영이 정확히 풀려 근사 교정을 쓰지 않았습니다.
+
+### 갤러리
+
+| A 원본 | A 기준선 | A 교정 결과(프리뷰) | A Export |
+| --- | --- | --- | --- |
+| ![a1](./hf-03/assets/uat-real-03-2/case-a-building-vertical/01-original.png) | ![a2](./hf-03/assets/uat-real-03-2/case-a-building-vertical/02-guides.png) | ![a3](./hf-03/assets/uat-real-03-2/case-a-building-vertical/03-corrected.png) | ![a4](./hf-03/assets/uat-real-03-2/case-a-building-vertical/04-export.jpg) |
+
+| B 원본 | B 기준선 | B 교정 결과(프리뷰) | B Export |
+| --- | --- | --- | --- |
+| ![b1](./hf-03/assets/uat-real-03-2/case-b-sign-horizontal/01-original.png) | ![b2](./hf-03/assets/uat-real-03-2/case-b-sign-horizontal/02-guides.png) | ![b3](./hf-03/assets/uat-real-03-2/case-b-sign-horizontal/03-corrected.png) | ![b4](./hf-03/assets/uat-real-03-2/case-b-sign-horizontal/04-export.jpg) |
+
+## FIX-02 — Rotation Fallback 제한
+
+### 무엇이 틀렸나
+
+4점 해가 가드를 통과하지 못하면 **이유를 가리지 않고** 두 선의 평균 기울기만큼 회전시키고 있었습니다. 그래서 실제로 수렴하는(키스톤) 선인데 해가 과도 왜곡으로 판정된 경우까지 회전으로 "교정"됐습니다. 두 선의 기울기 차가 28.6°인 조합이 회전 한 번으로 처리되는 식입니다.
+
+### 어떻게 고쳤나
+
+| 조건 | 이전 | 지금 |
+| --- | --- | --- |
+| 4점 해가 정상 | 사영 교정 | 사영 교정(동일) |
+| `degenerate` (해 없음·특이) | 회전으로 대체 | **`degenerate` 거부** |
+| `excessive-warp`, 두 선이 수렴 | 회전으로 대체 | **`excessive-warp` 거부** |
+| `excessive-warp`, 가깝고 준평행 | 회전으로 대체 | 회전 근사 + **근사 상태·잔여 각도 표시** |
+
+준평행 판정(`readNearParallel`)은 세 가지를 함께 봅니다.
+
+- 두 선의 기울기 차 **≤ 10°**
+- 소실점까지의 거리 **≥ 선 길이의 2배** (평행이면 무한대)
+- 두 선 사이 수직 간격 **≤ 선 길이의 0.5배** (가까운 두 선)
+
+근사가 적용되면 `solution.approximation = { applied: true, kind: 'near-parallel-rotation', tiltDeg }`와 `warnings: ['approximate-rotation']`이 남고, 패널은 `Mode — Rotate only · approx.` 행과 *"Near-parallel lines: rotation of X° applied instead of a perspective warp. Residual Y° / Z°."* 문장을 보여 줍니다. 잔여 각도는 보정 후 사진에서 **다시 측정**한 값이라 0으로 단정하지 않습니다.
+
+실측 대조(합성 기준선 스윕, 세로 3:2):
+
+| 두 선 기울기 | 03.1 결과 | 03.2 결과 |
+| --- | --- | --- |
+| −20° / 0° (수렴) | 회전 근사, 잔여 10.10° | **`excessive-warp` 거부** |
+| −20° / +20° (교차) | 회전 근사, 잔여 24.42° | **`excessive-warp` 거부** |
+| −6° / +6° (평행) | 사영 교정, 잔여 0.00° | 사영 교정, 잔여 0.00° (동일) |
+| 세로 인물의 가까운 두 기둥 | 회전 근사, 잔여 1.58° | 회전 근사, 잔여 1.58°, **근사 표시** |
+
+## 검증 (변경 범위만)
+
+- `tests/guided-upright.test.ts` **21/21**, `tests/guided-upright-direction.test.ts` **14/14**, `tests/guided-upright-store.test.tsx` **23/23**(신규 1건: 근사 표시), `tests/guided-upright-03-2.test.ts` **11/11**(신규)
+  - FIX-01: 실사진 2장 + 합성 1장에서 **Crop 사각형의 모서리·변 중앙·중심**을 행렬로 되돌려 모두 사진 안(여백 0.00075 NIS 이상)임을 단정, 회전 90° 프레임에서도 동일, 유효영역이 정방향 이미지와 다름을 명시적으로 확인
+  - FIX-02: 준평행 근사 적용·`tiltDeg`·`approximate-rotation` 경고·**측정된** 잔여 각도 일치, 수렴 쌍과 퇴화 쌍의 거부, 정확히 풀리는 경우 근사 없음, 판정 지표(각도차·간격) 값
+- `tsc --noEmit` **0 errors**
+- Production Build 1회: `node node_modules/typescript/bin/tsc && node node_modules/vite/bin/vite.js build` **성공**(24.86 s, PWA precache 56 entries, `NODE_OPTIONS=--max-old-space-size=1400 --max-semi-space-size=64`)
+- 전체 스위트 반복 없음. Subject Matte / Depth / CoC / PSF 엔진·Local Masks 무변경(변경 파일 목록으로 확인).
+
+## 변경 파일
+
+`src/engine/geometry/guidedUpright.ts` · `src/engine/geometry/guidedUprightPlan.ts` · `src/components/geometry/GuidedUprightPanel.tsx` · `tests/guided-upright-03-2.test.ts`(신규) · `tests/guided-upright-store.test.tsx` · `tools/qa/hf03-2-uat-capture.mjs`(신규) · `tools/qa/hf03-2-margin.py`(신규) · `docs/uat/hf-03-guided-upright.md` · `docs/uat/hf-03/assets/uat-real-03-2/**`(신규 갤러리 8장 + summary/margin-report)
+
+## UNVERIFIED
+
+1. **실기기 미검증** — 이번 변경은 순수 기하 계산과 패널 텍스트라 터치 동작에 영향이 없지만, iOS Safari·Android Chrome 실기기 확인은 여전히 없습니다(컨테이너 Chromium).
+2. **Case C(인물 + Lens Blur) 재촬영 안 함** — 브리프가 지정한 Senator·Hotel Henri 두 장만 다시 뽑았습니다. 같은 원인으로 C의 하단 11 px 띠도 사라져야 하지만 실측하지 않았습니다. 03.1 자산(`assets/uat-real/`)은 "수정 전" 증빙으로 그대로 남겼습니다.
+3. **6000 px 타일 Export 이음매** — Crop 경계가 타일 분할과 만나는 지점은 미실측입니다(같은 plan·같은 행렬 사용은 코드 경로로 확인).
+4. **근사 판정 임계값(10° / 2배 / 0.5배)** — 실제 사진 표본으로 튜닝한 값이 아니라 병적 조건과 정상 키스톤을 가르는 기하학적 기준입니다. 실사진에서 과도하게 거부되는 사례가 나오면 표본과 함께 재검토가 필요합니다.
