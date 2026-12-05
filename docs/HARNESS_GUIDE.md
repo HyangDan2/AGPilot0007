@@ -183,7 +183,10 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - 마스크는 `source` NIS 기준이고 짧은 변 384 px 그리드에서 계산합니다. 화소 기반 마스크(Color/Luminance)는 **원본 화소**, Subject/Background는 `frameProjection`으로 투영한 자동 마테를 읽습니다. 이 좌표 규칙을 바꾸면 UAT-E(워프+블러 정합)가 깨집니다.
 - 상태는 `editorStore.maskLayers`가 소유하고 `begin/commit/cancelMaskLayerSession`으로 트랜잭션을 겁니다. 레시피 스키마 12(`maskLayers`)에 소스만 저장합니다. 스키마 상한 검사는 `RECIPE_SCHEMA_MAX`/`CURRENT_SCHEMA_VERSION` 상수를 비교하세요.
 - `RenderTarget.ensure`는 스크래치 유닛(최고 유닛)에서 텍스처를 만들고 호출자의 활성 유닛을 복원합니다. 이 규칙을 깨면 Lens Blur가 켜질 때 로컬 마스크가 사라집니다(`tests/render-target-binding.test.ts`).
-- 마스크가 활성이면 Export는 타일 경로를 쓰지 않습니다(프레임 전역 효과). 기존 `localAdjustments`와 같은 규칙입니다.
-- 검증: `npx vitest run tests/mask-layers.test.ts tests/mask-layer-store.test.ts tests/render-target-binding.test.ts tests/local-mask-raster.test.ts`, 실사진 UAT `node tools/qa/hf04-uat.mjs --out docs/uat/hf-04/assets --only a,b` … (개발 서버를 스크립트가 직접 띄우고, Chromium 실행에는 `LD_LIBRARY_PATH`에 `.browserlibs/usr/lib/x86_64-linux-gnu` 경로가 필요합니다).
-- 자동 마테가 필요한 케이스는 폰 프로파일(Pixel 7)로 돌립니다. 하드웨어 WebGPU가 없는 환경에서 데스크톱 UA로 512 그래프를 빌드하면 페이지가 죽습니다(P0.1 노트).
+- 마스크가 활성이면 Export는 타일 경로를 쓰지 않습니다(프레임 전역 효과). 프레임이 GPU 한도를 넘어 타일이 필요하면 렌더 표면을 잡기 전에 이유와 함께 거부합니다. 기존 `localAdjustments`와 같은 규칙입니다.
+- **WO-HF-04.1 (FIX-01~05)**: 레이어 revision은 3종입니다 — `revision`(Alpha·선택 영역), `adjustmentRevision`(색·밝기·불투명도), projection revision(`frameProjection().key`에서 파생). 슬라이더는 `adjustmentRevision`만 올려 Alpha 컴파일·Canvas·텍스처 업로드를 일으키지 않습니다. 캔버스/텍스처 신원은 `layerAlphaKey`(내용 기반) + Photo ID + Projection Key + Matte Version이며, revision 카운터 재사용(Undo 후 다른 편집)으로 다른 커버리지를 공유하지 않습니다.
+- 마스크 텍스처는 384 px Grid Canvas를 **그대로** 업로드하고 프레임 UV + LINEAR로 샘플링합니다. 출력 해상도로 확대한 RGBA Canvas를 만들지 마세요(메모리 한도). 텍스처/Canvas는 레이어 삭제·사진 전환·렌더러 파괴 시 `textureReleases`로 해제됩니다.
+- Subject/Background Source가 있는데 마테가 없으면(추론 중·실패·다른 사진) 레이어는 `matteMissing`으로 알파 0이며 Invert도 적용하지 않습니다. `autoSubjectMatte`의 요청 세대와 `photoKey` 검사를 지우면 늦게 도착한 마테가 다른 사진에 칠해집니다.
+- 검증: `npx vitest run tests/mask-layers.test.ts tests/mask-layer-store.test.ts tests/mask-layer-hf041.test.ts tests/local-mask-raster.test.ts tests/render-target-binding.test.ts tests/workspace-mask-restore.test.ts`, 실사진 UAT `node tools/qa/hf04-uat.mjs --out docs/uat/hf-04/assets --only a,b` …, 04.1 대상 UAT `node tools/qa/hf041-uat.mjs --only 1` … `--only 7`(결과는 `docs/uat/hf-04/assets/hf041/measurements.json`에 병합). 개발 서버는 스크립트가 직접 띄우고, Chromium 실행에는 `LD_LIBRARY_PATH=/workspace/.libs`가 필요합니다.
+- 자동 마테가 필요한 케이스는 폰 프로파일(Pixel 7)로 돌립니다. 하드웨어 WebGPU가 없는 환경에서 데스크톱 UA로 512 그래프를 빌드하면 페이지가 죽습니다(P0.1 노트). 04.1 UAT는 폰 UA + 1440 px 뷰포트(`hybrid`)로 워크스페이스 스트립과 데스크톱 마스크 패널을 함께 사용합니다.
 
