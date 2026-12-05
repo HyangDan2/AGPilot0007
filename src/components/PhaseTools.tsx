@@ -1,6 +1,7 @@
-import { Aperture, Crop, Thermometer } from 'lucide-react';
+import { Aperture, Crop, Layers, Thermometer } from 'lucide-react';
 import { LensBlurPanel } from './optical/LensBlurPanel';
 import { GuidedUprightPanel } from './geometry/GuidedUprightPanel';
+import { MaskLayerPanel } from './masks/MaskLayerPanel';
 import { DevelopPanel } from './raw/DevelopPanel';
 import { useEditorStore } from '../stores/editorStore';
 import { isFeatureVisible } from '../config/featureVisibility';
@@ -43,6 +44,15 @@ export function PhaseTools() {
             <span className="flex-1">Geometry</span>
           </div>
           <GuidedUprightPanel />
+        </section>
+      )}
+      {image && isFeatureVisible('localMasksV2') && (
+        <section className="space-y-2" data-testid="mask-layer-section">
+          <div className={sectionHeader}>
+            <Layers className="w-3.5 h-3.5" />
+            <span className="flex-1">Local masks</span>
+          </div>
+          <MaskLayerPanel />
         </section>
       )}
       {image && isFeatureVisible('subjectMatteLensBlur') && (

@@ -29,6 +29,12 @@ import {
   validateRecipeV11,
 } from '../engine/contracts/recipeV11';
 import {
+  RECIPE_SCHEMA_V12,
+  hasRecipeV12Fields,
+  validateRecipeV12,
+} from '../engine/contracts/recipeV12';
+import { normalizeMaskLayerState, maskLayersActive, type MaskLayerState } from '../engine/contracts/maskLayers';
+import {
   guidedUprightIsNeutral,
   normalizeGuidedUpright,
   type GuidedUprightState,
@@ -45,7 +51,12 @@ import { getMargarinePreset } from '../presets/margarine';
 
 const RECIPES_IDB_KEY = resolveRecipeStorageKey((import.meta as any).env?.BASE_URL || '');
 /** Highest version the app can write; each feature group upgrades the record it needs. */
-export const CURRENT_SCHEMA_VERSION = RECIPE_SCHEMA_V11;
+export const CURRENT_SCHEMA_VERSION = RECIPE_SCHEMA_V12;
+
+/** v12 is written when the photo carries local mask layers. */
+export function shouldWriteRecipeV12(state: { maskLayers?: MaskLayerState | null }): boolean {
+  return !!state.maskLayers && maskLayersActive(state.maskLayers);
+}
 
 /** v11 is written when the photo carries Guided Upright guide lines. */
 export function shouldWriteRecipeV11(state: {
@@ -115,7 +126,13 @@ function migrateRecipe(recipe: any): CustomRecipe {
   if (hasV11Fields && (declaredVersion === null || declaredVersion < RECIPE_SCHEMA_V11)) {
     throw new Error('Unexpected v11 field in recipe');
   }
-  if (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V11) {
+  const hasV12Fields = hasRecipeV12Fields(recipe);
+  if (hasV12Fields && (declaredVersion === null || declaredVersion < RECIPE_SCHEMA_V12)) {
+    throw new Error('Unexpected v12 field in recipe');
+  }
+  if (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V12) {
+    validateRecipeV12(recipe);
+  } else if (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V11) {
     validateRecipeV11(recipe);
   } else if (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V10) {
     validateRecipeV10(recipe);
@@ -124,6 +141,7 @@ function migrateRecipe(recipe: any): CustomRecipe {
   } else if (hasGeometry || (declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V8)) {
     validateRecipeV8Geometry(recipe);
   }
+  const keepsV12 = declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V12;
   const keepsV11 = declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V11;
   const keepsV10 = declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V10;
   const keepsV9 = !keepsV10 && declaredVersion !== null && declaredVersion >= RECIPE_SCHEMA_V9 && hasV9Fields;
@@ -142,7 +160,7 @@ function migrateRecipe(recipe: any): CustomRecipe {
     adjustments,
     createdAt: typeof recipe.createdAt === 'number' ? recipe.createdAt : Date.now(),
     updatedAt: typeof recipe.updatedAt === 'number' ? recipe.updatedAt : Date.now(),
-    schemaVersion: keepsV11 ? RECIPE_SCHEMA_V11 : keepsV10 ? RECIPE_SCHEMA_V10 : keepsV9 ? RECIPE_SCHEMA_V9 : RECIPE_SCHEMA_V8,
+    schemaVersion: keepsV12 ? RECIPE_SCHEMA_V12 : keepsV11 ? RECIPE_SCHEMA_V11 : keepsV10 ? RECIPE_SCHEMA_V10 : keepsV9 ? RECIPE_SCHEMA_V9 : RECIPE_SCHEMA_V8,
     geometry: hasGeometry ? normalizeRecipeV8Geometry(recipe) : IDENTITY_GEOMETRY,
     ...((keepsV9 || keepsV10) && Object.prototype.hasOwnProperty.call(recipe, 'optical')
       ? { optical: normalizeOpticalTransform(recipe.optical) }
@@ -158,6 +176,9 @@ function migrateRecipe(recipe: any): CustomRecipe {
       : {}),
     ...(keepsV11 && Object.prototype.hasOwnProperty.call(recipe, 'guidedUpright')
       ? { guidedUpright: normalizeGuidedUpright(recipe.guidedUpright) }
+      : {}),
+    ...(keepsV12 && Object.prototype.hasOwnProperty.call(recipe, 'maskLayers')
+      ? { maskLayers: normalizeMaskLayerState(recipe.maskLayers) }
       : {}),
     ...normalizeRecipeFeatures(recipe, adjustments),
   };

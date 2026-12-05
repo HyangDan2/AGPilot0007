@@ -175,3 +175,15 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - 모바일은 `guidedUpright.active`이면 `MobileControls`가 전용 편집 바(`mobile-upright-editor`)로 바뀌고 조정 시트를 닫습니다. 기준선 핸들은 viewBox 원이 아니라 픽셀 DOM이며 터치에서 히트 반경 30 px입니다. 상세 수치는 기본 접힘입니다.
 - 검증: `npx vitest run tests/guided-upright.test.ts tests/guided-upright-store.test.tsx tests/guided-upright-direction.test.ts`, 실사진 UAT `node tools/qa/hf03-1-uat-capture.mjs --photos <사진폴더> --out docs/uat/hf-03/assets/uat-real`, 모바일 측정 `node tools/qa/hf03-1-mobile-check.mjs --photo <사진>`.
 - 실사진 UAT에서 Lens Blur를 쓰려면 `public/models/birefnet-lite-512-fp16.onnx`(SHA-256 고정)와 `public/ort/1.31.1/` 런타임이 필요합니다. 둘 다 저장소에 커밋하지 않습니다. WebGPU 어댑터가 없는 환경에서는 브라우저 UA를 폰으로 두면 앱의 CPU(WASM) 마테 경로가 돕니다.
+
+## Hybrid Local Masking (WO-HF-04, Phase 1)
+
+- 진입점은 `PhaseTools`의 `Local masks` 하나입니다(`FEATURE_VISIBILITY.localMasksV2`). legacy `localMasks`는 계속 `false`이고, 기존 CP3 로컬 스테이지(GLSL·uniform·텍스처 예산)는 그대로 재사용합니다.
+- 계약은 `src/engine/contracts/maskLayers.ts`(레이어 = 소스 묶음 + 보정값 + revision), 래스터는 `src/engine/local/maskLayerRaster.ts`(순수 함수), 플랜은 `maskLayerPlan.ts`, 사진 연결은 `maskLayerRuntime.ts`입니다. 알파는 저장하지 않고 소스에서 다시 계산합니다.
+- 마스크는 `source` NIS 기준이고 짧은 변 384 px 그리드에서 계산합니다. 화소 기반 마스크(Color/Luminance)는 **원본 화소**, Subject/Background는 `frameProjection`으로 투영한 자동 마테를 읽습니다. 이 좌표 규칙을 바꾸면 UAT-E(워프+블러 정합)가 깨집니다.
+- 상태는 `editorStore.maskLayers`가 소유하고 `begin/commit/cancelMaskLayerSession`으로 트랜잭션을 겁니다. 레시피 스키마 12(`maskLayers`)에 소스만 저장합니다. 스키마 상한 검사는 `RECIPE_SCHEMA_MAX`/`CURRENT_SCHEMA_VERSION` 상수를 비교하세요.
+- `RenderTarget.ensure`는 스크래치 유닛(최고 유닛)에서 텍스처를 만들고 호출자의 활성 유닛을 복원합니다. 이 규칙을 깨면 Lens Blur가 켜질 때 로컬 마스크가 사라집니다(`tests/render-target-binding.test.ts`).
+- 마스크가 활성이면 Export는 타일 경로를 쓰지 않습니다(프레임 전역 효과). 기존 `localAdjustments`와 같은 규칙입니다.
+- 검증: `npx vitest run tests/mask-layers.test.ts tests/mask-layer-store.test.ts tests/render-target-binding.test.ts tests/local-mask-raster.test.ts`, 실사진 UAT `node tools/qa/hf04-uat.mjs --out docs/uat/hf-04/assets --only a,b` … (개발 서버를 스크립트가 직접 띄우고, Chromium 실행에는 `LD_LIBRARY_PATH`에 `.browserlibs/usr/lib/x86_64-linux-gnu` 경로가 필요합니다).
+- 자동 마테가 필요한 케이스는 폰 프로파일(Pixel 7)로 돌립니다. 하드웨어 WebGPU가 없는 환경에서 데스크톱 UA로 512 그래프를 빌드하면 페이지가 죽습니다(P0.1 노트).
+

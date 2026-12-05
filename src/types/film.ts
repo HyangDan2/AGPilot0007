@@ -8,6 +8,7 @@ import type { LocalAdjustmentState } from '../engine/contracts/localAdjustments'
 import type { LensBlurState } from '../engine/contracts/lensBlur';
 import type { RawDevelopState } from '../engine/contracts/develop';
 import type { GuidedUprightState } from '../engine/contracts/guidedUpright';
+import type { MaskLayerState } from '../engine/contracts/maskLayers';
 export type FilmId =
   | 'identity'
   | 'FS-001'
@@ -85,6 +86,8 @@ export interface CustomRecipe {
   develop?: RawDevelopState;
   /** WO-HF-03: guide lines, axis and crop policy (recipe schema 11+). */
   guidedUpright?: GuidedUprightState;
+  /** WO-HF-04: local mask layers (recipe schema 12+). */
+  maskLayers?: MaskLayerState;
   sharpening?:SharpeningSettings;
   colorMixer?: ColorMixerSettings;
   curves?: ToneCurves;

@@ -650,9 +650,11 @@ export interface LocalStageTextureBudget {
  */
 export function localStageTextureBudget(maxTextureImageUnits: number): LocalStageTextureBudget {
   const units = Number.isFinite(maxTextureImageUnits) ? Math.floor(maxTextureImageUnits) : 0;
+  // The render-target allocator uses the highest unit as scratch, so the mask
+  // groups stop one short of it: no allocation can ever replace a mask binding.
   return {
     base: LOCAL_STAGE_TEXTURE_BASE,
-    groupLimit: Math.max(0, Math.min(MAX_LOCAL_GROUPS, units - LOCAL_STAGE_TEXTURE_BASE)),
+    groupLimit: Math.max(0, Math.min(MAX_LOCAL_GROUPS, units - LOCAL_STAGE_TEXTURE_BASE - 1)),
   };
 }
 

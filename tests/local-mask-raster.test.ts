@@ -309,10 +309,11 @@ describe('local stage plan seam', () => {
 
   it('clamps the mask texture budget from base 5', () => {
     expect(LOCAL_STAGE_TEXTURE_BASE).toBe(5);
+    // One unit is kept free for the render-target allocator's scratch bind.
     expect(localStageTextureBudget(16)).toEqual({ base: 5, groupLimit: 8 });
     expect(localStageTextureBudget(40)).toEqual({ base: 5, groupLimit: 8 });
-    expect(localStageTextureBudget(12)).toEqual({ base: 5, groupLimit: 7 });
-    expect(localStageTextureBudget(8)).toEqual({ base: 5, groupLimit: 3 });
+    expect(localStageTextureBudget(12)).toEqual({ base: 5, groupLimit: 6 });
+    expect(localStageTextureBudget(8)).toEqual({ base: 5, groupLimit: 2 });
     expect(localStageTextureBudget(4)).toEqual({ base: 5, groupLimit: 0 });
     expect(localStageTextureBudget(Number.NaN)).toEqual({ base: 5, groupLimit: 0 });
   });

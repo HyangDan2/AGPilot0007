@@ -1,0 +1,490 @@
+/**
+ * WO-HF-04 · WO-02/WO-03 — mask rasterizer (pure, no DOM).
+ *
+ * Mask layers are rasterized onto their own square-ish grid (WO-07: the mask
+ * grid is independent of the image and preview resolution) and only then
+ * upscaled to whatever the renderer asks for. The rasterizer is deliberately
+ * DOM-free so the same code path can be exercised in unit tests, in the preview
+ * and in the full-resolution export.
+ *
+ * Source semantics
+ * ----------------
+ *  - Subject / Background: reuse the auto subject matte already in memory. No
+ *    inference happens here; the alpha arrives projected into the output frame.
+ *  - Color Range: evaluated against the **original** photo pixels through the
+ *    output→source projection, so a later global/local adjustment can never
+ *    cascade into the selection.
+ *  - Luminance Range: same original-pixel basis, one Rec.709 luma per sample.
+ *  - Brush: strokes are stored in source NIS and read through the same
+ *    projection, so a Guided Upright warp keeps the painted area on the same
+ *    content.
+ */
+import {
+  MAX_MASK_LAYERS,
+  maskLayersRenderable,
+  type MaskBrushSource,
+  type MaskBrushStroke,
+  type MaskColorSource,
+  type MaskLayer,
+  type MaskLayerColorSample,
+  type MaskLayerSource,
+  type MaskLayerState,
+  type MaskLuminanceSource,
+  type MaskPoint,
+  type MaskSourceMode,
+} from '../contracts/maskLayers';
+
+/** Short side of the mask grid, in mask pixels. */
+export const MASK_GRID_SHORT_SIDE = 384;
+
+const EPSILON = 1e-9;
+
+export interface MaskGrid {
+  width: number;
+  height: number;
+}
+
+/** Original photo pixels at a working resolution, sRGB bytes. */
+export interface MaskSourcePixels {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray;
+}
+
+/** Subject alpha in the output frame (normalized sampling, 0..255). */
+export interface MaskSubjectAlpha {
+  width: number;
+  height: number;
+  data: Uint8Array;
+}
+
+export interface MaskSourceContext {
+  grid: MaskGrid;
+  /** Corrected (output) NIS → source NIS. Identity when nothing is warped. */
+  map: (point: MaskPoint) => MaskPoint;
+  /** Widest aspect of the photo (W/H), used to keep brush radii round. */
+  sourceAspect: number;
+  subjectAlpha: MaskSubjectAlpha | null;
+  pixels: MaskSourcePixels | null;
+}
+
+export interface CompiledMaskLayerAlpha {
+  width: number;
+  height: number;
+  /** Coverage 0..1 after invert and feather, row-major. */
+  data: Float32Array;
+}
+
+export interface CompiledMaskLayer {
+  id: string;
+  revision: number;
+  opacity: number;
+  enabled: boolean;
+  /** Same meaning/direction as the global sliders (WO-04). */
+  adjustment: MaskLayer['adjustment'];
+  alpha: CompiledMaskLayerAlpha;
+  /** Fraction of the grid the layer covers (UI thumbnail caption). */
+  coverage: number;
+}
+
+export interface CompiledMaskLayerState {
+  enabled: boolean;
+  layers: CompiledMaskLayer[];
+  grid: MaskGrid;
+}
+
+const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
+
+function smoothstep(edge0: number, edge1: number, value: number): number {
+  if (Math.abs(edge1 - edge0) <= EPSILON) return value >= edge1 ? 1 : 0;
+  const t = clamp01((value - edge0) / (edge1 - edge0));
+  return t * t * (3 - 2 * t);
+}
+
+/** Mask grid for an aspect ratio: the short side is fixed at MASK_GRID_SHORT_SIDE. */
+export function maskGridFor(aspect: number, shortSide = MASK_GRID_SHORT_SIDE): MaskGrid {
+  const safe = Number.isFinite(aspect) && aspect > 0 ? aspect : 1;
+  const side = Math.max(32, Math.round(shortSide));
+  return safe >= 1
+    ? { width: Math.round(side * safe), height: side }
+    : { width: side, height: Math.round(side / safe) };
+}
+
+/** Precomputed source coordinate for every grid cell (one pass per compile). */
+export interface SourceCoordinateGrid {
+  grid: MaskGrid;
+  /** u,v in source NIS, two floats per cell. */
+  coords: Float32Array;
+  /** True when every source coordinate is inside [0,1] (no warp, no padding). */
+  identityInside: boolean;
+}
+
+export function createSourceCoordinateGrid(ctx: MaskSourceContext): SourceCoordinateGrid {
+  const { width, height } = ctx.grid;
+  const coords = new Float32Array(width * height * 2);
+  let identityInside = true;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const point = ctx.map({ x: u, y: v });
+      const index = (y * width + x) * 2;
+      coords[index] = point.x;
+      coords[index + 1] = point.y;
+      if (identityInside && (point.x < 0 || point.x > 1 || point.y < 0 || point.y > 1)) identityInside = false;
+    }
+  }
+  return { grid: ctx.grid, coords, identityInside };
+}
+
+function sampleBilinearPixels(pixels: MaskSourcePixels, u: number, v: number): [number, number, number] {
+  const { width, height, data } = pixels;
+  const x = Math.min(width - 1, Math.max(0, u * width - 0.5));
+  const y = Math.min(height - 1, Math.max(0, v * height - 0.5));
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = Math.min(width - 1, x0 + 1);
+  const y1 = Math.min(height - 1, y0 + 1);
+  const fx = x - x0;
+  const fy = y - y0;
+  const i00 = (y0 * width + x0) * 4;
+  const i10 = (y0 * width + x1) * 4;
+  const i01 = (y1 * width + x0) * 4;
+  const i11 = (y1 * width + x1) * 4;
+  const channel = (offset: number): number => {
+    const top = data[i00 + offset] * (1 - fx) + data[i10 + offset] * fx;
+    const bottom = data[i01 + offset] * (1 - fx) + data[i11 + offset] * fx;
+    return (top * (1 - fy) + bottom * fy) / 255;
+  };
+  return [channel(0), channel(1), channel(2)];
+}
+
+function sampleAlpha(alpha: MaskSubjectAlpha, u: number, v: number): number {
+  const { width, height, data } = alpha;
+  const x = Math.min(width - 1, Math.max(0, u * width - 0.5));
+  const y = Math.min(height - 1, Math.max(0, v * height - 0.5));
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = Math.min(width - 1, x0 + 1);
+  const y1 = Math.min(height - 1, y0 + 1);
+  const fx = x - x0;
+  const fy = y - y0;
+  const top = data[y0 * width + x0] * (1 - fx) + data[y0 * width + x1] * fx;
+  const bottom = data[y1 * width + x0] * (1 - fx) + data[y1 * width + x1] * fx;
+  return (top * (1 - fy) + bottom * fy) / 255;
+}
+
+function rgbToHsv(r: number, g: number, b: number): [number, number, number] {
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const delta = max - min;
+  let h = 0;
+  if (delta > EPSILON) {
+    if (max === r) h = 60 * (((g - b) / delta) % 6);
+    else if (max === g) h = 60 * ((b - r) / delta + 2);
+    else h = 60 * ((r - g) / delta + 4);
+  }
+  if (h < 0) h += 360;
+  return [h / 360, max <= EPSILON ? 0 : delta / max, max];
+}
+
+const srgbToLinear = (value: number): number =>
+  value <= 0.04045 ? value / 12.92 : Math.pow((value + 0.055) / 1.055, 2.4);
+
+/** CIE76 Lab (D65). Only distances matter here. */
+function rgbToLab(r: number, g: number, b: number): [number, number, number] {
+  const lr = srgbToLinear(r);
+  const lg = srgbToLinear(g);
+  const lb = srgbToLinear(b);
+  const x = (lr * 0.4124564 + lg * 0.3575761 + lb * 0.1804375) / 0.95047;
+  const y = lr * 0.2126729 + lg * 0.7151522 + lb * 0.072175;
+  const z = (lr * 0.0193339 + lg * 0.119192 + lb * 0.9503041) / 1.08883;
+  const f = (t: number): number => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const fx = f(x);
+  const fy = f(y);
+  const fz = f(z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+/** Normalized 0..1 colour distance; the same scale for every sample. */
+function colorDistance(
+  space: 'hsv' | 'lab',
+  pixel: [number, number, number],
+  sample: MaskLayerColorSample,
+): number {
+  if (space === 'lab') {
+    const a = rgbToLab(pixel[0], pixel[1], pixel[2]);
+    const b = rgbToLab(sample.r, sample.g, sample.b);
+    const dl = (a[0] - b[0]) / 100;
+    const da = (a[1] - b[1]) / 128;
+    const db = (a[2] - b[2]) / 128;
+    return Math.sqrt(0.5 * dl * dl + 0.25 * da * da + 0.25 * db * db);
+  }
+  const a = rgbToHsv(pixel[0], pixel[1], pixel[2]);
+  const b = rgbToHsv(sample.r, sample.g, sample.b);
+  const rawHue = Math.abs(a[0] - b[0]);
+  const dh = Math.min(rawHue, 1 - rawHue) * 2;
+  const ds = Math.abs(a[1] - b[1]);
+  const dv = Math.abs(a[2] - b[2]);
+  return Math.sqrt(0.5 * dh * dh + 0.25 * ds * ds + 0.25 * dv * dv);
+}
+
+function rangeBand(distance: number, tolerance: number, softness: number): number {
+  const limit = Math.max(EPSILON, tolerance);
+  const inner = limit * (1 - clamp01(softness));
+  if (inner <= EPSILON) return distance <= limit ? 1 : 0;
+  return 1 - smoothstep(inner, limit, distance);
+}
+
+/** Short-side units of the source frame, so stroke sizes stay round. */
+function toShortSideSource(point: MaskPoint, sourceAspect: number): MaskPoint {
+  return sourceAspect >= 1
+    ? { x: (point.x - 0.5) * sourceAspect, y: point.y - 0.5 }
+    : { x: point.x - 0.5, y: (point.y - 0.5) / sourceAspect };
+}
+
+function segmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared <= EPSILON) return Math.hypot(px - ax, py - ay);
+  const t = clamp01(((px - ax) * dx + (py - ay) * dy) / lengthSquared);
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function strokeCoverage(stroke: MaskBrushStroke, point: MaskPoint, sourceAspect: number): number {
+  const size = stroke.size;
+  if (size <= 0) return 0;
+  const inner = size * clamp01(1 - stroke.feather);
+  const target = toShortSideSource(point, sourceAspect);
+  const points = stroke.points.map((entry) => toShortSideSource(entry, sourceAspect));
+  let best = 0;
+  if (points.length === 1) {
+    best = 1 - smoothstep(inner, size, Math.hypot(target.x - points[0].x, target.y - points[0].y));
+  } else {
+    for (let index = 1; index < points.length; index++) {
+      const value =
+        1 -
+        smoothstep(
+          inner,
+          size,
+          segmentDistance(target.x, target.y, points[index - 1].x, points[index - 1].y, points[index].x, points[index].y),
+        );
+      if (value > best) best = value;
+    }
+  }
+  return clamp01(best * stroke.flow);
+}
+
+function blendInto(result: Float32Array, index: number, value: number, mode: MaskSourceMode): void {
+  const base = result[index];
+  const coverage = clamp01(value);
+  let next: number;
+  if (mode === 'subtract') next = base * (1 - coverage);
+  else if (mode === 'intersect') next = base * coverage;
+  else next = base + coverage - base * coverage;
+  result[index] = clamp01(next);
+}
+
+/**
+ * Rasterizes one source onto the grid. `coords` is the shared projection grid;
+ * `result` is the layer accumulator the source is blended into.
+ */
+function rasterizeSource(
+  source: MaskLayerSource,
+  ctx: MaskSourceContext,
+  coords: SourceCoordinateGrid,
+  result: Float32Array,
+): void {
+  const { width, height } = ctx.grid;
+  switch (source.type) {
+    case 'subject':
+    case 'background': {
+      if (!ctx.subjectAlpha) return;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const index = y * width + x;
+          const alpha = sampleAlpha(ctx.subjectAlpha, (x + 0.5) / width, (y + 0.5) / height);
+          blendInto(result, index, source.type === 'subject' ? alpha : 1 - alpha, source.mode);
+        }
+      }
+      return;
+    }
+    case 'color': {
+      if (!ctx.pixels) return;
+      const typed = source as MaskColorSource;
+      const samples = typed.samples;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const index = y * width + x;
+          const u = coords.coords[index * 2];
+          const v = coords.coords[index * 2 + 1];
+          const pixel = sampleBilinearPixels(ctx.pixels, u, v);
+          let best = 0;
+          for (const sample of samples) {
+            const coverage = rangeBand(colorDistance(typed.space, pixel, sample), typed.tolerance, typed.softness);
+            if (coverage > best) best = coverage;
+            if (best >= 1) break;
+          }
+          blendInto(result, index, best, source.mode);
+        }
+      }
+      return;
+    }
+    case 'luminance': {
+      if (!ctx.pixels) return;
+      const typed = source as MaskLuminanceSource;
+      const feather = Math.max(0.001, typed.softness * 0.25);
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const index = y * width + x;
+          const u = coords.coords[index * 2];
+          const v = coords.coords[index * 2 + 1];
+          const [r, g, b] = sampleBilinearPixels(ctx.pixels, u, v);
+          const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          const low = smoothstep(typed.min - feather, typed.min + feather, luma);
+          const high = 1 - smoothstep(typed.max - feather, typed.max + feather, luma);
+          blendInto(result, index, clamp01(low * high), source.mode);
+        }
+      }
+      return;
+    }
+    case 'brush': {
+      const typed = source as MaskBrushSource;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const index = y * width + x;
+          const point = { x: coords.coords[index * 2], y: coords.coords[index * 2 + 1] };
+          let coverage = 0;
+          for (const stroke of typed.strokes) {
+            const stamp = strokeCoverage(stroke, point, ctx.sourceAspect);
+            if (stamp <= 0) continue;
+            coverage = coverage + stamp - coverage * stamp;
+            if (coverage >= 1) break;
+          }
+          blendInto(result, index, coverage, source.mode);
+        }
+      }
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+/** Separable box blur (3 passes ≈ gaussian) used for the layer feather. */
+function blurCoverage(coverage: Float32Array, width: number, height: number, radius: number): Float32Array {
+  const r = Math.max(0, Math.min(64, Math.round(radius)));
+  if (r <= 0) return coverage;
+  let source = coverage;
+  let target = new Float32Array(coverage.length);
+  const passes = radius >= 2 ? 3 : 1;
+  for (let pass = 0; pass < passes; pass++) {
+    // Horizontal.
+    for (let y = 0; y < height; y++) {
+      const row = y * width;
+      let sum = 0;
+      for (let x = -r; x <= r; x++) sum += source[row + Math.min(width - 1, Math.max(0, x))];
+      for (let x = 0; x < width; x++) {
+        target[row + x] = sum / (2 * r + 1);
+        const remove = source[row + Math.min(width - 1, Math.max(0, x - r))];
+        const add = source[row + Math.min(width - 1, Math.max(0, x + r + 1))];
+        sum += add - remove;
+      }
+    }
+    // Vertical.
+    const vertical = new Float32Array(coverage.length);
+    for (let x = 0; x < width; x++) {
+      let sum = 0;
+      for (let y = -r; y <= r; y++) sum += target[Math.min(height - 1, Math.max(0, y)) * width + x];
+      for (let y = 0; y < height; y++) {
+        vertical[y * width + x] = sum / (2 * r + 1);
+        const remove = target[Math.min(height - 1, Math.max(0, y - r)) * width + x];
+        const add = target[Math.min(height - 1, Math.max(0, y + r + 1)) * width + x];
+        sum += add - remove;
+      }
+    }
+    source = vertical;
+    target = new Float32Array(coverage.length);
+  }
+  return source;
+}
+
+/**
+ * Compiles one layer to its alpha buffer (0..1). Sources fold in array order
+ * with add/subtract/intersect, then Invert and Feather are applied — the exact
+ * order the contract declares.
+ */
+export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coords: SourceCoordinateGrid): CompiledMaskLayer {
+  const { width, height } = ctx.grid;
+  const coverage = new Float32Array(width * height);
+  for (const source of layer.sources) rasterizeSource(source, ctx, coords, coverage);
+  if (layer.inverted) {
+    for (let index = 0; index < coverage.length; index++) coverage[index] = 1 - coverage[index];
+  }
+  const shortSide = Math.min(width, height);
+  const feathered = blurCoverage(coverage, width, height, layer.feather * shortSide);
+  let sum = 0;
+  for (let index = 0; index < feathered.length; index++) {
+    const value = clamp01(feathered[index]);
+    feathered[index] = value;
+    sum += value;
+  }
+  return {
+    id: layer.id,
+    revision: layer.revision,
+    opacity: layer.opacity,
+    enabled: layer.enabled,
+    adjustment: { ...layer.adjustment },
+    alpha: { width, height, data: feathered },
+    coverage: feathered.length > 0 ? sum / feathered.length : 0,
+  };
+}
+
+/**
+ * Compiles every enabled layer of a state. Returns `enabled: false` when the
+ * stage would be inert, so callers can keep the byte-identical path.
+ */
+export function compileMaskLayers(state: MaskLayerState, ctx: MaskSourceContext): CompiledMaskLayerState {
+  if (!maskLayersRenderable(state)) {
+    return { enabled: false, layers: [], grid: ctx.grid };
+  }
+  const coords = createSourceCoordinateGrid(ctx);
+  const layers: CompiledMaskLayer[] = [];
+  for (const layer of state.layers.slice(0, MAX_MASK_LAYERS)) {
+    if (!layer.enabled) continue;
+    layers.push(compileMaskLayer(layer, ctx, coords));
+  }
+  return { enabled: layers.length > 0, layers, grid: ctx.grid };
+}
+
+/** Stable identity of everything that changes the alpha buffers. */
+export function maskLayerCompileKey(input: {
+  state: MaskLayerState;
+  projectionKey: string;
+  photoKey: string | null;
+  matteVersion: number;
+  grid: MaskGrid;
+}): string {
+  const layers = input.state.layers.map((layer) => ({
+    id: layer.id,
+    revision: layer.revision,
+    enabled: layer.enabled,
+    inverted: layer.inverted,
+    feather: layer.feather,
+    sources: layer.sources,
+  }));
+  return JSON.stringify({
+    v: 1,
+    enabled: input.state.enabled,
+    layers,
+    projection: input.projectionKey,
+    photo: input.photoKey,
+    matte: input.matteVersion,
+    grid: [input.grid.width, input.grid.height],
+  });
+}
+
+export function compiledMaskLayersActive(value: CompiledMaskLayerState | null | undefined): boolean {
+  return !!value && value.enabled && value.layers.some((layer) => Object.keys(layer.adjustment).length > 0);
+}

@@ -5,6 +5,8 @@ import { CameraEffectsButton } from './CameraEffects';
 import { FilterSetCard } from './FilterSet';
 import { PhaseTools } from './PhaseTools';
 import { GuidedUprightPanel } from './geometry/GuidedUprightPanel';
+import { MaskLayerPanel } from './masks/MaskLayerPanel';
+import { useMaskLayerUiStore } from '../stores/maskLayerStore';
 import { ResetValueButton, RESET_VALUE_HINT } from './ResetValueButton';
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../stores/editorStore';
@@ -152,6 +154,22 @@ export const MobileControls: React.FC = () => {
   // and the guide lines stay fully visible.
   const uprightEditing = useEditorStore((s) => s.guidedUpright.active || s.guidedUprightSession !== null);
   useEffect(() => { if (uprightEditing) setIsOpen(false); }, [uprightEditing]);
+
+  // WO-HF-04 — same dedicated editing mode for local masks: the sheet is gone,
+  // the bottom area is a slim bar in normal flow and the photo keeps its height.
+  const maskEditing = useMaskLayerUiStore((s) => s.editing);
+  useEffect(() => { if (maskEditing) setIsOpen(false); }, [maskEditing]);
+
+  if (maskEditing) {
+    return (
+      <div
+        data-testid="mobile-mask-editor"
+        className="flex flex-col bg-[var(--ui-bg-0e1117)] border-t border-[color:var(--ui-border-1d232f)] z-30 flex-shrink-0 select-none pb-[env(safe-area-inset-bottom)] shadow-2xl"
+      >
+        <MaskLayerPanel variant="compact" />
+      </div>
+    );
+  }
 
   if (uprightEditing) {
     return (

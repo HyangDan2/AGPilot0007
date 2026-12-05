@@ -23,12 +23,15 @@ import { LensBlurOverlay } from './optical/LensBlurOverlay';
 import { GuidedUprightOverlay } from './geometry/GuidedUprightOverlay';
 import { isFeatureVisible } from '../config/featureVisibility';
 import { useMaskUiStore } from '../stores/maskUiStore';
+import { useMaskLayerUiStore, startMaskLayerBridge } from '../stores/maskLayerStore';
+import { MaskLayerOverlay } from './masks/MaskLayerOverlay';
 import { createQ02RenderRegistry } from '../engine/optical/modules';
 import { planLensStage } from '../engine/optical/lensPlan';
 import { useDepthUiStore } from '../stores/depthUiStore';
 import type { LensBlurPlan } from '../engine/contracts/lensBlur';
 import { lensStageCacheMatches, type LensStageCacheEntry } from './optical/lensStageCache';
 import { frameProjection, projectAlphaToFrame, projectDepthToFrame } from '../engine/geometry/frameProjection';
+import { compileMaskLayersForPhoto } from '../engine/local/maskLayerRuntime';
 import { loadCubeLut, ParsedLut3D } from '../engine/color/lutLoader';
 import { FILM_PROFILES } from '../films/registry';
 import { isWorkspaceVideo } from '../engine/image/workspace';
@@ -84,6 +87,7 @@ export const Viewport: React.FC = () => {
     geometry,
     optical,
     localAdjustments,
+    maskLayers,
     rawDevelop,
     lensBlur,
     isLensBlurDepthEditing,
@@ -119,7 +123,15 @@ export const Viewport: React.FC = () => {
   // WO-HF-03.1 — entering the Upright editor on a phone puts the whole photo
   // back in the frame: a guide line can only be drawn on an edge the user can
   // see, so a zoomed/panned view is reset to fit when the tool opens.
+  const maskEditing = useMaskLayerUiStore((s) => s.editing);
   const guidedUprightActive = useEditorStore((s) => s.guidedUpright.active);
+  // WO-HF-04: like Guided Upright, mask editing needs the whole photo in the
+  // frame — a mask cannot be painted on an edge the user cannot see.
+  useEffect(() => {
+    if (!maskEditing) return;
+    if (typeof window === 'undefined' || !window.matchMedia('(max-width: 767px)').matches) return;
+    useEditorStore.getState().resetZoomPan();
+  }, [maskEditing]);
   useEffect(() => {
     if (!guidedUprightActive) return;
     if (typeof window === 'undefined' || !window.matchMedia('(max-width: 767px)').matches) return;
@@ -177,6 +189,7 @@ export const Viewport: React.FC = () => {
   const geometryRef = useRef(frameGeometry); geometryRef.current = frameGeometry;
   const opticalRef = useRef(optical); opticalRef.current = optical;
   const localRef = useRef(localAdjustments); localRef.current = localAdjustments;
+  const maskLayersRef = useRef(maskLayers); maskLayersRef.current = maskLayers;
   const lensRef = useRef(lensBlur); lensRef.current = lensBlur;
   const lensCacheRef = useRef<LensStageCacheEntry<typeof lensBlur> | null>(null);
   const histogramCanvas = useRef<HTMLCanvasElement | null>(null);
@@ -198,6 +211,7 @@ export const Viewport: React.FC = () => {
 
   useEffect(() => {
     startMaskBridge();
+    startMaskLayerBridge();
   }, []);
 
   // Persistent ResizeObserver observing container size
@@ -377,6 +391,20 @@ export const Viewport: React.FC = () => {
         const lensStage = effectiveMode === 'none'
           ? resolveLensStageSafely(lensRef.current, canvas?.width ?? target.width, canvas?.height ?? target.height)
           : null;
+        // WO-HF-04: mask layers are compiled once per edit (cached by grid,
+        // projection and matte identity) and the renderer upscales that grid to
+        // the preview size. The exporter compiles the same way at full size.
+        const matte = useMaskUiStore.getState();
+        const maskRuntime = compileMaskLayersForPhoto({
+          state: maskLayersRef.current,
+          image: current,
+          geometry: geometryRef.current,
+          optical: opticalRef.current,
+          matteAlpha: matte.matteAlpha,
+          matteWidth: matte.matteWidth,
+          matteHeight: matte.matteHeight,
+          matteVersion: matte.matteVersion,
+        });
         runRenderPipelineSync({
           target:'preview',
           width:canvas?.width??1,
@@ -400,6 +428,7 @@ export const Viewport: React.FC = () => {
               lensBlur: lensRef.current,
             }, rawDevelopStateFromInfo(rawDevelopRef.current), { developBaked: true }),
             ...(lensStage ? { lensStage } : {}),
+            maskLayerCompiled: maskRuntime.compiled,
           },
           extras:{
             sharpeningDraft:draftRef.current,sharpeningMask:maskRef.current,sourceWidth:imageRef.current.originalWidth,sourceHeight:imageRef.current.originalHeight,
@@ -550,7 +579,7 @@ export const Viewport: React.FC = () => {
   // Render on adjustments or comparison mode changes without recreating textures
   useEffect(() => {
     requestRender();
-  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, lensBlur, compareMode, isPressHolding, splitPos, matteVersion, depthFieldVersion, requestRender]);
+  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, maskLayers, lensBlur, compareMode, isPressHolding, splitPos, matteVersion, depthFieldVersion, requestRender]);
 
   // Step zoom around center helper
   const zoomByStep = useCallback((factor: number) => {
@@ -943,6 +972,8 @@ export const Viewport: React.FC = () => {
               {image && isFeatureVisible('guidedUpright') && (
                 <GuidedUprightOverlay className="z-10" />
               )}
+              {/* WO-HF-04: mask preview + brush/eyedropper live on the photo. */}
+              {image && isFeatureVisible('localMasksV2') && <MaskLayerOverlay />}
               {/* Local Masks overlay has no renderer: the panel and its canvas
                   entry point were deleted (not CSS-hidden) and
                   FEATURE_VISIBILITY keeps it off on PC and mobile. */}

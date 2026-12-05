@@ -29,6 +29,13 @@ export class RenderTarget {
     const framebuffer = gl.createFramebuffer();
     if (!texture || !framebuffer) throw new Error('Sharpening buffer could not be allocated');
 
+    // Allocate on a scratch unit and restore the caller's active unit: binding
+    // on whatever unit happened to be active used to replace another sampler's
+    // binding (the WO-HF-04 UAT-E symptom: a local mask stage vanished as soon as
+    // the lens scene target allocated its texture on the mask's unit).
+    const previousUnit = gl.getParameter(gl.ACTIVE_TEXTURE) as number;
+    const maxUnits = Math.max(1, gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) as number);
+    gl.activeTexture(gl.TEXTURE0 + (maxUnits - 1));
     gl.bindTexture(gl.TEXTURE_2D, texture);
     const floating = !!gl.getExtension('EXT_color_buffer_float');
     gl.texImage2D(gl.TEXTURE_2D, 0, floating ? gl.RGBA16F : gl.RGBA8, width, height, 0, gl.RGBA, floating ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, null);
@@ -49,6 +56,7 @@ export class RenderTarget {
     // Leaving the attachment bound to an active unit while rendering into this
     // target is a feedback loop (INVALID_OPERATION, black draw).
     gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(previousUnit);
 
     this.texture = texture;
     this.framebuffer = framebuffer;

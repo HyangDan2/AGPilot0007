@@ -1,0 +1,513 @@
+/**
+ * WO-HF-04 · WO-05 — mask layer editing UI state and actions.
+ *
+ * The layers themselves live in `editorStore.maskLayers` (history, recipes and
+ * the workspace session all read them from there); this store owns what is
+ * purely about the editing session: which layer is selected, which preview is
+ * showing, the brush size and whether the eyedropper is armed.
+ *
+ * Every edit goes through `commit()` → `setMaskLayers(next, false)` while a
+ * session is open, so the renderer sees it immediately and the undo stack does
+ * not record it. Apply/Cancel are the editor store's transaction.
+ */
+import { create } from 'zustand';
+import {
+  LUMINANCE_PRESETS,
+  MAX_COLOR_SAMPLES,
+  MAX_LAYER_STROKE_POINTS,
+  MAX_LAYER_STROKES,
+  MAX_MASK_LAYERS,
+  MAX_SOURCES_PER_LAYER,
+  emptyMaskLayerState,
+  maskLayerSourceLabel,
+  type LuminancePreset,
+  type MaskBrushStroke,
+  type MaskColorSpace,
+  type MaskLayer,
+  type MaskLayerAdjustmentKey,
+  type MaskLayerColorSample,
+  type MaskLayerSource,
+  type MaskPoint,
+  type MaskSourceMode,
+  type MaskSourceType,
+} from '../engine/contracts/maskLayers';
+import { useEditorStore } from './editorStore';
+
+export type MaskPreviewMode = 'off' | 'overlay' | 'alpha';
+export type MaskBrushMode = 'add' | 'subtract';
+
+let counter = 0;
+const nextId = (prefix: string): string => {
+  counter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${counter}`;
+};
+
+const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
+
+function defaultSource(type: MaskSourceType, mode: MaskSourceMode = 'add'): MaskLayerSource | null {
+  switch (type) {
+    case 'subject':
+      return { type: 'subject', mode };
+    case 'background':
+      return { type: 'background', mode };
+    case 'color':
+      return { type: 'color', mode, samples: [], space: 'hsv', tolerance: 0.22, softness: 0.6 };
+    case 'luminance':
+      return { type: 'luminance', mode, min: 0, max: 0.35, softness: 0.5 };
+    case 'brush':
+      return { type: 'brush', mode, strokes: [] };
+    default:
+      return null;
+  }
+}
+
+export function maskLayerSourceSummary(layer: MaskLayer): string {
+  return layer.sources
+    .map((source, index) => `${index === 0 ? '' : source.mode === 'subtract' ? '−' : source.mode === 'intersect' ? '∩' : '+'}${maskLayerSourceLabel(source)}`)
+    .join(' ');
+}
+
+export interface MaskLayerUiState {
+  /** The mask editing session is open (Apply/Cancel visible). */
+  editing: boolean;
+  selectedLayerId: string | null;
+  previewMode: MaskPreviewMode;
+  brushMode: MaskBrushMode;
+  /** Brush diameter as a fraction of the photo short side. */
+  brushSize: number;
+  brushFeather: number;
+  brushFlow: number;
+  eyedropper: boolean;
+  /** Mobile details sheet. Folds itself while the photo is being touched. */
+  detailsOpen: boolean;
+  setDetailsOpen: (open: boolean) => void;
+  notice: string | null;
+  /** Open layer id whose source parameters are expanded (mobile details). */
+  openEditor: (photoKey: string | null) => void;
+  closeEditor: () => void;
+  selectLayer: (id: string | null) => void;
+  setPreviewMode: (mode: MaskPreviewMode) => void;
+  setBrushMode: (mode: MaskBrushMode) => void;
+  setBrush: (patch: { size?: number; feather?: number; flow?: number }) => void;
+  setEyedropper: (on: boolean) => void;
+  setNotice: (notice: string | null) => void;
+  createLayer: (type: MaskSourceType, photoKey: string | null) => void;
+  addSource: (type: MaskSourceType, mode?: MaskSourceMode) => void;
+  removeSource: (sourceIndex: number) => void;
+  addColorSample: (color: MaskLayerColorSample) => void;
+  removeColorSample: (index: number) => void;
+  setColorParams: (patch: { tolerance?: number; softness?: number; space?: MaskColorSpace }) => void;
+  setLuminance: (patch: { min?: number; max?: number; softness?: number }) => void;
+  applyLuminancePreset: (preset: LuminancePreset) => void;
+  beginBrushStroke: (point: MaskPoint) => void;
+  extendBrushStroke: (points: MaskPoint[]) => void;
+  endBrushStroke: () => void;
+  clearStrokes: () => void;
+  undoStroke: () => void;
+  setAdjustment: (key: MaskLayerAdjustmentKey, value: number | null) => void;
+  setFeather: (value: number) => void;
+  setOpacity: (value: number) => void;
+  setInverted: (value: boolean) => void;
+  setEnabled: (value: boolean) => void;
+  renameLayer: (id: string, name: string) => void;
+  duplicateLayer: (id: string) => void;
+  deleteLayer: (id: string) => void;
+  moveLayer: (id: string, direction: -1 | 1) => void;
+  selectPhoto: (photoKey: string | null) => void;
+}
+
+const emptyLayer = (type: MaskSourceType, photoKey: string | null, index: number): MaskLayer => {
+  const source = defaultSource(type);
+  return {
+    id: nextId('layer'),
+    name: `${type === 'subject' ? 'Subject' : type === 'background' ? 'Background' : type === 'color' ? 'Color range' : type === 'luminance' ? 'Luminance' : 'Brush'} ${index + 1}`,
+    sourceImageId: photoKey ?? '',
+    sources: source ? [source] : [],
+    enabled: true,
+    inverted: false,
+    feather: 0,
+    opacity: 1,
+    adjustment: {},
+    revision: 1,
+  };
+};
+
+/** Shared mutation: bump the layer revision so every cache sees the edit. */
+function patchLayerIn(
+  state: ReturnType<typeof useEditorStore.getState>['maskLayers'],
+  id: string,
+  patch: (layer: MaskLayer) => MaskLayer,
+) {
+  return {
+    ...state,
+    enabled: true,
+    layers: state.layers.map((layer) =>
+      layer.id === id ? { ...patch(layer), revision: layer.revision + 1 } : layer,
+    ),
+  };
+}
+
+export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
+  const state = () => useEditorStore.getState().maskLayers;
+  const commit = (next: ReturnType<typeof state>, commitHistory = false) => {
+    useEditorStore.getState().setMaskLayers(next, commitHistory);
+  };
+  const selected = (): MaskLayer | null => {
+    const id = get().selectedLayerId;
+    return id ? state().layers.find((layer) => layer.id === id) ?? null : null;
+  };
+  const patchSelected = (patch: (layer: MaskLayer) => MaskLayer) => {
+    const layer = selected();
+    if (!layer) return;
+    commit(patchLayerIn(state(), layer.id, patch));
+  };
+  const patchSource = (index: number, patch: (source: MaskLayerSource) => MaskLayerSource) => {
+    patchSelected((layer) => ({
+      ...layer,
+      sources: layer.sources.map((source, i) => (i === index ? patch(source) : source)),
+    }));
+  };
+  /** Index of the source the brush tools write to: the active brush, else a new add-brush. */
+  const brushTargetIndex = (layer: MaskLayer, mode: MaskBrushMode): number => {
+    const index = layer.sources.findIndex((source) => source.type === 'brush' && source.mode === mode);
+    return index;
+  };
+
+  return {
+    editing: false,
+    selectedLayerId: null,
+    previewMode: 'off',
+    brushMode: 'add',
+    brushSize: 0.08,
+    brushFeather: 0.5,
+    brushFlow: 1,
+    eyedropper: false,
+    detailsOpen: false,
+    notice: null,
+
+    setDetailsOpen: (open) => set({ detailsOpen: open }),
+
+    openEditor: () => {
+      const editor = useEditorStore.getState();
+      editor.beginMaskLayerSession();
+      const layers = editor.maskLayers.layers;
+      set({
+        editing: true,
+        selectedLayerId: get().selectedLayerId && layers.some((layer) => layer.id === get().selectedLayerId)
+          ? get().selectedLayerId
+          : (layers[0]?.id ?? null),
+        previewMode: layers.length > 0 ? 'overlay' : 'off',
+        detailsOpen: false,
+        notice: null,
+      });
+    },
+    closeEditor: () => set({ editing: false, eyedropper: false, previewMode: 'off', detailsOpen: false, notice: null }),
+    selectLayer: (id) =>
+      set((store) => ({
+        selectedLayerId: id,
+        previewMode: id && store.previewMode === 'off' ? 'overlay' : store.previewMode,
+      })),
+    setPreviewMode: (mode) => set({ previewMode: mode }),
+    setBrushMode: (mode) => set({ brushMode: mode, eyedropper: false }),
+    setBrush: (patch) =>
+      set((store) => ({
+        brushSize: patch.size === undefined ? store.brushSize : Math.min(0.6, Math.max(0.004, patch.size)),
+        brushFeather: patch.feather === undefined ? store.brushFeather : clamp01(patch.feather),
+        brushFlow: patch.flow === undefined ? store.brushFlow : clamp01(patch.flow),
+      })),
+    setEyedropper: (on) => set({ eyedropper: on }),
+    setNotice: (notice) => set({ notice }),
+
+    createLayer: (type, photoKey) => {
+      const current = state();
+      if (current.layers.length >= MAX_MASK_LAYERS) {
+        set({ notice: `Local masks are limited to ${MAX_MASK_LAYERS} layers.` });
+        return;
+      }
+      const layer = emptyLayer(type, photoKey, current.layers.length);
+      commit({ ...current, enabled: true, layers: [...current.layers, layer] });
+      set({
+        selectedLayerId: layer.id,
+        previewMode: 'overlay',
+        notice: type === 'brush' ? 'Paint on the photo to add to this mask.' : null,
+      });
+    },
+
+    addSource: (type, mode = 'add') => {
+      const layer = selected();
+      if (!layer) return;
+      if (layer.sources.length >= MAX_SOURCES_PER_LAYER) {
+        set({ notice: `A mask layer is limited to ${MAX_SOURCES_PER_LAYER} sources.` });
+        return;
+      }
+      const source = defaultSource(type, mode);
+      if (!source) return;
+      patchSelected((current) => ({ ...current, sources: [...current.sources, source] }));
+      set({
+        previewMode: get().previewMode === 'off' ? 'overlay' : get().previewMode,
+        notice:
+          type === 'color'
+            ? 'Arm Pick colours, then tap the photo to sample.'
+            : type === 'brush'
+              ? `Paint with ${mode === 'subtract' ? 'Remove' : 'Add'} to refine this mask.`
+              : null,
+      });
+    },
+
+    removeSource: (index) => {
+      const layer = selected();
+      if (!layer || layer.sources.length <= 1) return;
+      patchSelected((current) => ({ ...current, sources: current.sources.filter((_, i) => i !== index) }));
+    },
+
+    addColorSample: (color) => {
+      const layer = selected();
+      if (!layer) return;
+      const index = layer.sources.findIndex((source) => source.type === 'color');
+      if (index < 0) return;
+      patchSource(index, (source) => {
+        if (source.type !== 'color') return source;
+        const samples = [...source.samples, color].slice(-MAX_COLOR_SAMPLES);
+        return { ...source, samples };
+      });
+    },
+
+    removeColorSample: (sampleIndex) => {
+      const layer = selected();
+      if (!layer) return;
+      const index = layer.sources.findIndex((source) => source.type === 'color');
+      if (index < 0) return;
+      patchSource(index, (source) => {
+        if (source.type !== 'color') return source;
+        const samples = source.samples.filter((_, i) => i !== sampleIndex);
+        return samples.length > 0 ? { ...source, samples } : source;
+      });
+    },
+
+    setColorParams: (patch) => {
+      const layer = selected();
+      if (!layer) return;
+      const index = layer.sources.findIndex((source) => source.type === 'color');
+      if (index < 0) return;
+      patchSource(index, (source) =>
+        source.type === 'color'
+          ? {
+              ...source,
+              ...(patch.tolerance === undefined ? {} : { tolerance: clamp01(patch.tolerance) }),
+              ...(patch.softness === undefined ? {} : { softness: clamp01(patch.softness) }),
+              ...(patch.space === undefined ? {} : { space: patch.space }),
+            }
+          : source,
+      );
+    },
+
+    setLuminance: (patch) => {
+      const layer = selected();
+      if (!layer) return;
+      const index = layer.sources.findIndex((source) => source.type === 'luminance');
+      if (index < 0) return;
+      patchSource(index, (source) => {
+        if (source.type !== 'luminance') return source;
+        const min = patch.min === undefined ? source.min : clamp01(patch.min);
+        const max = patch.max === undefined ? source.max : clamp01(patch.max);
+        return {
+          ...source,
+          min: Math.min(min, max),
+          max: Math.max(min, max),
+          ...(patch.softness === undefined ? {} : { softness: clamp01(patch.softness) }),
+        };
+      });
+    },
+
+    applyLuminancePreset: (preset) => {
+      const layer = selected();
+      if (!layer) return;
+      const index = layer.sources.findIndex((source) => source.type === 'luminance');
+      if (index < 0) return;
+      const values = LUMINANCE_PRESETS[preset];
+      patchSource(index, (source) =>
+        source.type === 'luminance' ? { ...source, ...values } : source,
+      );
+    },
+
+    beginBrushStroke: (point) => {
+      const layer = selected();
+      if (!layer) return;
+      const mode = get().brushMode;
+      const stroke: MaskBrushStroke = {
+        points: [point],
+        size: get().brushSize,
+        feather: get().brushFeather,
+        flow: get().brushFlow,
+      };
+      const index = brushTargetIndex(layer, mode);
+      if (index < 0) {
+        const source: MaskLayerSource = { type: 'brush', mode, strokes: [stroke] };
+        commit(
+          patchLayerIn(state(), layer.id, (current) => {
+            const sources =
+              current.sources.length >= MAX_SOURCES_PER_LAYER
+                ? current.sources
+                : [...current.sources, source];
+            // A subtract stroke with no base is a no-op; say so instead of
+            // painting over an empty mask.
+            return { ...current, sources };
+          }),
+        );
+        if (layer.sources.length >= MAX_SOURCES_PER_LAYER) {
+          set({ notice: `A mask layer is limited to ${MAX_SOURCES_PER_LAYER} sources.` });
+        }
+        return;
+      }
+      patchSource(index, (source) =>
+        source.type === 'brush'
+          ? { ...source, strokes: [...source.strokes, stroke].slice(-MAX_LAYER_STROKES) }
+          : source,
+      );
+    },
+
+    extendBrushStroke: (points) => {
+      const layer = selected();
+      if (!layer) return;
+      const mode = get().brushMode;
+      const index = brushTargetIndex(layer, mode);
+      if (index < 0) return;
+      patchSource(index, (source) => {
+        if (source.type !== 'brush' || source.strokes.length === 0) return source;
+        const strokes = source.strokes.map((stroke, i) => {
+          if (i !== source.strokes.length - 1) return stroke;
+          const merged = [...stroke.points, ...points].slice(-MAX_LAYER_STROKE_POINTS);
+          return { ...stroke, points: merged };
+        });
+        return { ...source, strokes };
+      });
+    },
+
+    endBrushStroke: () => {
+      // The stroke is already in the draft; nothing to finalize beyond the
+      // revision bump that every extend already performed.
+      set({ eyedropper: false });
+    },
+
+    clearStrokes: () => {
+      const layer = selected();
+      if (!layer) return;
+      patchSelected((current) => ({
+        ...current,
+        sources: current.sources.map((source) =>
+          source.type === 'brush' ? { ...source, strokes: [] } : source,
+        ),
+      }));
+    },
+
+    undoStroke: () => {
+      const layer = selected();
+      if (!layer) return;
+      patchSelected((current) => {
+        let removed = false;
+        const sources = [...current.sources];
+        for (let index = sources.length - 1; index >= 0 && !removed; index--) {
+          const source = sources[index];
+          if (source.type !== 'brush' || source.strokes.length === 0) continue;
+          sources[index] = { ...source, strokes: source.strokes.slice(0, -1) };
+          removed = true;
+        }
+        return { ...current, sources };
+      });
+    },
+
+    setAdjustment: (key, value) => {
+      patchSelected((current) => {
+        const adjustment = { ...current.adjustment };
+        if (value === null || !Number.isFinite(value)) delete adjustment[key];
+        else adjustment[key] = value;
+        return { ...current, adjustment };
+      });
+    },
+
+    setFeather: (value) => patchSelected((current) => ({ ...current, feather: Math.min(0.08, Math.max(0, value)) })),
+    setOpacity: (value) => patchSelected((current) => ({ ...current, opacity: clamp01(value) })),
+    setInverted: (value) => patchSelected((current) => ({ ...current, inverted: value })),
+    setEnabled: (value) => patchSelected((current) => ({ ...current, enabled: value })),
+
+    renameLayer: (id, name) => {
+      const trimmed = name.trim().slice(0, 40);
+      if (!trimmed) return;
+      commit(patchLayerIn(state(), id, (layer) => ({ ...layer, name: trimmed })));
+    },
+
+    duplicateLayer: (id) => {
+      const current = state();
+      const source = current.layers.find((layer) => layer.id === id);
+      if (!source) return;
+      if (current.layers.length >= MAX_MASK_LAYERS) {
+        set({ notice: `Local masks are limited to ${MAX_MASK_LAYERS} layers.` });
+        return;
+      }
+      const copy: MaskLayer = {
+        ...source,
+        id: nextId('layer'),
+        name: `${source.name} copy`.slice(0, 40),
+        sources: source.sources.map((entry) => ({ ...entry })),
+        adjustment: { ...source.adjustment },
+        revision: 1,
+      };
+      const index = current.layers.findIndex((layer) => layer.id === id);
+      const layers = [...current.layers];
+      layers.splice(index + 1, 0, copy);
+      commit({ ...current, enabled: true, layers });
+      set({ selectedLayerId: copy.id });
+    },
+
+    deleteLayer: (id) => {
+      const current = state();
+      const layers = current.layers.filter((layer) => layer.id !== id);
+      commit({ ...current, enabled: layers.length > 0, layers });
+      if (get().selectedLayerId === id) {
+        set({ selectedLayerId: layers[0]?.id ?? null, previewMode: layers.length ? get().previewMode : 'off' });
+      }
+    },
+
+    moveLayer: (id, direction) => {
+      const current = state();
+      const index = current.layers.findIndex((layer) => layer.id === id);
+      const target = index + direction;
+      if (index < 0 || target < 0 || target >= current.layers.length) return;
+      const layers = [...current.layers];
+      const [moved] = layers.splice(index, 1);
+      layers.splice(target, 0, moved);
+      commit({ ...current, layers });
+    },
+
+    /** Photo switch: the editor state is reset by setImage; drop the session UI. */
+    selectPhoto: () => {
+      if (get().editing) {
+        useEditorStore.getState().cancelMaskLayerSession();
+      }
+      set({ editing: false, selectedLayerId: null, previewMode: 'off', eyedropper: false, notice: null });
+    },
+  };
+});
+
+/** Keeps the selection valid when undo/redo or a recipe replaces the layers. */
+export function startMaskLayerBridge(): void {
+  useEditorStore.subscribe((state, previous) => {
+    if (state.maskLayers === previous.maskLayers) return;
+    const ui = useMaskLayerUiStore.getState();
+    const layers = state.maskLayers.layers;
+    if (layers.length === 0) {
+      if (ui.selectedLayerId !== null || ui.previewMode !== 'off') {
+        useMaskLayerUiStore.setState({ selectedLayerId: null, previewMode: 'off' });
+      }
+      return;
+    }
+    if (!ui.selectedLayerId || !layers.some((layer) => layer.id === ui.selectedLayerId)) {
+      useMaskLayerUiStore.setState({ selectedLayerId: layers[0].id });
+    }
+  });
+}
+
+/** Exported for tests: an empty state that still normalizes. */
+export function emptyMaskLayers() {
+  return emptyMaskLayerState();
+}

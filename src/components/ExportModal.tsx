@@ -2,6 +2,7 @@ import { getMargarinePreset } from '../presets/margarine';
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../stores/editorStore';
 import { useMaskUiStore } from '../stores/maskUiStore';
+import { compileMaskLayersForPhoto } from '../engine/local/maskLayerRuntime';
 import { useDepthUiStore } from '../stores/depthUiStore';
 import { prepareExportImage, triggerSafeDownload } from '../engine/export/imageExporter';
 import { frameProjection, projectAlphaToFrame, projectDepthToFrame } from '../engine/geometry/frameProjection';
@@ -29,7 +30,7 @@ interface ExportModalProps {
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => {
-  const { image, activeFilmId, activePresetId, adjustments, camera, curves, colorMixer, sharpening, geometry, optical, localAdjustments, lensBlur, rawDevelop } = useEditorStore();
+  const { image, activeFilmId, activePresetId, adjustments, camera, curves, colorMixer, sharpening, geometry, optical, localAdjustments, maskLayers, lensBlur, rawDevelop } = useEditorStore();
 
   const [stage, setStage] = useState<'config' | 'preparing' | 'ready'>('config');
   const [format, setFormat] = useState<ExportFormat>('image/jpeg');
@@ -151,12 +152,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
         projection,
       );
       const exportDepth = projectDepthToFrame(useDepthUiStore.getState().field, projection);
+      // WO-HF-04: the same compiled mask grid the preview shows, so a local
+      // adjustment lands on the same pixels in the export.
+      const exportMaskLayers = compileMaskLayersForPhoto({
+        state: maskLayers,
+        image,
+        geometry,
+        optical,
+        matteAlpha: useMaskUiStore.getState().matteAlpha,
+        matteWidth: useMaskUiStore.getState().matteWidth,
+        matteHeight: useMaskUiStore.getState().matteHeight,
+        matteVersion: useMaskUiStore.getState().matteVersion,
+      });
 
       const result = await prepareExportImage(
         exportImage,
         lut,
         composeDevelop(
-          { adjustments, camera, filmId: activeFilmId, curves, colorMixer, sharpening, geometry, optical: optical ?? undefined, localAdjustments, lensBlur, alphaMatte: exportAlpha, depthField: exportDepth },
+          { adjustments, camera, filmId: activeFilmId, curves, colorMixer, sharpening, geometry, optical: optical ?? undefined, localAdjustments, maskLayerCompiled: exportMaskLayers.compiled, lensBlur, alphaMatte: exportAlpha, depthField: exportDepth },
           rawDevelopStateFromInfo(rawDevelop),
           { developBaked: true },
         ),

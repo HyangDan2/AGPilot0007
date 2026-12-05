@@ -19,8 +19,14 @@ export const FEATURE_VISIBILITY = Object.freeze({
   geometry: false,
   /** WO-HF-03 Guided Upright: the Geometry entry point with nothing else in it. */
   guidedUpright: true,
-  /** Local masks: brush / linear / radial / luminance / colour range. Engine kept. */
+  /** Legacy local masks (brush / linear / radial / luminance / colour) — engine kept, UI gone. */
   localMasks: false,
+  /**
+   * WO-HF-04 local mask layers: subject / background / colour range /
+   * luminance range / brush, with a layer manager. This is the product entry
+   * point; the legacy `localMasks` row stays false.
+   */
+  localMasksV2: true,
   /** Legacy lens blur controls: paint subject, radial depth, focus plane/range, blades. */
   legacyLensBlurControls: false,
   /** Subject matte × PSF lens blur (Auto subject + matte correction brush). */

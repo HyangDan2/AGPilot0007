@@ -7,6 +7,7 @@ import type { GeometryTransform } from '../contracts/geometry';
 import type { OpticalTransform } from '../contracts/optical';
 import type { MaskData } from '../contracts/masks';
 import type { LocalAdjustmentState } from '../contracts/localAdjustments';
+import type { CompiledMaskLayerState } from '../local/maskLayerRaster';
 import type { LensBlurState, LensBlurPlan } from '../contracts/lensBlur';
 import type { AlphaMatte } from '../optical/alphaMatte';
 import type { DepthField } from '../optical/depthInference';
@@ -31,6 +32,12 @@ export interface RenderSettings {
   optical?: OpticalTransform;
   masks?: readonly MaskData[];
   localAdjustments?: LocalAdjustmentState;
+  /**
+   * WO-HF-04 — compiled local mask layers for this frame. Transient like
+   * `localStage`: it is rasterized before the render and never persisted (the
+   * recipe carries the sources). Absent keeps the legacy path.
+   */
+  maskLayerCompiled?: CompiledMaskLayerState | null;
   /** Q02's rasterized plan; null/undefined keeps the CP2 render path untouched. */
   localStage?: LocalStagePlan | null;
   /**

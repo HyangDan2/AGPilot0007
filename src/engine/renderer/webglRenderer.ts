@@ -572,6 +572,7 @@ export class WebGL2FilmRenderer {
     if(detail){
       try {
         this.ensureDetailTarget();
+        this.applyLocalStage(gl, options.localStage ?? null);
         gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,null);gl.uniform1i(this.uniforms.u_graded,4);
         gl.bindFramebuffer(gl.FRAMEBUFFER,this.detailTarget!.handle);
         gl.uniform1i(this.uniforms.u_detail_stage,1);
@@ -614,6 +615,9 @@ export class WebGL2FilmRenderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
     const activeLens = options.lensStage && options.lensStage.tapCount >= 2 ? options.lensStage : null;
+    // Any target allocated above may have created a texture on the active unit;
+    // bind the mask textures again immediately before the draw that samples them.
+    this.applyLocalStage(gl, options.localStage ?? null);
     // Draw
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -1010,16 +1014,23 @@ export class WebGL2FilmRenderer {
 
     const planChanged = this.localPlan !== plan;
     const masksChanged = planChanged || plan.masks.some((mask, index) => this.localPlanMasks[index] !== mask);
-    if (planChanged || masksChanged) {
-      for (let index = 0; index < count; index++) {
-        let texture = this.localMaskTextures[index];
-        if (!texture) {
-          texture = gl.createTexture();
-          if (!texture) continue;
-          this.localMaskTextures[index] = texture;
-        }
-        gl.activeTexture(gl.TEXTURE0 + budget.base + index);
-        gl.bindTexture(gl.TEXTURE_2D, texture);
+    // Bind on every call, upload only when the plan changed. A render target
+    // allocated later in the same frame (the detail prepass, the lens scene
+    // target) creates its texture on whichever unit is active and binds null
+    // there afterwards, so a mask texture bound once earlier in the frame can be
+    // replaced by an empty one before the pixel it feeds is drawn — which is how
+    // a local adjustment silently vanished whenever Lens Blur was enabled
+    // (WO-HF-04 UAT-E). Re-binding the cached textures costs nothing.
+    for (let index = 0; index < count; index++) {
+      let texture = this.localMaskTextures[index];
+      if (!texture) {
+        texture = gl.createTexture();
+        if (!texture) continue;
+        this.localMaskTextures[index] = texture;
+      }
+      gl.activeTexture(gl.TEXTURE0 + budget.base + index);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      if (planChanged || masksChanged) {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -1027,6 +1038,8 @@ export class WebGL2FilmRenderer {
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, plan.masks[index]);
       }
+    }
+    if (planChanged || masksChanged) {
       this.localPlan = plan;
       this.localPlanMasks = plan.masks.slice();
     }
@@ -1056,6 +1069,8 @@ export class WebGL2FilmRenderer {
     gl.uniform4fv(this.uniforms['u_q02_local_adjust_a[0]'], adjustA);
     gl.uniform4fv(this.uniforms['u_q02_local_adjust_b[0]'], adjustB);
     gl.uniform4fv(this.uniforms['u_q02_local_adjust_c[0]'], adjustC);
+    // Leave the sampler unit state where the rest of the frame expects it.
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   private ensureDetailTarget(){
