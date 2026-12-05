@@ -160,8 +160,12 @@ export async function prepareExportImage(
   };
   if (needsTiling) {
     if (settings.localStage || localActive) {
+      // FIX-04: the mask is sampled in frame coordinates, so a tiled render
+      // would need the tile's slice of the grid — not implemented. The limit is
+      // checked here, before any GPU surface is allocated, so the app refuses
+      // safely instead of failing mid-render on memory.
       throw new Error(
-        'This export needs tiled rendering, which does not support local adjustments yet. Disable local adjustments or export at a smaller size.',
+        'This export needs tiled rendering (the frame exceeds this device\u2019s GPU texture or memory limit), and tiled rendering does not support local masks yet. Export at a smaller size or turn the local masks off.',
       );
     }
     if (lensActive) {

@@ -1,26 +1,68 @@
 /**
  * WO-HF-04 · WO-07/WO-08 — compiled mask layers → render stage plan.
+ * WO-HF-04.1 · FIX-03/FIX-04 — grid textures, stable identity, uniform-only
+ * repaint.
  *
- * The renderer keeps taking the CP3 `LocalStagePlan` (one RGBA canvas per group,
- * coverage in the red channel, adjustments in three vec4 slots), so nothing in
- * the WebGL shader or the uniform binding changes. What changes is where the
- * canvases come from: each layer's alpha buffer is upscaled from the mask grid
- * to the render size here, once per (plan, size), instead of being rasterized
- * per pixel at preview/export resolution.
+ * The renderer keeps taking the CP3 `LocalStagePlan` (coverage in the red
+ * channel, adjustments in three vec4 slots), so the WebGL shader and the uniform
+ * binding stay as they are. What changed in the correction:
  *
- * Because the same grid is upscaled for the preview and for the full-resolution
- * export, both see the same coverage up to the bilinear interpolation of the
- * same buffer — the parity WO-08 asks for. `maskLayerPlanKey` is the renderer's
- * cache identity: a slider move re-plans, a re-render does not.
+ *  - FIX-04: the plan no longer upscales the mask grid to the render size. The
+ *    grid canvas (~384 px short side) is uploaded as-is and the shader samples
+ *    it with the frame UV and LINEAR filtering, i.e. bilinear sampling of the
+ *    same buffer for preview and export. A 6000 px export binds a 0.6 MB
+ *    texture instead of a 144 MB one.
+ *  - FIX-03: canvases are cached by their alpha identity, so a slider move
+ *    builds a new plan (uniforms) whose `masks` are the *same canvas objects*.
+ *    The renderer compares `maskKeys` and skips the upload.
  */
 import type { LocalStageGroup, LocalStagePlan } from './maskRaster';
-import { compiledMaskLayersActive, type CompiledMaskLayer, type CompiledMaskLayerState } from './maskLayerRaster';
+import {
+  compiledMaskLayersActive,
+  type CompiledMaskLayer,
+  type CompiledMaskLayerState,
+} from './maskLayerRaster';
+import { recordCanvasBuild, recordPlanBuild } from './maskStageMetrics';
 
 export const MASK_LAYER_STAGE_MAX = 8;
 
 export interface MaskLayerStagePlan extends LocalStagePlan {
   /** Layer ids in group order, so the overlay and the plan agree. */
   layerIds: string[];
+  /**
+   * Upload identity per group. Two plans with equal keys describe the same
+   * coverage buffer, whatever their adjustment values are.
+   */
+  maskKeys: string[];
+}
+
+/** How many grid canvases stay alive; a mask edit cycle never needs more. */
+const CANVAS_CACHE_LIMIT = 24;
+const canvasCache = new Map<string, HTMLCanvasElement>();
+const canvasOrder: string[] = [];
+
+function cacheKeyFor(compiled: CompiledMaskLayerState, layer: CompiledMaskLayer): string {
+  // FIX-02: photo id, alpha identity (content, not just a counter), projection
+  // and matte version. An undo followed by a different edit reuses a revision
+  // number but never the same key, so neither a canvas nor a texture is shared
+  // across different coverage.
+  return JSON.stringify([
+    compiled.photoKey,
+    compiled.projectionKey,
+    compiled.matteVersion,
+    layer.alphaKey,
+  ]);
+}
+
+function rememberCanvas(key: string, canvas: HTMLCanvasElement): HTMLCanvasElement {
+  canvasCache.set(key, canvas);
+  canvasOrder.push(key);
+  while (canvasOrder.length > CANVAS_CACHE_LIMIT) {
+    const oldest = canvasOrder.shift();
+    if (oldest === undefined) break;
+    canvasCache.delete(oldest);
+  }
+  return canvas;
 }
 
 function createCoverageCanvas(layer: CompiledMaskLayer): HTMLCanvasElement {
@@ -40,20 +82,25 @@ function createCoverageCanvas(layer: CompiledMaskLayer): HTMLCanvasElement {
     image.data[offset + 3] = 255;
   }
   context.putImageData(image, 0, 0);
+  recordCanvasBuild();
   return canvas;
 }
 
-function upscale(canvas: HTMLCanvasElement, width: number, height: number): HTMLCanvasElement {
-  if (canvas.width === width && canvas.height === height) return canvas;
-  const target = document.createElement('canvas');
-  target.width = width;
-  target.height = height;
-  const context = target.getContext('2d');
-  if (!context) throw new Error('Mask stage requires a 2D canvas context');
-  context.imageSmoothingEnabled = true;
-  context.imageSmoothingQuality = 'high';
-  context.drawImage(canvas, 0, 0, width, height);
-  return target;
+/** Grid-sized RGBA canvas for one compiled layer, reused across plans. */
+export function coverageCanvasFor(
+  compiled: CompiledMaskLayerState,
+  layer: CompiledMaskLayer,
+): { canvas: HTMLCanvasElement; key: string } {
+  const key = cacheKeyFor(compiled, layer);
+  const cached = canvasCache.get(key);
+  if (cached) return { canvas: cached, key };
+  return { canvas: rememberCanvas(key, createCoverageCanvas(layer)), key };
+}
+
+/** Drops every cached grid canvas (photo switch, renderer teardown). */
+export function releaseMaskStageCanvases(): void {
+  canvasCache.clear();
+  canvasOrder.length = 0;
 }
 
 /**
@@ -70,16 +117,21 @@ export function planMaskLayerStage(
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
     throw new Error('Invalid mask layer stage dimensions');
   }
+  // FIX-01: a layer whose matte is not ready carries no coverage; binding an
+  // all-zero texture for it would only cost a unit, so it waits out of the
+  // stage until the matte lands (the plan key then changes and it joins).
   const active = compiled.layers.filter(
-    (layer) => layer.enabled && Object.keys(layer.adjustment).length > 0,
+    (layer) => layer.enabled && !layer.matteMissing && Object.keys(layer.adjustment).length > 0,
   );
   if (active.length === 0) return null;
   const groups: LocalStageGroup[] = [];
   const masks: HTMLCanvasElement[] = [];
   const layerIds: string[] = [];
+  const maskKeys: string[] = [];
   for (const layer of active.slice(0, MASK_LAYER_STAGE_MAX)) {
-    const gridCanvas = createCoverageCanvas(layer);
-    masks.push(upscale(gridCanvas, width, height));
+    const { canvas, key } = coverageCanvasFor(compiled, layer);
+    masks.push(canvas);
+    maskKeys.push(key);
     groups.push({
       adjustment: { ...layer.adjustment },
       opacity: layer.opacity,
@@ -87,10 +139,16 @@ export function planMaskLayerStage(
     });
     layerIds.push(layer.id);
   }
-  return { width, height, groups, masks, layerIds };
+  recordPlanBuild();
+  return { width, height, groups, masks, layerIds, maskKeys };
 }
 
-/** Renderer cache identity: the compiled buffers, their order and the size. */
+/**
+ * Renderer cache identity (FIX-02): photo id, alpha identity per layer,
+ * projection key, matte version, output specification and the adjustment
+ * parameters. A slider move changes the last part only — the plan is rebuilt
+ * for its uniforms while the mask keys stay equal, so nothing is uploaded.
+ */
 export function maskLayerPlanKey(
   compiled: CompiledMaskLayerState | null | undefined,
   width: number,
@@ -98,11 +156,21 @@ export function maskLayerPlanKey(
 ): string | null {
   if (!compiled || !compiledMaskLayersActive(compiled)) return null;
   return JSON.stringify({
-    width,
-    height,
+    v: 2,
+    photo: compiled.photoKey,
+    projection: compiled.projectionKey,
+    matte: compiled.matteVersion,
+    grid: [compiled.grid.width, compiled.grid.height],
+    output: [width, height],
     layers: compiled.layers
-      .filter((layer) => layer.enabled && Object.keys(layer.adjustment).length > 0)
-      .map((layer) => [layer.id, layer.revision, layer.opacity, layer.adjustment]),
+      .filter((layer) => layer.enabled && !layer.matteMissing && Object.keys(layer.adjustment).length > 0)
+      .map((layer) => [
+        layer.id,
+        layer.alphaKey,
+        layer.adjustmentRevision,
+        layer.opacity,
+        layer.adjustment,
+      ]),
   });
 }
 

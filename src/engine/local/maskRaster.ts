@@ -18,6 +18,12 @@ export interface LocalStagePlan {
   groups: LocalStageGroup[];
   /** One canvas per group, index-aligned; group coverage lives in RGB. */
   masks: HTMLCanvasElement[];
+  /**
+   * Optional upload identity per group (WO-HF-04.1 FIX-03/FIX-04). A plan whose
+   * mask keys equal the bound ones only updates uniforms; the renderer skips
+   * `texImage2D`. Plans without keys fall back to canvas identity.
+   */
+  maskKeys?: string[];
 }
 
 export interface CorrectedPixels {

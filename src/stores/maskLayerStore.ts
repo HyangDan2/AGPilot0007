@@ -32,6 +32,8 @@ import {
   type MaskSourceType,
 } from '../engine/contracts/maskLayers';
 import { useEditorStore } from './editorStore';
+import { ensureSubjectMatteForRestoredLayers, invalidateSubjectMatteRequests } from '../engine/optical/autoSubjectMatte';
+import { resetMaskLayerRuntimeCache } from '../engine/local/maskLayerRuntime';
 
 export type MaskPreviewMode = 'off' | 'overlay' | 'alpha';
 export type MaskBrushMode = 'add' | 'subtract';
@@ -129,21 +131,33 @@ const emptyLayer = (type: MaskSourceType, photoKey: string | null, index: number
     opacity: 1,
     adjustment: {},
     revision: 1,
+    adjustmentRevision: 1,
   };
 };
 
-/** Shared mutation: bump the layer revision so every cache sees the edit. */
+/**
+ * Shared mutation. FIX-02: the revision that is bumped depends on what the edit
+ * can change — selection geometry bumps `revision` (alpha compiler), colour and
+ * opacity bump `adjustmentRevision` (renderer plan only). A slider therefore
+ * never invalidates a compiled alpha buffer.
+ */
+type LayerRevisionKind = 'alpha' | 'adjustment' | 'none';
 function patchLayerIn(
   state: ReturnType<typeof useEditorStore.getState>['maskLayers'],
   id: string,
   patch: (layer: MaskLayer) => MaskLayer,
+  kind: LayerRevisionKind = 'alpha',
 ) {
   return {
     ...state,
     enabled: true,
-    layers: state.layers.map((layer) =>
-      layer.id === id ? { ...patch(layer), revision: layer.revision + 1 } : layer,
-    ),
+    layers: state.layers.map((layer) => {
+      if (layer.id !== id) return layer;
+      const next = patch(layer);
+      if (kind === 'none') return next;
+      if (kind === 'adjustment') return { ...next, adjustmentRevision: layer.adjustmentRevision + 1 };
+      return { ...next, revision: layer.revision + 1 };
+    }),
   };
 }
 
@@ -156,10 +170,10 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
     const id = get().selectedLayerId;
     return id ? state().layers.find((layer) => layer.id === id) ?? null : null;
   };
-  const patchSelected = (patch: (layer: MaskLayer) => MaskLayer) => {
+  const patchSelected = (patch: (layer: MaskLayer) => MaskLayer, kind: LayerRevisionKind = 'alpha') => {
     const layer = selected();
     if (!layer) return;
-    commit(patchLayerIn(state(), layer.id, patch));
+    commit(patchLayerIn(state(), layer.id, patch, kind));
   };
   const patchSource = (index: number, patch: (source: MaskLayerSource) => MaskLayerSource) => {
     patchSelected((layer) => ({
@@ -191,6 +205,16 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       const editor = useEditorStore.getState();
       editor.beginMaskLayerSession();
       const layers = editor.maskLayers.layers;
+      // FIX-05 — a restored workspace session or recipe can carry Subject /
+      // Background sources whose matte was dropped with the previous photo.
+      // Reuse the matte cache; only a photo with none runs the model, once.
+      if (
+        layers.some((layer) =>
+          layer.sources.some((source) => source.type === 'subject' || source.type === 'background'),
+        )
+      ) {
+        void ensureSubjectMatteForRestoredLayers();
+      }
       set({
         editing: true,
         selectedLayerId: get().selectedLayerId && layers.some((layer) => layer.id === get().selectedLayerId)
@@ -422,18 +446,19 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
         if (value === null || !Number.isFinite(value)) delete adjustment[key];
         else adjustment[key] = value;
         return { ...current, adjustment };
-      });
+      }, 'adjustment');
     },
 
     setFeather: (value) => patchSelected((current) => ({ ...current, feather: Math.min(0.08, Math.max(0, value)) })),
-    setOpacity: (value) => patchSelected((current) => ({ ...current, opacity: clamp01(value) })),
+    setOpacity: (value) => patchSelected((current) => ({ ...current, opacity: clamp01(value) }), 'adjustment'),
     setInverted: (value) => patchSelected((current) => ({ ...current, inverted: value })),
     setEnabled: (value) => patchSelected((current) => ({ ...current, enabled: value })),
 
     renameLayer: (id, name) => {
       const trimmed = name.trim().slice(0, 40);
       if (!trimmed) return;
-      commit(patchLayerIn(state(), id, (layer) => ({ ...layer, name: trimmed })));
+      // The name never reaches a cache; renaming must not invalidate an alpha.
+      commit(patchLayerIn(state(), id, (layer) => ({ ...layer, name: trimmed }), 'none'));
     },
 
     duplicateLayer: (id) => {
@@ -451,6 +476,7 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
         sources: source.sources.map((entry) => ({ ...entry })),
         adjustment: { ...source.adjustment },
         revision: 1,
+        adjustmentRevision: 1,
       };
       const index = current.layers.findIndex((layer) => layer.id === id);
       const layers = [...current.layers];
@@ -492,6 +518,16 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
 /** Keeps the selection valid when undo/redo or a recipe replaces the layers. */
 export function startMaskLayerBridge(): void {
   useEditorStore.subscribe((state, previous) => {
+    // FIX-01/FIX-05 — a photo switch ends the session that belonged to the old
+    // photo and abandons any in-flight subject request, so neither can paint
+    // onto the new photo.
+    if (state.image !== previous.image) {
+      invalidateSubjectMatteRequests();
+      resetMaskLayerRuntimeCache();
+      const ui = useMaskLayerUiStore.getState();
+      if (ui.editing) ui.closeEditor();
+      useMaskLayerUiStore.setState({ selectedLayerId: null });
+    }
     if (state.maskLayers === previous.maskLayers) return;
     const ui = useMaskLayerUiStore.getState();
     const layers = state.maskLayers.layers;

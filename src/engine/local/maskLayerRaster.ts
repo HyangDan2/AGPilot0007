@@ -33,6 +33,7 @@ import {
   type MaskPoint,
   type MaskSourceMode,
 } from '../contracts/maskLayers';
+import { recordAlphaCompiles } from './maskStageMetrics';
 
 /** Short side of the mask grid, in mask pixels. */
 export const MASK_GRID_SHORT_SIDE = 384;
@@ -78,6 +79,7 @@ export interface CompiledMaskLayerAlpha {
 export interface CompiledMaskLayer {
   id: string;
   revision: number;
+  adjustmentRevision: number;
   opacity: number;
   enabled: boolean;
   /** Same meaning/direction as the global sliders (WO-04). */
@@ -85,12 +87,33 @@ export interface CompiledMaskLayer {
   alpha: CompiledMaskLayerAlpha;
   /** Fraction of the grid the layer covers (UI thumbnail caption). */
   coverage: number;
+  /**
+   * FIX-02 — identity of this layer's coverage buffer (selection content,
+   * layer revision, grid). Unlike the revision counter it cannot collide after
+   * an undo-then-different-edit, so a cached canvas or texture is only reused
+   * for byte-equivalent coverage.
+   */
+  alphaKey: string;
+  /**
+   * FIX-01 — a Subject/Background source arrived but no matte was available
+   * (still inferring, failed, or belonging to another photo). The layer is kept
+   * in the list but its alpha is empty and Invert is *not* applied: inverting a
+   * mask that does not exist yet selected the whole image, which is exactly the
+   * failure the correction removes.
+   */
+  matteMissing: boolean;
 }
 
 export interface CompiledMaskLayerState {
   enabled: boolean;
   layers: CompiledMaskLayer[];
   grid: MaskGrid;
+  /** FIX-02 — photo and projection the buffers were compiled for. */
+  photoKey: string | null;
+  projectionKey: string;
+  matteVersion: number;
+  /** Identity of everything that determines the alpha buffers (FIX-02). */
+  alphaIdentity: string;
 }
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
@@ -410,13 +433,51 @@ function blurCoverage(coverage: Float32Array, width: number, height: number, rad
   return source;
 }
 
+/** True when the layer needs the auto subject matte to produce any coverage. */
+export function maskLayerNeedsMatte(layer: MaskLayer): boolean {
+  return layer.sources.some((source) => source.type === 'subject' || source.type === 'background');
+}
+
 /**
  * Compiles one layer to its alpha buffer (0..1). Sources fold in array order
  * with add/subtract/intersect, then Invert and Feather are applied — the exact
  * order the contract declares.
+ *
+ * FIX-01: a matte-dependent layer without a matte compiles to an empty buffer
+ * and reports `matteMissing`; Invert is skipped so "nothing selected" cannot
+ * turn into "the whole photo selected".
  */
+export function layerAlphaKey(layer: MaskLayer, grid: MaskGrid, matteMissing = false): string {
+  return JSON.stringify({
+    id: layer.id,
+    revision: layer.revision,
+    inverted: layer.inverted,
+    feather: layer.feather,
+    sources: layer.sources,
+    grid: [grid.width, grid.height],
+    missing: matteMissing ? 1 : 0,
+  });
+}
+
 export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coords: SourceCoordinateGrid): CompiledMaskLayer {
   const { width, height } = ctx.grid;
+  const matteMissing = maskLayerNeedsMatte(layer) && !ctx.subjectAlpha;
+  const alphaKey = layerAlphaKey(layer, ctx.grid, matteMissing);
+  recordAlphaCompiles();
+  if (matteMissing) {
+    return {
+      id: layer.id,
+      revision: layer.revision,
+      adjustmentRevision: layer.adjustmentRevision,
+      opacity: layer.opacity,
+      enabled: layer.enabled,
+      adjustment: { ...layer.adjustment },
+      alpha: { width, height, data: new Float32Array(width * height) },
+      coverage: 0,
+      alphaKey,
+      matteMissing: true,
+    };
+  }
   const coverage = new Float32Array(width * height);
   for (const source of layer.sources) rasterizeSource(source, ctx, coords, coverage);
   if (layer.inverted) {
@@ -433,11 +494,14 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
   return {
     id: layer.id,
     revision: layer.revision,
+    adjustmentRevision: layer.adjustmentRevision,
     opacity: layer.opacity,
     enabled: layer.enabled,
     adjustment: { ...layer.adjustment },
     alpha: { width, height, data: feathered },
     coverage: feathered.length > 0 ? sum / feathered.length : 0,
+    alphaKey,
+    matteMissing: false,
   };
 }
 
@@ -445,9 +509,23 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
  * Compiles every enabled layer of a state. Returns `enabled: false` when the
  * stage would be inert, so callers can keep the byte-identical path.
  */
-export function compileMaskLayers(state: MaskLayerState, ctx: MaskSourceContext): CompiledMaskLayerState {
+export function compileMaskLayers(
+  state: MaskLayerState,
+  ctx: MaskSourceContext,
+  identity: { photoKey: string | null; projectionKey: string; matteVersion: number } = {
+    photoKey: null,
+    projectionKey: 'identity',
+    matteVersion: 0,
+  },
+): CompiledMaskLayerState {
   if (!maskLayersRenderable(state)) {
-    return { enabled: false, layers: [], grid: ctx.grid };
+    return {
+      enabled: false,
+      layers: [],
+      grid: ctx.grid,
+      ...identity,
+      alphaIdentity: maskAlphaIdentity(state, ctx.grid),
+    };
   }
   const coords = createSourceCoordinateGrid(ctx);
   const layers: CompiledMaskLayer[] = [];
@@ -455,10 +533,37 @@ export function compileMaskLayers(state: MaskLayerState, ctx: MaskSourceContext)
     if (!layer.enabled) continue;
     layers.push(compileMaskLayer(layer, ctx, coords));
   }
-  return { enabled: layers.length > 0, layers, grid: ctx.grid };
+  return {
+    enabled: layers.length > 0,
+    layers,
+    grid: ctx.grid,
+    ...identity,
+    alphaIdentity: maskAlphaIdentity(state, ctx.grid),
+  };
 }
 
-/** Stable identity of everything that changes the alpha buffers. */
+/**
+ * Identity of everything that changes the alpha buffers — and nothing else:
+ * adjustment values and the adjustment revision are deliberately absent, which
+ * is what lets FIX-03 keep the compiled buffers across a slider drag.
+ */
+export function maskAlphaIdentity(state: MaskLayerState, grid: MaskGrid): string {
+  const layers = state.layers
+    .filter((layer) => layer.enabled)
+    .map((layer) => ({
+      id: layer.id,
+      revision: layer.revision,
+      inverted: layer.inverted,
+      feather: layer.feather,
+      sources: layer.sources,
+    }));
+  return JSON.stringify({ v: 1, enabled: state.enabled, grid: [grid.width, grid.height], layers });
+}
+
+/**
+ * Stable identity of everything that changes the alpha buffers. Kept as the
+ * runtime cache key: photo, projection, matte and the alpha identity above.
+ */
 export function maskLayerCompileKey(input: {
   state: MaskLayerState;
   projectionKey: string;
@@ -466,25 +571,37 @@ export function maskLayerCompileKey(input: {
   matteVersion: number;
   grid: MaskGrid;
 }): string {
-  const layers = input.state.layers.map((layer) => ({
-    id: layer.id,
-    revision: layer.revision,
-    enabled: layer.enabled,
-    inverted: layer.inverted,
-    feather: layer.feather,
-    sources: layer.sources,
-  }));
   return JSON.stringify({
-    v: 1,
-    enabled: input.state.enabled,
-    layers,
-    projection: input.projectionKey,
+    v: 2,
     photo: input.photoKey,
+    projection: input.projectionKey,
     matte: input.matteVersion,
-    grid: [input.grid.width, input.grid.height],
+    alpha: maskAlphaIdentity(input.state, input.grid),
   });
 }
 
+/** Adjustment-only identity: the renderer plan key's colour part (FIX-02). */
+export function maskAdjustmentIdentity(state: MaskLayerState): string {
+  return JSON.stringify(
+    state.layers
+      .filter((layer) => layer.enabled)
+      .map((layer) => [
+        layer.id,
+        layer.adjustmentRevision,
+        layer.opacity,
+        Object.keys(layer.adjustment)
+          .sort()
+          .map((key) => [key, layer.adjustment[key as keyof typeof layer.adjustment]]),
+      ]),
+  );
+}
+
 export function compiledMaskLayersActive(value: CompiledMaskLayerState | null | undefined): boolean {
-  return !!value && value.enabled && value.layers.some((layer) => Object.keys(layer.adjustment).length > 0);
+  return (
+    !!value &&
+    value.enabled &&
+    value.layers.some(
+      (layer) => !layer.matteMissing && Object.keys(layer.adjustment).length > 0,
+    )
+  );
 }

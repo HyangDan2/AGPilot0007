@@ -25,7 +25,7 @@ import {
 import { useEditorStore } from '../../stores/editorStore';
 import { useMaskLayerUiStore, maskLayerSourceSummary, type MaskPreviewMode } from '../../stores/maskLayerStore';
 import { useMaskUiStore } from '../../stores/maskUiStore';
-import { ensureSubjectMatte } from '../../engine/optical/autoSubjectMatte';
+import { ensureSubjectMatte, invalidateSubjectMatteRequests } from '../../engine/optical/autoSubjectMatte';
 import { compileMaskLayersForPhoto } from '../../engine/local/maskLayerRuntime';
 import type { CompiledMaskLayer } from '../../engine/local/maskLayerRaster';
 import {
@@ -163,6 +163,7 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
   const matteWidth = useMaskUiStore((s) => s.matteWidth);
   const matteHeight = useMaskUiStore((s) => s.matteHeight);
   const matteVersion = useMaskUiStore((s) => s.matteVersion);
+  const mattePhotoKey = useMaskUiStore((s) => s.mattePhotoKey);
   const matteStatus = useMaskUiStore((s) => s.matteStatus);
   const matteProgress = useMaskUiStore((s) => s.matteProgress);
   const matteError = useMaskUiStore((s) => s.matteError);
@@ -184,13 +185,15 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
       matteWidth,
       matteHeight,
       matteVersion,
+      mattePhotoKey,
     }).compiled;
-  }, [layersState, image, geometry, optical, matteAlpha, matteWidth, matteHeight, matteVersion]);
+  }, [layersState, image, geometry, optical, matteAlpha, matteWidth, matteHeight, matteVersion, mattePhotoKey]);
 
   if (!image) return null;
 
   const layers = layersState.layers;
   const selected = layers.find((layer) => layer.id === ui.selectedLayerId) ?? layers[0] ?? null;
+  const selectedCompiled = selected ? compiled?.layers.find((layer) => layer.id === selected.id) ?? null : null;
   const adjustmentActive = layers.some((layer) => Object.keys(layer.adjustment).length > 0);
 
   const openEditor = () => {
@@ -540,10 +543,15 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
             </div>
           )}
           {(source.type === 'subject' || source.type === 'background') && (
-            <p className="text-[10px] text-[color:var(--ui-text-slate400)]">
-              {matteAlpha
-                ? 'Uses the auto subject matte already in memory — no second inference.'
-                : 'Preparing the subject matte…'}
+            <p
+              data-testid="mask-matte-source-state"
+              className="text-[10px] text-[color:var(--ui-text-slate400)]"
+            >
+              {selectedCompiled?.matteMissing
+                ? matteStatus === 'error'
+                  ? 'The subject matte failed, so this layer stays empty until it is retried.'
+                  : 'Waiting for the subject matte — this layer stays empty until it is ready.'
+                : 'Uses the auto subject matte already in memory — no second inference.'}
             </p>
           )}
         </div>
@@ -653,26 +661,33 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
     </div>
   );
 
-  const statusLine = ui.notice ? (
-    <p data-testid="mask-layer-notice" className="text-[10px] leading-snug text-[color:var(--ui-text-amber-300)]">
-      {ui.notice}
-    </p>
-  ) : matteStatus === 'loading' || matteStatus === 'running' ? (
-    <p data-testid="mask-matte-status" className="text-[10px] text-[color:var(--ui-text-slate400)]">
-      Subject matte… {matteProgress != null ? `${Math.round(matteProgress * 100)}%` : ''}
-    </p>
-  ) : matteError ? (
-    <p data-testid="mask-matte-error" className="text-[10px] text-[color:var(--ui-text-amber-300)]">
-      {matteError}
-    </p>
-  ) : null;
+  // FIX-05 — the model's failure is never hidden behind a generic notice: a
+  // layer waiting for a matte the device could not produce has to say so.
+  const statusLine = (
+    <>
+      {matteError ? (
+        <p data-testid="mask-matte-error" className="text-[10px] text-[color:var(--ui-text-amber-300)]">
+          {matteError}
+        </p>
+      ) : null}
+      {ui.notice ? (
+        <p data-testid="mask-layer-notice" className="text-[10px] leading-snug text-[color:var(--ui-text-amber-300)]">
+          {ui.notice}
+        </p>
+      ) : matteStatus === 'loading' || matteStatus === 'running' ? (
+        <p data-testid="mask-matte-status" className="text-[10px] text-[color:var(--ui-text-slate400)]">
+          Subject matte… {matteProgress != null ? `${Math.round(matteProgress * 100)}%` : ''}
+        </p>
+      ) : null}
+    </>
+  );
 
   const actionRow = compact ? (
     <div className="flex items-stretch gap-1.5">
       <button type="button" data-testid="mask-layer-reset" onClick={() => resetMaskLayers()} className={`${touchButtonClass} flex-none border-[color:var(--ui-border-2b3548)]`}>
         <RotateCcw className="h-3.5 w-3.5" /> Reset
       </button>
-      <button type="button" data-testid="mask-layer-cancel" onClick={() => { cancelSession(); ui.closeEditor(); }} className={`${touchButtonClass} flex-none border-[color:var(--ui-border-2b3548)]`}>
+      <button type="button" data-testid="mask-layer-cancel" onClick={() => { invalidateSubjectMatteRequests(); cancelSession(); ui.closeEditor(); }} className={`${touchButtonClass} flex-none border-[color:var(--ui-border-2b3548)]`}>
         <X className="h-3.5 w-3.5" /> Cancel
       </button>
       <button type="button" data-testid="mask-layer-apply" onClick={() => { commitSession(); ui.closeEditor(); }} className={`${touchButtonClass} flex-none border-amber-500 bg-amber-600 text-white`}>
@@ -684,7 +699,7 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
       <button type="button" data-testid="mask-layer-apply" onClick={() => { commitSession(); ui.closeEditor(); }} className={buttonClass}>
         Apply
       </button>
-      <button type="button" data-testid="mask-layer-cancel" onClick={() => { cancelSession(); ui.closeEditor(); }} className={buttonClass}>
+      <button type="button" data-testid="mask-layer-cancel" onClick={() => { invalidateSubjectMatteRequests(); cancelSession(); ui.closeEditor(); }} className={buttonClass}>
         Cancel
       </button>
       <button type="button" data-testid="mask-layer-reset" onClick={() => resetMaskLayers()} className={buttonClass}>

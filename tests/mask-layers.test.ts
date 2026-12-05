@@ -32,6 +32,7 @@ const layerBase = (overrides: Partial<MaskLayer> = {}): MaskLayer => ({
   opacity: 1,
   adjustment: {},
   revision: 1,
+  adjustmentRevision: 1,
   ...overrides,
 });
 

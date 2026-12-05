@@ -391,9 +391,10 @@ export const Viewport: React.FC = () => {
         const lensStage = effectiveMode === 'none'
           ? resolveLensStageSafely(lensRef.current, canvas?.width ?? target.width, canvas?.height ?? target.height)
           : null;
-        // WO-HF-04: mask layers are compiled once per edit (cached by grid,
-        // projection and matte identity) and the renderer upscales that grid to
-        // the preview size. The exporter compiles the same way at full size.
+        // WO-HF-04.1: mask layers are compiled once per alpha edit (cached by
+        // photo, projection, matte and alpha revision). The renderer samples the
+        // same low-resolution grid with bilinear filtering for preview and
+        // export, so no full-size mask texture exists at all (FIX-04).
         const matte = useMaskUiStore.getState();
         const maskRuntime = compileMaskLayersForPhoto({
           state: maskLayersRef.current,
@@ -404,6 +405,7 @@ export const Viewport: React.FC = () => {
           matteWidth: matte.matteWidth,
           matteHeight: matte.matteHeight,
           matteVersion: matte.matteVersion,
+          mattePhotoKey: matte.mattePhotoKey,
         });
         runRenderPipelineSync({
           target:'preview',
@@ -568,6 +570,9 @@ export const Viewport: React.FC = () => {
     }
 
     if (renderer && renderer.isReady()) {
+      // FIX-04 — new photo, new mask grid: drop the old mask textures and the
+      // plan/canvas caches before the first frame of this photo.
+      pipelineBackendRef.current?.resetSourceStage();
       renderer.setImage(image.previewCanvas, image.previewWidth, image.previewHeight);
       if (currentLutRef.current) {
         renderer.setLut(currentLutRef.current);

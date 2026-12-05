@@ -164,3 +164,60 @@
 4. **타일 Export × 마스크**: 마스크가 활성이면 타일 경로를 쓰지 않도록 막았습니다(기존 로컬 보정과 같은 규칙). GPU 한도를 넘는 초대형 Export에서 마스크를 쓰려면 타일마다 프레임 전역 커버리지를 잘라 넣는 작업이 남아 있습니다.
 5. **워크샵 세션 복원**: 사진 전환 시 세션 복원 코드에 `maskLayers`를 연결했지만, 폴더 워크스페이스에서 사진을 오가며 마스크가 복원되는 장면은 UAT로 찍지 않았습니다(단위 검사는 setImage 초기화만 확인).
 6. **레시피로 연 마스크의 재현성**: 저장은 소스만 합니다. 사진이 바뀌면 Subject 마스크는 그 사진의 마테를 다시 쓰므로 다른 모양이 됩니다(의도된 동작) — 이 경우를 화면으로 보여주지는 않았습니다.
+
+---
+
+# WO-HF-04.1 — Hybrid Masking Final Correction (FIX-01 ~ FIX-05)
+
+- 브랜치: `feature/hf-04-hybrid-local-masking` (Baseline `cd035a966154fd4b406d55a91bc68feed44453a1`, WO-HF-04 Phase 1 위에 교정)
+- `main`·`beta` 병합·배포 없음
+- 측정 원본: [`assets/hf041/measurements.json`](./hf-04/assets/hf041/measurements.json)
+- 재현 명령: `node tools/qa/hf041-uat.mjs --only 1` … `--only 7` (케이스별 실행, `measurements.json`에 병합 저장)
+- 대상 UAT 1~7은 모두 **제품 코드 경로**입니다. 사진은 워크스페이스/파일 입력으로 열고, 마스크는 실제 포인터 입력(스포이드 탭·슬라이더)으로 만들었고, Subject 마테는 모델(U2-Netp 320 WASM)의 실제 출력이며, "Actual Export"는 Export 다이얼로그와 같은 `prepareExportImage`입니다. 빠른 경로 수치는 앱 자체 계측(`window.__filmMaskMetrics`)에서 읽었습니다.
+
+## 7. 무엇을 고쳤나
+
+| FIX | 구현 |
+| --- | --- |
+| **FIX-01 비동기 사진 격리** | `autoSubjectMatte`가 요청마다 `requestGeneration`과 `photoKey`를 들고 있습니다. 진행률 콜백·성공·실패 모두 "현재 세대 + 현재 사진"을 확인한 뒤에만 Store에 씁니다. 사진 전환·세션 취소·새 요청은 세대를 올려 이전 결과를 무효화합니다(결과 자체는 그 사진의 캐시에만 저장). 마스크 사진 전환 시 `startMaskLayerBridge`가 세션을 닫고 런타임 캐시를 비웁니다. 마테가 아직 없는 Subject/Background 레이어는 `matteMissing`으로 컴파일되어 **알파 0, Invert 미적용** — 미생성 마스크의 Invert가 전체 이미지를 선택하던 현상을 제거했습니다. |
+| **FIX-02 캐시 일관성** | 레이어 revision을 3종으로 분리: `revision`(Alpha·선택 영역), `projectionRevision`(Geometry/Crop, `frameProjection().key`에서 파생), `adjustmentRevision`(색·밝기·불투명도). 컴파일 캐시 키 = Photo ID + Alpha Identity + Projection Key + Matte Version + Grid. 렌더러 Plan 캐시 키 = Photo ID + Alpha Identity(레이어별) + Projection Key + Matte Version + 출력 규격 + 보정값. 다른 사진의 Matte는 `mattePhotoKey` 불일치로 아예 적용되지 않습니다. |
+| **FIX-03 보정 Fast Path** | 슬라이더는 `adjustmentRevision`만 올리고 `revision`은 건드리지 않습니다. 컴파일 캐시는 알파 버퍼를 그대로 재사용하며 현재 보정값만 다시 붙입니다. 마스크 Canvas는 Alpha Identity로 캐시되어 같은 객체가 재사용되고, 렌더러는 `maskKeys`가 같으면 `texImage2D`를 생략하고 uniform만 갱신합니다. |
+| **FIX-04 저해상도 마스크 텍스처** | Plan이 Grid(짧은 변 384) Canvas를 **출력 해상도로 확대하지 않고** 그대로 업로드하고, 기존 Local Adjustment Shader가 프레임 UV + LINEAR(양선형)로 샘플링합니다. 프리뷰·Export가 같은 버퍼·같은 좌표·같은 보간 규칙을 씁니다. 텍스처/Canvas는 신원이 같으면 재사용하고, 레이어 삭제·사진 전환·렌더러 파괴 시 삭제합니다(계측: `textureReleases`). 타일 Export가 필요한 초대형 프레임은 마스크 Stage를 따를 수 없어 렌더 표면 할당 전에 GPU/메모리 한도 이유와 함께 안전하게 거부합니다. |
+| **FIX-05 워크스페이스·레시피 복원** | 워크스페이스 세션에 `maskLayers`를 포함(A→B→A에서 레이어·보정·Undo 이력 복원). 재진입 시 Matte는 메모리/결과 캐시를 먼저 쓰고, 없을 때만 모델을 1회 실행합니다. 레시피(v12) 적용 후 마스크 도구를 열 때도 같은 규칙으로 Subject Alpha를 복원합니다. 모델 준비/실패 상태는 패널 상태줄과 소스별 문구(`mask-matte-source-state`)로 표시합니다. |
+
+## 8. 대상 UAT 1~7 결과
+
+| # | 시나리오 | 결과 |
+| --- | --- | --- |
+| 1 | 사진 A 추론 중 → 사진 B 전환 | A 레이어(마테 없음 + Invert)는 **커버리지 0 / alphaMax 0 / matteMissing=true** — 전체 선택 없음. B에서는 **레이어 0개, alpha 없음, mattePhotoKey=B**. A 복귀 시 레이어 1개 복원, Matte 즉시 ready(추론 재실행 없음), 커버리지 55.5 %(Invert된 Subject) |
+| 2 | 마스크 생성 후 Guided Upright | Projection Key `identity` → 새 키, `projectionRevision` 0 → 1. 커버리지 17.3 % → 18.7 %(크롭 반영). Export 1705×1137에서 마스크 안 평균 Δ **10.83**, 밖 **0.0073** — 워프 후에도 같은 하늘에 적용 |
+| 3 | 보정 슬라이더 30회 연속 | **Alpha Compile 0회, Mask Canvas 0회, Texture Upload 0회** (Plan 재구성 27회, 런타임 캐시 히트 190회) |
+| 4 | 복수 마스크 + 원본 해상도 Export | 두 레이어(Shadows 40.1 %, Highlights 14.0 %) 1800×1072 Export, 안 Δ **34.16** / 밖 0.38. 마스크 텍스처 **1.98 MB** (Grid 645×384×4×2) — 출력 해상도 기준으로 만들었다면 15.44 MB |
+| 5 | 워크스페이스 A → B → A | 레이어 1개·Exposure +0.7·`adjustmentRevision` 2 복원, 커버리지 44.46 % 동일, Undo 이력 2/1 보존. Matte는 메모리 캐시에서 즉시 ready(모델 미실행) |
+| 6 | 레시피 저장·복원 | Schema 12로 1개 레이어 저장 → Live Matte와 레이어를 지운 뒤 적용 → 레이어·Exposure 0.7 복원, Matte **`sessionReused: true`**(결과 캐시, 2차 추론 없음), 커버리지 44.46 % |
+| 7 | 모바일 반복 생성·삭제 | 10회 생성→삭제: 레이어 1→0, **Upload 10 / Release 10**(누적 없음), JS Heap 35~45 MB 대역에서 일정, 페이지 오류 0 |
+
+### 대표 화면 (전체 해상도 원본은 `/workspace/downloads/agpilot0007-hf041/`)
+
+| 전환 직후(B, 마스크 없음) | Upright 전 B&W 마스크 | Upright 후 B&W 마스크 | 모바일 반복 |
+| --- | --- | --- | --- |
+| ![switch](./hf-04/assets/hf041/shots/uat1-switch.png) | ![before](./hf-04/assets/hf041/shots/uat2-before-upright.png) | ![after](./hf-04/assets/hf041/shots/uat2-after-upright.png) | ![mobile](./hf-04/assets/hf041/shots/uat7-mobile-repeat.png) |
+
+## 9. 검증
+
+- `npx tsc --noEmit` **통과**
+- 변경 범위 단위 검사 **124건 통과 / 16 파일**
+  - 신규 `tests/mask-layer-hf041.test.ts` (12건): Invert-전체선택 방지, 마테 없는 레이어, 사진 전환 후 늦게 도착한 결과 폐기, 무효화 후 진행률/오류 폐기, 조정값만 바뀔 때 알파 버퍼 재사용, 선택·투영·마테 변경 시 재컴파일, 다른 사진 Matte 차단, Alpha/Adjustment revision 분리, 레시피 호환
+  - 신규 `tests/workspace-mask-restore.test.ts` (1건): A→B→A에서 레이어·보정·Undo/Redo 복원
+  - 기존 `mask-layers`·`mask-layer-store`·`local-mask-raster`·`masks-limits`·`maskBridge`·`workspacePerPhotoState`·`workspaceSession`·`render-target-binding`·`localStageSeam`·`lens-photo-state`·`subject-matte`·`matte-session-lifecycle`·`exportModalCancel` 통과
+- Production Build: `npm run build` **1회 통과** (`tsc && vite build`, 27.3 s, PWA 프리캐시 56개)
+- 대상 UAT 7종: 위 표. `measurements.json`의 `errors` 배열 **0건**
+
+## 10. 확인하지 못한 것 (04.1 추가)
+
+1. **실기기 미검증**: 여전히 컨테이너 Chromium(소프트웨어 GL)입니다. iOS WebKit 메모리 압박·발열, 실제 GPU에서의 Bilinear 마스크 경계는 실기기 확인이 필요합니다.
+2. **저해상도 텍스처 경계 품질의 주관 평가**: Grid 384를 GPU 양선형으로 확대하는 방식은 기존 Canvas 고품질 확대와 픽셀 수준에서 동일하지 않습니다. UAT는 마스크 안/밖 Δ로 정합성을 확인했지, 미적 경계 품질을 블라인드 비교하지 않았습니다.
+3. **타일 Export × 마스크**: 04.1에서도 미지원입니다(렌더 표면 할당 전에 거부). 타일마다 프레임 전역 마스크를 잘라 넣는 작업은 남아 있습니다.
+4. **데스크톱 WebGPU 512 경로**: Subject 마테는 이 컨테이너에서 모바일 WASM 경로로만 실측했습니다(04와 동일).
+5. **30회 슬라이더 계측의 범위**: 프리뷰 렌더 기준입니다. Export는 별도 렌더러·별도 1회 컴파일이라, Export 자체의 업로드 횟수는 계측 대상이 아닙니다.
+6. **메모리 수치**: `performance.memory.usedJSHeapSize`는 브라우저가 거칠게 보고합니다(35.1 MB 일정). GPU 텍스처 메모리는 Grid 크기로 계산한 값이며 드라이버 실제 사용량은 아닙니다.

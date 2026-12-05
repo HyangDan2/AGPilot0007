@@ -66,6 +66,7 @@ export function MaskLayerOverlay({ className = '' }: { className?: string }) {
   const matteWidth = useMaskUiStore((s) => s.matteWidth);
   const matteHeight = useMaskUiStore((s) => s.matteHeight);
   const matteVersion = useMaskUiStore((s) => s.matteVersion);
+  const mattePhotoKey = useMaskUiStore((s) => s.mattePhotoKey);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const paintingRef = useRef(false);
@@ -90,8 +91,9 @@ export function MaskLayerOverlay({ className = '' }: { className?: string }) {
       matteWidth,
       matteHeight,
       matteVersion,
+      mattePhotoKey,
     }).compiled;
-  }, [layersState, image, geometry, optical, matteAlpha, matteWidth, matteHeight, matteVersion]);
+  }, [layersState, image, geometry, optical, matteAlpha, matteWidth, matteHeight, matteVersion, mattePhotoKey]);
 
   const selected =
     layersState.layers.find((layer) => layer.id === ui.selectedLayerId) ?? layersState.layers[0] ?? null;

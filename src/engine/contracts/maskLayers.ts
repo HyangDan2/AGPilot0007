@@ -128,9 +128,21 @@ export type MaskLayerAdjustmentKey = (typeof MASK_LAYER_ADJUSTMENT_KEYS)[number]
 export type MaskLayerAdjustment = Partial<Pick<AdjustmentSettings, MaskLayerAdjustmentKey>>;
 
 /**
- * One mask layer. `revision` is bumped by every edit that changes the coverage
- * or the parameters; the raster cache and the renderer plan key use it, so a
- * slider move never re-runs a generator that did not change.
+ * One mask layer.
+ *
+ * WO-HF-04.1 · FIX-02 splits the cache identity into three revisions so an
+ * expensive stage is never re-run for a change that cannot affect it:
+ *
+ *  - `revision` — **alpha revision**: selection geometry. Bumped by sources,
+ *    invert and feather. This is what the alpha compiler key uses.
+ *  - projection — geometry/crop identity. Global, not per layer; the runtime
+ *    derives a `projectionRevision` from `frameProjection().key`.
+ *  - `adjustmentRevision` — colour/brightness parameters. Bumped by the local
+ *    sliders (and opacity, which is a render parameter). The renderer plan key
+ *    uses it, the alpha compiler never does.
+ *
+ * A slider move therefore rebuilds uniforms only: no alpha compile, no mask
+ * canvas, no texture upload (FIX-03).
  */
 export interface MaskLayer {
   id: string;
@@ -144,7 +156,10 @@ export interface MaskLayer {
   feather: number;
   opacity: number;
   adjustment: MaskLayerAdjustment;
+  /** Alpha revision: selection coverage changes only (FIX-02). */
   revision: number;
+  /** Adjustment revision: colour/brightness/opacity changes only (FIX-02). */
+  adjustmentRevision: number;
 }
 
 export interface MaskLayerState {
@@ -288,6 +303,9 @@ function normalizeLayer(value: unknown, index: number): MaskLayer | null {
     opacity: unit(value.opacity, 1),
     adjustment: normalizeMaskLayerAdjustment(value.adjustment),
     revision: Math.max(1, Math.floor(finite(value.revision, 1))),
+    // Recipes written before FIX-02 carry no adjustment revision; 1 is the
+    // neutral value and keeps their cached plan valid.
+    adjustmentRevision: Math.max(1, Math.floor(finite(value.adjustmentRevision, 1))),
   };
 }
 
@@ -427,6 +445,14 @@ export function validateMaskLayerState(value: unknown): asserts value is MaskLay
       throw new Error('Invalid mask layer feather');
     }
     if (!finiteUnit(layer.opacity)) throw new Error('Invalid mask layer opacity');
+    if (
+      layer.adjustmentRevision !== undefined &&
+      (typeof layer.adjustmentRevision !== 'number' ||
+        !Number.isFinite(layer.adjustmentRevision) ||
+        layer.adjustmentRevision < 1)
+    ) {
+      throw new Error('Invalid mask layer adjustment revision');
+    }
     if (!Array.isArray(layer.sources) || layer.sources.length === 0 || layer.sources.length > MAX_SOURCES_PER_LAYER) {
       throw new Error('Invalid mask layer sources');
     }

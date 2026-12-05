@@ -4,7 +4,7 @@ import {
   planLocalStage,
   type LocalStagePlan,
 } from '../local/maskRaster';
-import { maskLayerPlanKey, planMaskLayerStage } from '../local/maskLayerPlan';
+import { maskLayerPlanKey, planMaskLayerStage, releaseMaskStageCanvases } from '../local/maskLayerPlan';
 import type { PreviewRequestFlags, RenderPipelineBackend, RenderPipelineFrame } from '../pipeline/renderPipeline';
 import type { RenderRequest } from '../pipeline/renderSettings';
 import type { WebGL2FilmRenderer } from './webglRenderer';
@@ -138,6 +138,10 @@ export function createWebGLPipelineBackend(renderer: WebGL2FilmRenderer, options
       appliedCanvas = null;
       planCache = null;
       maskLayerCache = null;
+      // FIX-04: the mask textures and grid canvases belong to the photo that
+      // was open; a new photo starts from an empty stage.
+      renderer.releaseLocalStageResources();
+      releaseMaskStageCanvases();
     },
     render(frame) {
       const source = frame.source;

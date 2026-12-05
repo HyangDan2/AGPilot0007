@@ -163,6 +163,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
         matteWidth: useMaskUiStore.getState().matteWidth,
         matteHeight: useMaskUiStore.getState().matteHeight,
         matteVersion: useMaskUiStore.getState().matteVersion,
+        mattePhotoKey: useMaskUiStore.getState().mattePhotoKey,
       });
 
       const result = await prepareExportImage(
