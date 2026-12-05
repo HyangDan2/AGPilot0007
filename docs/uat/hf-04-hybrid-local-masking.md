@@ -4,6 +4,7 @@
 - `main`·`beta` 병합·배포 없음
 - 이 문서의 모든 이미지는 **제품 코드 경로**로 생성했습니다. 편집 UI는 실제 포인터 입력(스포이드 탭, 브러시 드래그, 슬라이더)으로 조작했고, "Actual Export" 열은 Export 다이얼로그가 호출하는 것과 같은 `prepareExportImage`로 만든 PNG입니다. 목업·합성 마스크·테스트 알파 주입은 없습니다.
 - 측정 원본: [`assets/measurements.json`](./hf-04/assets/measurements.json)
+- 사진 출처: 인물(A·UAT 내부)은 저장소의 HF-02 실사진(`docs/hf-02/assets/source/case3-portrait-foreground.jpg`), 풍경·사막·고대비 설경은 Unsplash 실사진(Unsplash License)입니다. 합성 이미지·목업은 없습니다.
 - 생성 명령: `node tools/qa/hf04-uat.mjs --out docs/uat/hf-04/assets --only a,b` … (`--only`로 케이스별 실행, 결과는 병합 저장)
 
 ## 1. 무엇을 만들었나

@@ -379,7 +379,7 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
           key={entry.type}
           type="button"
           data-testid={`mask-create-${entry.type}`}
-          disabled={layers.length >= 8 && compact === false}
+          disabled={layers.length >= 8}
           onClick={() => void create(entry.type)}
           className={`${compact ? touchButtonClass : buttonClass} flex items-center justify-center gap-1`}
         >
