@@ -497,3 +497,108 @@
 4. **GrabCut의 거친 컷**: 나무 슬랫처럼 질감이 비슷한 피사체는 사각형 전체를 전경으로 잡는 경향이 남습니다(의자 등받이 사각형 실험). 힌트로 교정하는 것은 확인했지만, 자동 개선은 HF-04.3 범위입니다.
 5. **Export 중 pending**: 익스포트 시점에 컷이 아직 도는 중이면 마지막 정상 결과(없으면 빈 마스크)로 내보냅니다. Export를 대기시키거나 막는 처리는 넣지 않았습니다.
 6. **색·휘도 소스의 워커 이전**: FIX-04는 Object(및 후처리)만 워커로 옮겼습니다. Color/Luminance/Brush는 여전히 메인 스레드에서 계산되며, 384 그리드에서 수십 ms 수준입니다(측정값은 HF-04 갤러리).
+
+## 21. HF-04.3 — Semantic Segmentation (장면 인식 마스크)
+
+- 브랜치: `feature/hf-04-hybrid-local-masking` (기준 `703d723`, WO-HF-04.2.1 완료 커밋)
+- 완전 브라우저 로컬: 모델 `public/models/pp-mobileseg-base-ade20k.onnx`(24.1 MB) + 기존 vendored onnxruntime-web 1.31.1(WASM). 외부 API 호출 없음, 첫 사용 뒤 Cache Storage에서 오프라인 재사용.
+- 생성 명령: `node tools/qa/hf043-uat.mjs --out docs/uat/hf-04/assets/hf043 --shots /workspace/downloads/agpilot0007-hf043` (LD_LIBRARY_PATH는 HF-04 하네스와 동일)
+
+### 21.1 무엇을 만들었나
+
+| 층 | 구현 |
+| --- | --- |
+| 계약 | `MaskSourceType`에 `'semantic'` 추가(7번째 생성기). `MaskSemanticSource` = `classes[]`(Sky·Vegetation·Water·Skin·Building·Foreground, 다중 선택) + `confidence` + `softness` + `perClass[]`(카테고리별 임계값 오버라이드). 기존 `add/subtract/intersect`, 3단 리비전, 384 그리드, `frameProjection` 규칙을 그대로 사용 |
+| 모델 | PP-MobileSeg-Base ADE20K(150클래스) — 512×512 RGB, ImageNet 정규화, logits 150×512×512. ADE20K 인덱스는 `0 wall · 1 building · 2 sky · 4 tree · 9 grass · 12 person · 17 plant · 20 car · 21 water · 25 house · 26 sea · 29 field · 48 skyscraper · 60 river · 61 bridge · 66 flower · 72 palm · 76 boat · 84 tower · 109 swimming pool · 113 waterfall · 126 animal · 128 lake · 140 pier` |
+| 점수화 | 카테고리별 두 갈래 소프트맥스 마진 `sigmoid(그룹 내 최고 logit − 그룹 밖 최고 logit)`. 점수 그룹은 **서로 겹치지 않게** 분리(sky / vegetation / water / building / person / vehicle)하고, Skin = person × 피부 크로마(YCbCr), Foreground = subject matte(있으면) 또는 person ∪ vehicle. 150×512² logits(157 MB)는 워커 안에서 6×384 그리드(약 3.5 MB)로 줄인 뒤 즉시 해제·전송 |
+| 비동기 | `semanticSolveWorker`(모듈 워커) — 사진+그리드당 1회 추론, 최신 토큰/에포크만 반영, 실패는 타입(`no-pixels`·`model-unavailable`·`out-of-memory`·`worker-error`)과 Retry. 작업 중에도 레이어는 `pending`으로 표시되고 사진은 계속 조작 가능 |
+| 캐시 | 클래스 맵은 (사진 × 그리드 × 모델)로 캐시. 카테고리 토글·Confidence·Edge softness·Guided Upright는 **재추론 없이** 재임계/재샘플. 컴파일 알파 키에 solve 상태를 포함해, pending일 때 만든 캔버스가 답 이후에도 재사용되는 일을 막음 |
+| UI | Create Mask 7번째 옵션 **Semantic**. STATE B에서 6개 카테고리 칩(다중 선택)·Confidence·Edge softness·진행/실패 표시, Advanced에 카테고리별 Confidence. 390×844에서 칩 119×**44** px, 패널은 사진 아래 인플로우(사진 위 시트 없음) |
+| 호환 | Recipe 스키마 12 normalize/validate, 3단 편집 트랜잭션(Apply/Cancel/Reset/Undo/Redo), 레이어 복제·이름 변경·8개 한도, Guided Upright/크롭 `frameProjection` 정합 유지 |
+
+### 21.2 모델 선택 — 라이선스가 결정했습니다
+
+| 후보 | 라이선스 | 결과 |
+| --- | --- | --- |
+| SegFormer-B0 ADE20K (`nvidia/segformer-b0-finetuned-ade-512-512`) | NVIDIA Source Code License for SegFormer **§3.3 “only may be used or intended for use non-commercially”** | **제외** (상용 배포 불가) |
+| PP-MobileSeg-Base ADE20K (`PaddleSeg` release/2.10, ONNX export `srom5/pp-mobileseg-base-ade20k-onnx`) | **Apache-2.0** (코드·가중치·변환본 모두) | **채택** |
+| 기존 Subject Matte + 고전 다중특징 분할 | 자체 구현 | 대체안으로 검토했으나, 하늘/물/건물/식생을 장면별 임계값 없이 안정적으로 나누지 못해 모델 쪽을 택함 |
+
+- 배포본: `pp-mobileseg-base-ade20k.onnx` 24,139,151 bytes, SHA-256 `7ce5e6dd5ca4496bab5b995dc14b6c5218d48f75c0abbb5c90093473614c033f`, opset 17, fp32.
+- PWA precache 제외(`models/**`) — Semantic을 처음 고를 때만 내려받고, 이후 Cache Storage(`loadMatteWeights` 경로)에서 검증 후 재사용.
+
+### 21.3 성능 (컨테이너 Chromium, WASM 1스레드)
+
+| 측정 | 값 |
+| --- | --- |
+| 세션 준비(가중치 캐시 + ORT 모듈 + 24 MB 그래프 빌드) | **1,535 ms** |
+| 첫 추론(콜드, JS/WASM 티어업 포함) | **1,638 ms** (전처리 143 + 추론 1,638 + 축약 314) |
+| 2번째 추론 | **611 ms** (전처리 17 + 추론 611 + 축약 190) |
+| 3번째 추론(안정 상태) | **449 ms** (전처리 21 + 추론 449 + 축약 239) |
+| 384 그리드(576×384) 재임계(카테고리 토글·슬라이더) | **11.6 / 12.6 / 16.1 ms** (3회, 클래스 맵 캐시 상태 · 추론 없음) |
+| JS 힙(추론 1회 전후, `performance.memory`) | 72 MB → 279 MB 피크, 텐서 해제 후 반환 |
+
+- **목표(수백 ms)는 안정 상태에서 충족**(449–611 ms). 첫 선택은 24 MB 최초 다운로드·세션 빌드·콜드 추론이 겹쳐 약 **6~7초**(로컬 서버 기준, `created.waitedMs` 4.1~5.4 s + UI 조작).
+- 참고: 같은 그래프를 Node 22 + onnxruntime-web WASM(1스레드)에서 돌린 값은 1,120 / 638 / **515 ms**로, 브라우저 콜드 구간이 더 깁니다(그래프 커널 JIT).
+- 축약 비용은 출력 150×512²(39 M 값)를 한 번 훑는 비용입니다. 두 패스 → 한 패스로 합쳐 708 ms → 190~530 ms로 줄였습니다.
+
+### 21.4 실사진 UAT 결과
+
+측정은 제품 경로 그대로입니다: 워크스페이스 파일 입력 → Semantic 생성 → 칩 클릭 → (워커 추론) → Adjust 슬라이дер → Export 다이얼로그와 같은 `prepareExportImage`로 마스크 On/Off 두 장을 만들어 마스크 커버리지로 안/밖을 나눴습니다. 단위는 0–255 RGB 평균.
+
+| 케이스 | 사진 / 뷰포트 | 선택 | 커버리지 | Export 크기 | 마스크 안 Δ | 마스크 밖 Δ |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 Sky + Temperature/Exposure | Lago di Braies 실사진 / PC 1440×900 | Sky (Temp +32, Exp +0.45) | **17.6 %** | 812×541 | **35.2** (max 67) | **0.0002** (max 3.7) |
+| 2 다중 클래스 Sky + Water | 같은 호수 / PC | Sky + Water (Sat +38) | **60.8 %** (sky 17.6 · water 37.5의 합집합) | 812×541 | **7.3** (max 19) | **0.0004** (max 0.7) |
+| 2b Vegetation | 공원·숲 실사진(HF-02 case1) / PC | Vegetation (Sat +30) | **51.5 %** (클래스 맵 평균 49.8 %) | 1264×848 | **4.5** (max 23) | **0.0005** (max 0.7) |
+| 3 Skin | 인물 실사진 / PC | Skin (Exp +0.45) | **23.6 %** | 961×1441 | **37.9** (max 65) | **0.0024** (max 3.7) |
+| 4 Guided Upright + Export | Braies / PC | Sky (Upright 4.90° ×2, crop 91 %, Exp +0.5) | **15.1 %** | 773×515 | **32.0** (max 70) | **0.0002** (max 2.3) |
+| 5 모바일 UI | Braies / 390×844 | Sky + Water | — | — | — | — |
+
+- **케이스 4 프리뷰/Export 정합**: 같은 설정의 1024 px 프리뷰 Export와 원본 해상도(773×515) Export를 리샘플해 비교 → 평균 Δ **1.83**, 최대 Δ 66(크롭 경계 한 줄). 마스크 안/밖 분리는 위 표의 On/Off 수치가 담당합니다.
+- 하늘 마스크 프로브: 상단 중앙·우상단 **1.0**, 중앙·하단 **0** — 산 능선에서 정확히 멈춥니다.
+- 케이스 2의 클래스 맵 평균은 sky 0.176 / water 0.375 / vegetation 0.002로, 이 사진의 숲은 모델이 `mountain`으로 보기 때문에 Vegetation이 거의 0입니다. 식생은 2b(공원 사진, vegetation 0.498)에서 따로 확인했습니다.
+
+### 21.5 모바일 390×844
+
+- 카테고리 칩 6개: **119×44 px**(390 px 폭, 3열×2행), 최소 터치 높이·폭 44/119 px.
+- 사진 캔버스 y 68–281, 마스크 패널 y 334부터 → **사진 위 중첩 0 px**, 가로 오버플로 없음.
+- 패널은 스크롤 영역 안에 있고 Apply/Cancel/Reset이 하단에 고정 노출됩니다(스크린샷 `hf043-06-mobile-390.png`).
+
+### 21.6 대표 화면
+
+| Sky (overlay) | Sky + Temperature/Exposure |
+| --- | --- |
+| ![sky](./hf-04/assets/hf043/hf043-01-sky-overlay.png) | ![sky-adj](./hf-04/assets/hf043/hf043-02-sky-temperature-exposure.png) |
+
+| 다중 클래스 Sky + Water | Vegetation (공원) |
+| --- | --- |
+| ![multi](./hf-04/assets/hf043/hf043-03-sky-water-multiclass.png) | ![veg](./hf-04/assets/hf043/case2b-vegetation.png) |
+
+| Skin | Guided Upright + Sky |
+| --- | --- |
+| ![skin](./hf-04/assets/hf043/hf043-04-skin-portrait.png) | ![upright](./hf-04/assets/hf043/hf043-05-upright-sky.png) |
+
+| 모바일 390×844 |
+| --- |
+| ![mobile](./hf-04/assets/hf043/hf043-06-mobile-390.png) |
+
+- 원본 PNG·B&W 알파: `docs/uat/hf-04/assets/hf043/` (`measurements.json` 포함), 다운로드용 대표 화면: `/workspace/downloads/agpilot0007-hf043/`
+
+### 21.7 검증
+
+- `npx tsc --noEmit` **통과**
+- 신규 `tests/mask-semantic.test.ts` **25건 통과**: 계약 정규화/검증(다중 클래스·중복/미지 클래스 제거·perClass), 레시피 왕복, 모델 레지스트리(라이선스·SHA·ADE20K 인덱스 범위·그룹 분리), 전처리(CHW/ImageNet), logits→6맵(승자/모호 경계/person→skin·foreground/vehicle), 피부 크로마(얼굴·잎·회색·그림자), 래스터라이저(하늘 상단·물 하단·다중 합집합·perClass 임계·투영 반전·pending→ready 알파 키 변화·no-pixels 실패·모델 식별자), 비동기 상태기계(중복 요청 없음·토큰/에포크 폐기·워커 크래시)
+- 마스크 기존 회귀: `mask-layers`·`mask-layer-hf041`·`mask-hf0421`·`mask-layer-store`·`mask-object-selection` 등 **88건 통과**(변경 전후 동일)
+- 전체 단위 검사: **941건 통과 / 2건 skip**, `raw*` 5개 스위트는 이 컨테이너의 `node_modules` 심볼릭 링크로 flashraw `.wasm?url` 로딩이 거부되어 기준 커밋에서도 동일하게 실패(변경과 무관)
+- `npm run build` **1회 통과** (PWA precache 58개 12.4 MB, `models/**` 제외 확인)
+- UAT 1–6: `measurements.json`의 `errors` 배열 **0건**
+
+### 21.8 확인하지 못한 것 / 한계 (HF-04.3)
+
+1. **실기기 미검증 (`UNVERIFIED`)**: 위 성능은 컨테이너 Chromium(WASM, 소프트웨어 렌더, CPU 제한)입니다. iOS Safari·중급 Android에서 24 MB 최초 다운로드, 세션 빌드, 157 MB logits 텐서의 피크 메모리(컨테이너 JS 힙 +207 MB)가 실제로 허용되는지 실기기 확인이 필요합니다. 모바일 메모리가 빠듯하면 int8 양자화(예상 6–7 MB) 또는 128×128 출력 모델로 낮추는 후속이 필요합니다.
+2. **Skin의 한계**: skin = person 클래스 × 피부 크로마라서, 베이지색 니트·붉은 머리카락 일부·따뜻한 보케가 함께 잡힙니다(케이스 3 커버리지 23.6 %에는 상의가 포함). 머리카락은 채도 상한으로, 배경 어두운 잎은 휘도 하한으로 줄였지만, 옷감과 피부를 색만으로 완전히 분리하지는 못합니다. Lightroom식 인물 피부 마스크와 동등하지 않습니다.
+3. **Building 미검증**: UAT 실사진에 건물이 뚜렷한 장면이 없어 케이스로 고정하지 못했습니다(모델 클래스 0/1/25/48/61/84/140 매핑과 단위 검사만 존재).
+4. **Foreground는 matte 우선**: subject matte가 있으면 그 알파를 쓰고, 없을 때만 person/vehicle 클래스를 씁니다. 마스크 세션에서 Foreground를 처음 켜면 `ensureSubjectMatte()`가 함께 시작됩니다(실기기에서 U2-Netp/BiRefNet 경로는 기존 HF-02/04 결과와 동일).
+5. **세션 빌드 비용**: 모델은 앱 시작 시 로드하지 않습니다. 첫 Semantic 선택에서 24 MB를 받고 세션을 빌드하므로 그 1회는 6~7초가 걸리며, 이후 사진 전환은 추론만(안정 0.45–0.6 s)입니다. 사전 워밍(패널 진입 시)은 하지 않았습니다.
+6. **첫 추론의 콜드 구간**: 안정 상태 449 ms와 달리 첫 1회는 1.6 s입니다. 워커 세션 생성 직후 더미 입력으로 워밍하는 방안은 총 대기 시간이 같아 넣지 않았습니다.

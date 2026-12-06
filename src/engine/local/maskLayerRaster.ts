@@ -22,6 +22,10 @@
  *    GrabCut solve that `objectSelection.ts` runs sees the same content after a
  *    warp as before it. The solve is cached by the layer's alpha revision, so a
  *    slider move never re-cuts.
+ *  - Semantic (HF-04.3): the worker labels the photo once per photo + grid and
+ *    returns six class-probability maps in source NIS. This source picks the
+ *    categories, applies Confidence / Edge softness and folds them as a union;
+ *    changing those values re-thresholds, it never re-runs the model.
  */
 import {
   MAX_MASK_LAYERS,
@@ -36,12 +40,16 @@ import {
   type MaskLuminanceSource,
   type MaskObjectSource,
   type MaskPoint,
+  type MaskSemanticClass,
+  type MaskSemanticSource,
   type MaskSourceMode,
 } from '../contracts/maskLayers';
 import { recordAlphaCompiles } from './maskStageMetrics';
 import { EPSILON, clamp01, smoothstep, strokesCoverage } from './maskStroke';
 import type { ObjectFailure, ObjectProjectionPayload } from './objectSelection';
 import { objectCoverageForSource } from './objectSelectionAsync';
+import { skinChromaLikelihood, type SemanticFailure } from './semanticInference';
+import { semanticMapsForSource } from './semanticSolveAsync';
 
 /** Short side of the mask grid, in mask pixels. */
 export const MASK_GRID_SHORT_SIDE = 384;
@@ -124,6 +132,12 @@ export interface CompiledMaskLayer {
   objectFailure: ObjectFailure;
   /** Identity of the object solve this layer's coverage came from, if any. */
   objectKey: string | null;
+  /** WO-HF-04.3 — the scene labels for this photo are still being computed. */
+  semanticPending: boolean;
+  semanticFailed: boolean;
+  semanticFailure: SemanticFailure;
+  /** Identity of the class-map solve this coverage came from, if any. */
+  semanticKey: string | null;
 }
 
 export interface CompiledMaskLayerState {
@@ -336,6 +350,79 @@ interface ObjectRasterStatus {
   key: string | null;
 }
 
+/** Semantic-source status collected during one compile. */
+interface SemanticRasterStatus {
+  pending: boolean;
+  failed: boolean;
+  failure: SemanticFailure;
+  key: string | null;
+  ready: boolean;
+}
+
+/** Bilinear read of a grid-sized class map at source NIS (u,v). */
+function sampleClassMap(map: Float32Array, width: number, height: number, u: number, v: number): number {
+  const x = Math.min(width - 1, Math.max(0, u * width - 0.5));
+  const y = Math.min(height - 1, Math.max(0, v * height - 0.5));
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const x1 = Math.min(width - 1, x0 + 1);
+  const y1 = Math.min(height - 1, y0 + 1);
+  const fx = x - x0;
+  const fy = y - y0;
+  const top = map[y0 * width + x0] * (1 - fx) + map[y0 * width + x1] * fx;
+  const bottom = map[y1 * width + x0] * (1 - fx) + map[y1 * width + x1] * fx;
+  return top * (1 - fy) + bottom * fy;
+}
+
+/** One category's coverage for one cell, before it is folded into the union. */
+function semanticCategoryCoverage(input: {
+  category: MaskSemanticClass;
+  maps: Record<MaskSemanticClass, Float32Array>;
+  grid: MaskGrid;
+  coords: Float32Array;
+  index: number;
+  outputX: number;
+  outputY: number;
+  pixels: MaskSourcePixels | null;
+  subjectAlpha: MaskSubjectAlpha | null;
+  confidence: number;
+  softness: number;
+}): number {
+  const { category, maps, grid, coords, index, pixels, subjectAlpha } = input;
+  const u = coords[index * 2];
+  const v = coords[index * 2 + 1];
+  // Foreground prefers the subject matte (better hair/edge quality); the model's
+  // person/vehicle/animal classes answer only when no matte is in memory.
+  if (category === 'foreground' && subjectAlpha) {
+    const matte = sampleAlpha(subjectAlpha, input.outputX, input.outputY);
+    return gateCoverage(matte, input.confidence, input.softness);
+  }
+  let probability = sampleClassMap(maps[category], grid.width, grid.height, u, v);
+  if (category === 'skin' && pixels) {
+    const [r, g, b] = sampleBilinearPixels(pixels, u, v);
+    probability *= skinChromaLikelihood(r, g, b);
+  }
+  return gateCoverage(probability, input.confidence, input.softness);
+}
+
+/** Confidence threshold with a soft band whose width is Edge softness. */
+function gateCoverage(probability: number, confidence: number, softness: number): number {
+  const band = 0.02 + 0.28 * clamp01(softness);
+  const low = Math.max(0, confidence - band);
+  const high = Math.min(1, confidence + band);
+  if (high - low < 1e-6) return probability >= high ? 1 : 0;
+  return smoothstep(low, high, probability);
+}
+
+/** Per-category override lookup (source-wide defaults when absent). */
+function semanticThresholds(source: MaskSemanticSource, category: MaskSemanticClass): { confidence: number; softness: number } {
+  const override = source.perClass.find((entry) => entry.id === category);
+  return {
+    confidence: override ? override.confidence : source.confidence,
+    softness: override ? override.softness : source.softness,
+  };
+}
+
 /** Per-compile object context: the shared alpha key, the protection buffer. */
 interface ObjectCompileContext {
   alphaKey: string;
@@ -354,10 +441,58 @@ function rasterizeSource(
   coords: SourceCoordinateGrid,
   result: Float32Array,
   object: ObjectCompileContext,
+  semantic: SemanticRasterStatus,
   sourceIndex: number,
 ): void {
   const { width, height } = ctx.grid;
   switch (source.type) {
+    case 'semantic': {
+      const typed = source as MaskSemanticSource;
+      const resolved = semanticMapsForSource({
+        photoKey: ctx.photoKey ?? null,
+        grid: ctx.grid,
+        pixels: ctx.pixels,
+      });
+      semantic.key = resolved.key;
+      if (resolved.pending) semantic.pending = true;
+      if (resolved.failed) {
+        semantic.failed = true;
+        semantic.failure = resolved.failure;
+      }
+      if (!resolved.maps) return;
+      semantic.ready = true;
+      const maps = resolved.maps;
+      // Thresholds do not vary per cell: resolve them once per source.
+      const selections = typed.classes.map((category) => ({
+        category,
+        ...semanticThresholds(typed, category),
+      }));
+      for (let y = 0; y < height; y++) {
+        const outputY = (y + 0.5) / height;
+        for (let x = 0; x < width; x++) {
+          const index = y * width + x;
+          let best = 0;
+          for (const selection of selections) {
+            const coverage = semanticCategoryCoverage({
+              category: selection.category,
+              maps,
+              grid: ctx.grid,
+              coords: coords.coords,
+              index,
+              outputX: (x + 0.5) / width,
+              outputY,
+              pixels: ctx.pixels,
+              subjectAlpha: ctx.subjectAlpha,
+              confidence: selection.confidence,
+              softness: selection.softness,
+            });
+            if (coverage > best) best = coverage;
+          }
+          blendInto(result, index, best, source.mode);
+        }
+      }
+      return;
+    }
     case 'subject':
     case 'background': {
       if (!ctx.subjectAlpha) return;
@@ -547,6 +682,7 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
   const alphaKey = layerAlphaKey(layer, ctx.grid, matteMissing);
   recordAlphaCompiles();
   const objectStatus: ObjectRasterStatus = { pending: false, failed: false, failure: 'none', key: null };
+  const semanticStatus: SemanticRasterStatus = { pending: false, failed: false, failure: 'none', key: null, ready: false };
   if (matteMissing) {
     return {
       id: layer.id,
@@ -563,6 +699,10 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
       objectFailed: false,
       objectFailure: 'none',
       objectKey: null,
+      semanticPending: false,
+      semanticFailed: false,
+      semanticFailure: 'none',
+      semanticKey: null,
     };
   }
   // FIX-01 — the user's own "not here" statements on this layer, as a grid-sized
@@ -570,7 +710,19 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
   const protect = objectProtectBuffer(layer, ctx, coords.coords);
   const object: ObjectCompileContext = { alphaKey, layerId: layer.id, protect, status: objectStatus };
   const coverage = new Float32Array(width * height);
-  layer.sources.forEach((source, index) => rasterizeSource(source, ctx, coords, coverage, object, index));
+  layer.sources.forEach((source, index) =>
+    rasterizeSource(source, ctx, coords, coverage, object, semanticStatus, index),
+  );
+  // A semantic answer changes the coverage without changing any source field, so
+  // the compiled identity (canvas/texture cache) must carry the solve state.
+  // Without it a plan built while the layer was pending would keep serving the
+  // empty canvas after the worker answered.
+  const semanticIdentity = semanticStatus.key
+    ? `${semanticStatus.ready ? 'ready' : semanticStatus.pending ? 'pending' : 'failed'}`
+    : 'none';
+  const compiledAlphaKey = semanticStatus.key
+    ? `${alphaKey}|semantic:${semanticStatus.key}:${semanticIdentity}`
+    : alphaKey;
   if (layer.inverted) {
     for (let index = 0; index < coverage.length; index++) coverage[index] = 1 - coverage[index];
   }
@@ -591,12 +743,16 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
     adjustment: { ...layer.adjustment },
     alpha: { width, height, data: feathered },
     coverage: feathered.length > 0 ? sum / feathered.length : 0,
-    alphaKey,
+    alphaKey: compiledAlphaKey,
     matteMissing: false,
     objectPending: objectStatus.pending,
     objectFailed: objectStatus.failed,
     objectFailure: objectStatus.failure,
     objectKey: objectStatus.key,
+    semanticPending: semanticStatus.pending,
+    semanticFailed: semanticStatus.failed,
+    semanticFailure: semanticStatus.failure,
+    semanticKey: semanticStatus.key,
   };
 }
 
@@ -670,14 +826,17 @@ export function maskLayerCompileKey(input: {
    * entry from a "pending" frame is never served after the worker answered.
    */
   objectRevision?: number;
+  /** WO-HF-04.3 — same rule for the scene labels (per photo + grid). */
+  semanticRevision?: number;
 }): string {
   return JSON.stringify({
-    v: 3,
+    v: 4,
     photo: input.photoKey,
     projection: input.projectionKey,
     matte: input.matteVersion,
     alpha: maskAlphaIdentity(input.state, input.grid),
     object: input.objectRevision ?? 0,
+    semantic: input.semanticRevision ?? 0,
   });
 }
 

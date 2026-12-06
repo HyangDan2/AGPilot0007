@@ -1,6 +1,8 @@
 /**
  * WO-HF-04 · WO-02 — Unified Mask Engine contract (Phase 1).
  * WO-HF-04.2 — Object Selection source added (rect + GrabCut + +/- hints).
+ * WO-HF-04.3 — Semantic segmentation source added (sky / vegetation / water /
+ * skin / building / foreground, multi-class).
  *
  * One contract describes every local mask the product can create. A *layer* is
  * what the user sees in the Mask Layer Manager and owns its own adjustment
@@ -41,6 +43,42 @@ export const MAX_LAYER_STROKE_POINTS = 512;
 export const MAX_COLOR_SAMPLES = 8;
 /** + or − refinement strokes one Object source may carry, per hint class. */
 export const MAX_OBJECT_HINT_STROKES = 24;
+/** Categories a single Semantic source may combine (there are six). */
+export const MAX_SEMANTIC_CLASSES = 6;
+
+/**
+ * The photo-editing categories the semantic engine answers with. Each one maps
+ * to a group of scene classes of the on-device model (see
+ * `engine/local/semanticModel.ts`), so the label the user picks is stable even
+ * if a model swap changes the underlying class ids.
+ */
+export const MASK_SEMANTIC_CLASSES = [
+  'sky',
+  'vegetation',
+  'water',
+  'skin',
+  'building',
+  'foreground',
+] as const;
+export type MaskSemanticClass = (typeof MASK_SEMANTIC_CLASSES)[number];
+
+export const MASK_SEMANTIC_CLASS_LABELS: Record<MaskSemanticClass, string> = {
+  sky: 'Sky',
+  vegetation: 'Vegetation',
+  water: 'Water',
+  skin: 'Skin',
+  building: 'Building',
+  foreground: 'Foreground',
+};
+
+/** One class's own threshold, when the user does not want the source default. */
+export interface MaskSemanticClassSetting {
+  id: MaskSemanticClass;
+  /** 0..1 — model confidence a cell needs to count as this class. */
+  confidence: number;
+  /** 0..1 — width of the soft band around that threshold. */
+  softness: number;
+}
 /** GrabCut refinement passes an Object source may ask for. */
 export const MAX_OBJECT_ITERATIONS = 5;
 /** GMM components per class in the GrabCut model. */
@@ -56,7 +94,10 @@ export const MASK_LAYER_LIMITS = {
 } as const;
 
 /**
- * The six Phase-1/HF-04.2 generators. Semantic segmentation (HF-04.3) stays out.
+ * The seven mask generators. `semantic` is the HF-04.3 addition: an on-device
+ * scene-segmentation model labels what is in the photo, and the user picks one
+ * or more categories (sky, vegetation, water, …) instead of sampling colours or
+ * dragging a box.
  *
  * `object` is the rectangle-driven GrabCut selection: the user drags a box and
  * the engine splits foreground from background inside it, then the user paints
@@ -64,7 +105,14 @@ export const MASK_LAYER_LIMITS = {
  * layer with the same Add/Subtract/Intersect modes and the same and revision
  * rules.
  */
-export type MaskSourceType = 'subject' | 'background' | 'object' | 'color' | 'luminance' | 'brush';
+export type MaskSourceType =
+  | 'subject'
+  | 'background'
+  | 'object'
+  | 'color'
+  | 'luminance'
+  | 'brush'
+  | 'semantic';
 export type MaskSourceMode = 'add' | 'subtract' | 'intersect';
 export type MaskColorSpace = 'hsv' | 'lab';
 
@@ -158,13 +206,34 @@ export interface MaskObjectSource extends MaskSourceBase {
   backgroundStrokes: MaskBrushStroke[];
 }
 
+/**
+ * Semantic segmentation (HF-04.3). The model never runs inside the rasterizer:
+ * the worker solves one class-probability set per photo + grid, and this source
+ * says which categories to fold together and how strictly. Moving Confidence or
+ * Edge softness therefore costs a cheap re-threshold, not a second inference.
+ *
+ * `classes` is a union: picking Sky + Water selects both. `perClass` overrides
+ * the source-wide threshold for one category (the UI exposes it under
+ * Advanced), and an absent entry means "use `confidence`/`softness`".
+ */
+export interface MaskSemanticSource extends MaskSourceBase {
+  type: 'semantic';
+  classes: MaskSemanticClass[];
+  /** 0..1 — model confidence a cell needs to count as any selected class. */
+  confidence: number;
+  /** 0..1 — width of the soft band around that threshold. */
+  softness: number;
+  perClass: MaskSemanticClassSetting[];
+}
+
 export type MaskLayerSource =
   | MaskSubjectSource
   | MaskBackgroundSource
   | MaskObjectSource
   | MaskColorSource
   | MaskLuminanceSource
-  | MaskBrushSource;
+  | MaskBrushSource
+  | MaskSemanticSource;
 
 /** WO-04 — the local adjustment set, with the global meanings and directions. */
 export const MASK_LAYER_ADJUSTMENT_KEYS = [
@@ -337,6 +406,35 @@ function normalizeSource(value: unknown): MaskLayerSource | null {
           .filter((stroke): stroke is MaskBrushStroke => stroke !== null) ?? [];
       return { mode, type: 'brush', strokes };
     }
+    case 'semantic': {
+      const raw = Array.isArray(value.classes) ? value.classes : [];
+      const classes: MaskSemanticClass[] = [];
+      for (const entry of raw) {
+        if (typeof entry !== 'string') continue;
+        const id = entry as MaskSemanticClass;
+        if (!MASK_SEMANTIC_CLASSES.includes(id) || classes.includes(id)) continue;
+        classes.push(id);
+      }
+      // A semantic source with no category would be an invisible layer; keep the
+      // one the UI creates rather than dropping the user's work.
+      if (classes.length === 0) classes.push('sky');
+      const rawOverrides = Array.isArray(value.perClass) ? value.perClass : [];
+      const perClass: MaskSemanticClassSetting[] = [];
+      for (const entry of rawOverrides.slice(0, MAX_SEMANTIC_CLASSES)) {
+        if (!isObject(entry) || typeof entry.id !== 'string') continue;
+        const id = entry.id as MaskSemanticClass;
+        if (!MASK_SEMANTIC_CLASSES.includes(id) || perClass.some((s) => s.id === id)) continue;
+        perClass.push({ id, confidence: unit(entry.confidence, 0.5), softness: unit(entry.softness, 0.5) });
+      }
+      return {
+        mode,
+        type: 'semantic',
+        classes: classes.slice(0, MAX_SEMANTIC_CLASSES),
+        confidence: unit(value.confidence, 0.5),
+        softness: unit(value.softness, 0.5),
+        perClass,
+      };
+    }
     case 'object':
       return {
         mode,
@@ -470,6 +568,44 @@ function validateSource(value: unknown): void {
           !finiteUnit(stroke.flow)
         ) {
           throw new Error('Invalid mask brush stroke');
+        }
+      }
+      return;
+    }
+    case 'semantic': {
+      if (!Array.isArray(value.classes) || value.classes.length === 0) {
+        throw new Error('Invalid mask semantic classes');
+      }
+      if (value.classes.length > MAX_SEMANTIC_CLASSES) {
+        throw new Error('Invalid mask semantic classes');
+      }
+      const seen = new Set<string>();
+      for (const entry of value.classes) {
+        if (typeof entry !== 'string' || !MASK_SEMANTIC_CLASSES.includes(entry as MaskSemanticClass)) {
+          throw new Error('Invalid mask semantic class');
+        }
+        if (seen.has(entry)) throw new Error('Duplicate mask semantic class');
+        seen.add(entry);
+      }
+      if (!finiteUnit(value.confidence) || !finiteUnit(value.softness)) {
+        throw new Error('Invalid mask semantic thresholds');
+      }
+      if (value.perClass !== undefined) {
+        if (!Array.isArray(value.perClass) || value.perClass.length > MAX_SEMANTIC_CLASSES) {
+          throw new Error('Invalid mask semantic overrides');
+        }
+        const ids = new Set<string>();
+        for (const entry of value.perClass) {
+          if (!isObject(entry) || typeof entry.id !== 'string') {
+            throw new Error('Invalid mask semantic override');
+          }
+          if (!MASK_SEMANTIC_CLASSES.includes(entry.id as MaskSemanticClass) || ids.has(entry.id)) {
+            throw new Error('Invalid mask semantic override');
+          }
+          ids.add(entry.id);
+          if (!finiteUnit(entry.confidence) || !finiteUnit(entry.softness)) {
+            throw new Error('Invalid mask semantic override thresholds');
+          }
         }
       }
       return;
@@ -646,6 +782,8 @@ export function maskLayerSourceLabel(source: MaskLayerSource): string {
       return 'Luminance range';
     case 'brush':
       return 'Brush';
+    case 'semantic':
+      return 'Semantic';
     default:
       return 'Mask';
   }

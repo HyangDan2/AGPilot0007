@@ -13,11 +13,13 @@
 import { create } from 'zustand';
 import {
   LUMINANCE_PRESETS,
+  MASK_SEMANTIC_CLASS_LABELS,
   MAX_COLOR_SAMPLES,
   MAX_LAYER_STROKE_POINTS,
   MAX_LAYER_STROKES,
   MAX_MASK_LAYERS,
   MAX_OBJECT_HINT_STROKES,
+  MAX_SEMANTIC_CLASSES,
   MAX_SOURCES_PER_LAYER,
   emptyMaskLayerState,
   maskLayerSourceLabel,
@@ -31,6 +33,8 @@ import {
   type MaskObjectRect,
   type MaskObjectSource,
   type MaskPoint,
+  type MaskSemanticClass,
+  type MaskSemanticSource,
   type MaskSourceMode,
   type MaskSourceType,
 } from '../engine/contracts/maskLayers';
@@ -44,6 +48,11 @@ import {
   setObjectSolveListener,
 } from '../engine/local/objectSelectionAsync';
 import { cancelObjectSolve } from '../engine/local/objectSelectionClient';
+import {
+  invalidateAllSemanticCoverage,
+  setSemanticSolveListener,
+} from '../engine/local/semanticSolveAsync';
+import { cancelSemanticSolve } from '../engine/local/semanticSolveClient';
 import {
   OBJECT_DEFAULT_COMPONENTS,
   OBJECT_DEFAULT_EDGE_SENSITIVITY,
@@ -139,14 +148,39 @@ function defaultSource(type: MaskSourceType, mode: MaskSourceMode = 'add'): Mask
       return { type: 'luminance', mode, min: 0, max: 0.35, softness: 0.5 };
     case 'brush':
       return { type: 'brush', mode, strokes: [] };
+    case 'semantic':
+      // Sky is the category a landscape photographer reaches for first; the
+      // refine screen lets them add Water, Vegetation, … on top.
+      return {
+        type: 'semantic',
+        mode,
+        classes: ['sky'],
+        confidence: 0.5,
+        softness: 0.5,
+        perClass: [],
+      };
     default:
       return null;
   }
 }
 
+/** The Semantic source of a layer, or null. */
+export function semanticSourceOf(layer: MaskLayer | null | undefined): MaskSemanticSource | null {
+  if (!layer) return null;
+  const found = layer.sources.find((source) => source.type === 'semantic');
+  return found && found.type === 'semantic' ? found : null;
+}
+
 export function maskLayerSourceSummary(layer: MaskLayer): string {
   return layer.sources
-    .map((source, index) => `${index === 0 ? '' : source.mode === 'subtract' ? '−' : source.mode === 'intersect' ? '∩' : '+'}${maskLayerSourceLabel(source)}`)
+    .map((source, index) => {
+      const prefix = index === 0 ? '' : source.mode === 'subtract' ? '−' : source.mode === 'intersect' ? '∩' : '+';
+      if (source.type === 'semantic') {
+        const classes = source.classes.map((id) => MASK_SEMANTIC_CLASS_LABELS[id]).join(', ');
+        return `${prefix}Semantic: ${classes}`;
+      }
+      return `${prefix}${maskLayerSourceLabel(source)}`;
+    })
     .join(' ');
 }
 
@@ -221,6 +255,17 @@ export interface MaskLayerUiState {
     iterations?: number;
     components?: number;
   }) => void;
+  /** Semantic — add or drop one category (at least one always stays on). */
+  toggleSemanticClass: (id: MaskSemanticClass) => void;
+  /** Semantic — whole-source Confidence / Edge softness. */
+  setSemanticParams: (patch: { confidence?: number; softness?: number }) => void;
+  /** Semantic — a category's own threshold (Advanced). */
+  setSemanticClassSetting: (id: MaskSemanticClass, patch: { confidence?: number; softness?: number }) => void;
+  resetSemanticClassSetting: (id: MaskSemanticClass) => void;
+  /** Semantic — re-run a failed scene analysis. */
+  retrySemanticSolve: () => void;
+  /** Semantic — Cancel drops the class maps like the object cuts. */
+  discardSemanticSolves: () => void;
   setAdjustment: (key: MaskLayerAdjustmentKey, value: number | null) => void;
   setFeather: (value: number) => void;
   setOpacity: (value: number) => void;
@@ -240,6 +285,7 @@ const SOURCE_NAMES: Record<MaskSourceType, string> = {
   color: 'Color range',
   luminance: 'Luminance',
   brush: 'Brush',
+  semantic: 'Semantic',
 };
 
 const emptyLayer = (type: MaskSourceType, photoKey: string | null, index: number): MaskLayer => {
@@ -357,7 +403,14 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       // Reuse the matte cache; only a photo with none runs the model, once.
       if (
         layers.some((layer) =>
-          layer.sources.some((source) => source.type === 'subject' || source.type === 'background'),
+          layer.sources.some(
+            (source) =>
+              source.type === 'subject' ||
+              source.type === 'background' ||
+              // HF-04.3 — Foreground prefers the subject matte, so a restored
+              // semantic layer needs it in memory too.
+              (source.type === 'semantic' && source.classes.includes('foreground')),
+          ),
         )
       ) {
         void ensureSubjectMatteForRestoredLayers();
@@ -429,7 +482,9 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
             ? 'Paint on the photo to add to this mask.'
             : type === 'object'
               ? 'Drag a rectangle around the object on the photo.'
-              : null,
+              : type === 'semantic'
+                ? 'Pick what should be selected — the scene labels are computed on this device.'
+                : null,
       });
     },
 
@@ -706,6 +761,85 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       });
     },
 
+    // -----------------------------------------------------------------------
+    // Semantic Segmentation (HF-04.3)
+    // -----------------------------------------------------------------------
+
+    toggleSemanticClass: (id) => {
+      const layer = selected();
+      const index = layer ? layer.sources.findIndex((source) => source.type === 'semantic') : -1;
+      if (!layer || index < 0) return;
+      patchSource(index, (source) => {
+        if (source.type !== 'semantic') return source;
+        const active = source.classes.includes(id);
+        if (active && source.classes.length <= 1) {
+          get().setNotice('Keep at least one category selected.');
+          return source;
+        }
+        const classes = active
+          ? source.classes.filter((entry) => entry !== id)
+          : [...source.classes, id].slice(0, MAX_SEMANTIC_CLASSES);
+        return { ...source, classes };
+      });
+      set({ notice: null });
+    },
+
+    setSemanticParams: (patch) => {
+      const layer = selected();
+      const index = layer ? layer.sources.findIndex((source) => source.type === 'semantic') : -1;
+      if (!layer || index < 0) return;
+      patchSource(index, (source) =>
+        source.type === 'semantic'
+          ? {
+              ...source,
+              ...(patch.confidence === undefined ? {} : { confidence: clamp01(patch.confidence) }),
+              ...(patch.softness === undefined ? {} : { softness: clamp01(patch.softness) }),
+            }
+          : source,
+      );
+    },
+
+    setSemanticClassSetting: (id, patch) => {
+      const layer = selected();
+      const index = layer ? layer.sources.findIndex((source) => source.type === 'semantic') : -1;
+      if (!layer || index < 0) return;
+      patchSource(index, (source) => {
+        if (source.type !== 'semantic') return source;
+        const existing = source.perClass.find((entry) => entry.id === id);
+        const next = {
+          id,
+          confidence: clamp01(patch.confidence ?? existing?.confidence ?? source.confidence),
+          softness: clamp01(patch.softness ?? existing?.softness ?? source.softness),
+        };
+        const perClass = existing
+          ? source.perClass.map((entry) => (entry.id === id ? next : entry))
+          : [...source.perClass, next];
+        return { ...source, perClass };
+      });
+    },
+
+    resetSemanticClassSetting: (id) => {
+      const layer = selected();
+      const index = layer ? layer.sources.findIndex((source) => source.type === 'semantic') : -1;
+      if (!layer || index < 0) return;
+      patchSource(index, (source) =>
+        source.type === 'semantic'
+          ? { ...source, perClass: source.perClass.filter((entry) => entry.id !== id) }
+          : source,
+      );
+    },
+
+    retrySemanticSolve: () => {
+      invalidateAllSemanticCoverage();
+      set({ notice: null });
+    },
+
+    discardSemanticSolves: () => {
+      invalidateAllSemanticCoverage();
+      cancelSemanticSolve();
+      resetMaskLayerRuntimeCache();
+    },
+
     setAdjustment: (key, value) => {
       patchSelected((current) => {
         const adjustment = { ...current.adjustment };
@@ -798,6 +932,11 @@ export function startMaskLayerBridge(): void {
   setObjectSolveListener(() => {
     useMaskLayerUiStore.getState().bumpObjectSolve();
   });
+  // HF-04.3 — a semantic answer lands the same way: no layer revision changes,
+  // so the shared solve counter is what makes the panel and overlay recompile.
+  setSemanticSolveListener(() => {
+    useMaskLayerUiStore.getState().bumpObjectSolve();
+  });
   useEditorStore.subscribe((state, previous) => {
     // FIX-01/FIX-05 — a photo switch ends the session that belonged to the old
     // photo and abandons any in-flight subject request, so neither can paint
@@ -807,6 +946,8 @@ export function startMaskLayerBridge(): void {
       resetMaskLayerRuntimeCache();
       invalidateAllObjectCoverage();
       cancelObjectSolve();
+      invalidateAllSemanticCoverage();
+      cancelSemanticSolve();
       const ui = useMaskLayerUiStore.getState();
       if (ui.editing) ui.closeEditor();
       useMaskLayerUiStore.setState({ selectedLayerId: null });

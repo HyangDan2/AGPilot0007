@@ -136,6 +136,13 @@ export function MaskLayerOverlay({ className = '' }: { className?: string }) {
     : null;
   const objectSource = objectSourceOf(selected);
   const objectTool = objectSource && ui.photoTool.startsWith('object') ? ui.photoTool : null;
+  // HF-04.3 — the scene categories are buttons, not a brush: a drag over the
+  // photo while a Semantic source is active must not paint an accidental stroke
+  // into the layer. Add a Brush source from Advanced when a fix-up is needed.
+  const activeSource = selected
+    ? selected.sources[Math.min(Math.max(0, ui.sourceIndex), selected.sources.length - 1)] ?? null
+    : null;
+  const semanticActive = activeSource?.type === 'semantic';
 
   useEffect(() => {
     drawPreview(canvasRef.current, selectedCompiled, ui.previewMode === 'alpha' ? 'alpha' : 'overlay');
@@ -237,6 +244,7 @@ export function MaskLayerOverlay({ className = '' }: { className?: string }) {
       return;
     }
 
+    if (semanticActive) return;
     paintingRef.current = true;
     ui.beginBrushStroke(toSource(output));
   };

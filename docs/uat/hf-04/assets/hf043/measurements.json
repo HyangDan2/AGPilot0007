@@ -1,0 +1,644 @@
+{
+  "generatedAt": "2026-12-06T04:24:50.518Z",
+  "cases": {
+    "hf043-1-sky": {
+      "created": {
+        "state": "ready",
+        "waitedMs": 5310,
+        "totalMs": 7228
+      },
+      "recompile": [
+        {
+          "ms": 16.1,
+          "coverage": 0.17638678357246712
+        },
+        {
+          "ms": 12.6,
+          "coverage": 0.17638678357246712
+        },
+        {
+          "ms": 11.6,
+          "coverage": 0.17638678357246712
+        }
+      ],
+      "solved": {
+        "state": "ready",
+        "stats": {
+          "preprocessMs": 141.2,
+          "inferenceMs": 1980.8,
+          "reduceMs": 438.3,
+          "inputSize": 512,
+          "gridWidth": 576,
+          "gridHeight": 384,
+          "modelId": "pp-mobileseg-base-ade20k"
+        },
+        "failure": "none",
+        "message": null
+      },
+      "structure": {
+        "grid": [
+          576,
+          384
+        ],
+        "layers": [
+          {
+            "id": "layer-mxbc8dbs-1",
+            "name": "Semantic 1",
+            "adjustment": {},
+            "revision": 1,
+            "adjustmentRevision": 1,
+            "sources": [
+              {
+                "type": "semantic",
+                "classes": [
+                  "sky"
+                ],
+                "confidence": 0.5,
+                "softness": 0.5,
+                "perClass": [],
+                "mode": "add"
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxbc8dbs-1",
+            "coverage": 0.17638678357246712,
+            "semanticPending": false,
+            "semanticFailed": false,
+            "semanticFailure": "none",
+            "semanticKey": "blob:http://127.0.0.1:5198/416c1fb5-9107-484f-8e0a-6ee2177430c5::576x384::pp-mobileseg-base-ade20k",
+            "alphaKey": "{\"id\":\"layer-mxbc8dbs-1\",\"revision\":1,\"inverted\":false,\"feather\":0,\"sources\":[{\"mode\":\"add\",\"type\":\"semantic\",\"classes\":[\"sky\"],\"confidence\":0.5,\"softness\":0.5,\"perClass\":[]}],\"grid\":[576,384],\"missing\":0}|semantic:blob:http://127.0.0.1:5198/416c1fb5-9107-484f-8e0a-6ee2177430c5::576x384::pp-mobileseg-base-ade20k:ready"
+          }
+        ],
+        "compileMs": 0.1
+      },
+      "alpha": {
+        "width": 576,
+        "height": 384,
+        "coverage": 0.17638678357246712,
+        "probes": {
+          "top centre": 1,
+          "top right": 1,
+          "middle": 0,
+          "bottom centre": 0,
+          "bottom left": 0
+        }
+      },
+      "export": {
+        "size": [
+          812,
+          541
+        ],
+        "bytes": 1079967,
+        "layers": [
+          {
+            "id": "layer-mxbc8dbs-1",
+            "coverage": 0.17638678357246712,
+            "adjustment": {
+              "exposure": 0.45,
+              "temperature": 32
+            }
+          }
+        ],
+        "stageGroups": 1
+      },
+      "delta": {
+        "size": [
+          812,
+          541
+        ],
+        "changedPixels": 77479,
+        "inside": {
+          "meanDelta": 35.198113736191225,
+          "maxDelta": 67,
+          "pixels": 77331
+        },
+        "outside": {
+          "meanDelta": 0.0002440025287534797,
+          "maxDelta": 3.6666666666666665,
+          "pixels": 360652
+        }
+      }
+    },
+    "hf043-2-multiclass": {
+      "created": {
+        "state": "ready",
+        "waitedMs": 4288,
+        "totalMs": 7645
+      },
+      "solved": {
+        "state": "ready",
+        "stats": {
+          "preprocessMs": 49.5,
+          "inferenceMs": 2291.5,
+          "reduceMs": 420.2,
+          "inputSize": 512,
+          "gridWidth": 576,
+          "gridHeight": 384,
+          "modelId": "pp-mobileseg-base-ade20k"
+        },
+        "failure": "none",
+        "message": null
+      },
+      "classMeans": {
+        "sky": 0.176,
+        "vegetation": 0.002,
+        "water": 0.375,
+        "skin": 0,
+        "building": 0.001,
+        "foreground": 0.025
+      },
+      "structure": {
+        "layers": [
+          {
+            "id": "layer-mxbboan8-1",
+            "name": "Semantic 1",
+            "adjustment": {},
+            "revision": 2,
+            "adjustmentRevision": 1,
+            "sources": [
+              {
+                "type": "semantic",
+                "classes": [
+                  "sky",
+                  "water"
+                ],
+                "confidence": 0.5,
+                "softness": 0.5,
+                "perClass": [],
+                "mode": "add"
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxbboan8-1",
+            "coverage": 0.6082772405012368,
+            "semanticPending": false,
+            "semanticFailed": false,
+            "semanticFailure": "none",
+            "semanticKey": "blob:http://127.0.0.1:5198/91638061-29fa-4af2-b2b5-7a7ecb655d33::576x384::pp-mobileseg-base-ade20k",
+            "alphaKey": "{\"id\":\"layer-mxbboan8-1\",\"revision\":2,\"inverted\":false,\"feather\":0,\"sources\":[{\"mode\":\"add\",\"type\":\"semantic\",\"classes\":[\"sky\",\"water\"],\"confidence\":0.5,\"softness\":0.5,\"perClass\":[]}],\"grid\":[576,384],\"missing\":0}|semantic:blob:http://127.0.0.1:5198/91638061-29fa-4af2-b2b5-7a7ecb655d33::576x384::pp-mobileseg-base-ade20k:ready"
+          }
+        ]
+      },
+      "alpha": {
+        "coverage": 0.6082772405012368,
+        "probes": {
+          "top centre": 1,
+          "top right": 1,
+          "middle": 0,
+          "bottom centre": 1,
+          "bottom left": 1
+        }
+      },
+      "export": {
+        "size": [
+          812,
+          541
+        ],
+        "bytes": 1147436,
+        "layers": [
+          {
+            "id": "layer-mxbboan8-1",
+            "coverage": 0.6082772405012368,
+            "adjustment": {
+              "saturation": 38
+            }
+          }
+        ]
+      },
+      "delta": {
+        "size": [
+          812,
+          541
+        ],
+        "changedPixels": 277317,
+        "inside": {
+          "meanDelta": 7.257412782425316,
+          "maxDelta": 19,
+          "pixels": 269422
+        },
+        "outside": {
+          "meanDelta": 0.00037428140073762946,
+          "maxDelta": 0.6666666666666666,
+          "pixels": 158526
+        }
+      }
+    },
+    "hf043-3-skin": {
+      "created": {
+        "state": "ready",
+        "waitedMs": 3,
+        "totalMs": 12597
+      },
+      "solved": {
+        "state": "ready",
+        "stats": {
+          "preprocessMs": 79.2,
+          "inferenceMs": 2631,
+          "reduceMs": 498.5,
+          "inputSize": 512,
+          "gridWidth": 384,
+          "gridHeight": 576,
+          "modelId": "pp-mobileseg-base-ade20k"
+        },
+        "failure": "none",
+        "message": null
+      },
+      "structure": {
+        "layers": [
+          {
+            "id": "layer-mxbbklz1-1",
+            "name": "Semantic 1",
+            "adjustment": {},
+            "revision": 3,
+            "adjustmentRevision": 1,
+            "sources": [
+              {
+                "type": "semantic",
+                "classes": [
+                  "skin"
+                ],
+                "confidence": 0.5,
+                "softness": 0.5,
+                "perClass": [],
+                "mode": "add"
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxbbklz1-1",
+            "coverage": 0.23569126564143825,
+            "semanticPending": false,
+            "semanticFailed": false,
+            "semanticFailure": "none",
+            "semanticKey": "blob:http://127.0.0.1:5198/be0bcd72-3ef9-45fe-8635-b06cfd87240c::384x576::pp-mobileseg-base-ade20k",
+            "alphaKey": "{\"id\":\"layer-mxbbklz1-1\",\"revision\":3,\"inverted\":false,\"feather\":0,\"sources\":[{\"mode\":\"add\",\"type\":\"semantic\",\"classes\":[\"skin\"],\"confidence\":0.5,\"softness\":0.5,\"perClass\":[]}],\"grid\":[384,576],\"missing\":0}|semantic:blob:http://127.0.0.1:5198/be0bcd72-3ef9-45fe-8635-b06cfd87240c::384x576::pp-mobileseg-base-ade20k:ready"
+          }
+        ]
+      },
+      "alpha": {
+        "coverage": 0.23569126564143825,
+        "probes": {
+          "top centre": 0,
+          "top right": 0,
+          "middle": 1,
+          "bottom centre": 0,
+          "bottom left": 0
+        }
+      },
+      "export": {
+        "size": [
+          961,
+          1441
+        ],
+        "bytes": 2083242,
+        "layers": [
+          {
+            "id": "layer-mxbbklz1-1",
+            "coverage": 0.23569126564143825,
+            "adjustment": {
+              "exposure": 0.45
+            }
+          }
+        ]
+      },
+      "delta": {
+        "size": [
+          961,
+          1441
+        ],
+        "changedPixels": 371865,
+        "inside": {
+          "meanDelta": 37.902002284803544,
+          "maxDelta": 65,
+          "pixels": 318919
+        },
+        "outside": {
+          "meanDelta": 0.0024239059494197196,
+          "maxDelta": 3.6666666666666665,
+          "pixels": 1012278
+        }
+      }
+    },
+    "hf043-6-engine-timing": {
+      "buildMs": 1535,
+      "runs": [
+        {
+          "preprocessMs": 142.7,
+          "inferenceMs": 1638.3,
+          "reduceMs": 314.2,
+          "inputSize": 512,
+          "gridWidth": 576,
+          "gridHeight": 384,
+          "modelId": "pp-mobileseg-base-ade20k"
+        },
+        {
+          "preprocessMs": 17.2,
+          "inferenceMs": 611.4,
+          "reduceMs": 190.4,
+          "inputSize": 512,
+          "gridWidth": 576,
+          "gridHeight": 384,
+          "modelId": "pp-mobileseg-base-ade20k"
+        },
+        {
+          "preprocessMs": 20.7,
+          "inferenceMs": 449,
+          "reduceMs": 238.7,
+          "inputSize": 512,
+          "gridWidth": 576,
+          "gridHeight": 384,
+          "modelId": "pp-mobileseg-base-ade20k"
+        }
+      ],
+      "heapBefore": 72211007,
+      "heapAfter": 278776836,
+      "pixels": [
+        812,
+        541
+      ]
+    },
+    "hf043-4-upright-parity": {
+      "created": {
+        "state": "ready",
+        "waitedMs": 4138,
+        "totalMs": 5870
+      },
+      "geometry": {
+        "rotation": 0,
+        "crop": {
+          "x": 0.020013388425880078,
+          "y": 0.044621425233514256,
+          "width": 0.9518625958378543,
+          "height": 0.9518625958378543
+        }
+      },
+      "structure": {
+        "layers": [
+          {
+            "id": "layer-mxbblas1-1",
+            "name": "Semantic 1",
+            "adjustment": {
+              "exposure": 0.5
+            },
+            "revision": 1,
+            "adjustmentRevision": 2,
+            "sources": [
+              {
+                "type": "semantic",
+                "classes": [
+                  "sky"
+                ],
+                "confidence": 0.5,
+                "softness": 0.5,
+                "perClass": [],
+                "mode": "add"
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxbblas1-1",
+            "coverage": 0.1508384550704251,
+            "semanticPending": false,
+            "semanticFailed": false,
+            "semanticFailure": "none",
+            "semanticKey": "blob:http://127.0.0.1:5198/2a8dd465-2f4d-44cc-a728-299f5b570d5c::576x384::pp-mobileseg-base-ade20k",
+            "alphaKey": "{\"id\":\"layer-mxbblas1-1\",\"revision\":1,\"inverted\":false,\"feather\":0,\"sources\":[{\"mode\":\"add\",\"type\":\"semantic\",\"classes\":[\"sky\"],\"confidence\":0.5,\"softness\":0.5,\"perClass\":[]}],\"grid\":[576,384],\"missing\":0}|semantic:blob:http://127.0.0.1:5198/2a8dd465-2f4d-44cc-a728-299f5b570d5c::576x384::pp-mobileseg-base-ade20k:ready"
+          }
+        ]
+      },
+      "alpha": {
+        "coverage": 0.1508384550704251,
+        "probes": {
+          "top centre": 1,
+          "top right": 1,
+          "middle": 0,
+          "bottom centre": 0,
+          "bottom left": 0
+        }
+      },
+      "export": {
+        "size": [
+          773,
+          515
+        ],
+        "bytes": 937159
+      },
+      "delta": {
+        "size": [
+          773,
+          515
+        ],
+        "changedPixels": 60863,
+        "inside": {
+          "meanDelta": 32.00873182723215,
+          "maxDelta": 70,
+          "pixels": 59934
+        },
+        "outside": {
+          "meanDelta": 0.00020771266809889514,
+          "maxDelta": 2.3333333333333335,
+          "pixels": 337004
+        }
+      },
+      "parity": {
+        "size": [
+          773,
+          515
+        ],
+        "meanDelta": 1.8250308762148482,
+        "maxDelta": 66.33333333333333
+      }
+    },
+    "hf043-5-mobile": {
+      "created": {
+        "state": "ready",
+        "waitedMs": 4282,
+        "totalMs": 8171
+      },
+      "layout": {
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "chips": [
+          {
+            "id": "sky",
+            "x": 12,
+            "y": 497,
+            "width": 119,
+            "height": 44
+          },
+          {
+            "id": "vegetation",
+            "x": 135,
+            "y": 497,
+            "width": 119,
+            "height": 44
+          },
+          {
+            "id": "water",
+            "x": 259,
+            "y": 497,
+            "width": 119,
+            "height": 44
+          },
+          {
+            "id": "skin",
+            "x": 12,
+            "y": 545,
+            "width": 119,
+            "height": 44
+          },
+          {
+            "id": "building",
+            "x": 135,
+            "y": 545,
+            "width": 119,
+            "height": 44
+          },
+          {
+            "id": "foreground",
+            "x": 259,
+            "y": 545,
+            "width": 119,
+            "height": 44
+          }
+        ],
+        "minTouchHeight": 44,
+        "minTouchWidth": 119,
+        "panel": {
+          "x": 0,
+          "y": 334,
+          "width": 390,
+          "height": 510
+        },
+        "canvas": {
+          "x": 35,
+          "y": 68,
+          "width": 320,
+          "height": 213
+        },
+        "panelBelowPhoto": true,
+        "overlapArea": 0,
+        "horizontalOverflow": false
+      }
+    },
+    "hf043-2b-vegetation": {
+      "created": {
+        "state": "ready",
+        "waitedMs": 1054,
+        "totalMs": 10220
+      },
+      "solved": {
+        "state": "ready",
+        "stats": {
+          "preprocessMs": 102,
+          "inferenceMs": 2618.1,
+          "reduceMs": 528.3,
+          "inputSize": 512,
+          "gridWidth": 572,
+          "gridHeight": 384,
+          "modelId": "pp-mobileseg-base-ade20k"
+        },
+        "failure": "none",
+        "message": null
+      },
+      "classMeans": {
+        "sky": 0.161,
+        "vegetation": 0.498,
+        "water": 0,
+        "skin": 0.181,
+        "building": 0.031,
+        "foreground": 0.181
+      },
+      "structure": {
+        "layers": [
+          {
+            "id": "layer-mxbbopz1-1",
+            "name": "Semantic 1",
+            "adjustment": {},
+            "revision": 3,
+            "adjustmentRevision": 1,
+            "sources": [
+              {
+                "type": "semantic",
+                "classes": [
+                  "vegetation"
+                ],
+                "confidence": 0.5,
+                "softness": 0.5,
+                "perClass": [],
+                "mode": "add"
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxbbopz1-1",
+            "coverage": 0.5154487759681705,
+            "semanticPending": false,
+            "semanticFailed": false,
+            "semanticFailure": "none",
+            "semanticKey": "blob:http://127.0.0.1:5198/56a8492c-e0e2-4a23-8645-398670b2b8f5::572x384::pp-mobileseg-base-ade20k",
+            "alphaKey": "{\"id\":\"layer-mxbbopz1-1\",\"revision\":3,\"inverted\":false,\"feather\":0,\"sources\":[{\"mode\":\"add\",\"type\":\"semantic\",\"classes\":[\"vegetation\"],\"confidence\":0.5,\"softness\":0.5,\"perClass\":[]}],\"grid\":[572,384],\"missing\":0}|semantic:blob:http://127.0.0.1:5198/56a8492c-e0e2-4a23-8645-398670b2b8f5::572x384::pp-mobileseg-base-ade20k:ready"
+          }
+        ]
+      },
+      "alpha": {
+        "coverage": 0.5154487759681705,
+        "probes": {
+          "top centre": 1,
+          "top right": 0,
+          "middle": 0,
+          "bottom centre": 0,
+          "bottom left": 0
+        }
+      },
+      "export": {
+        "size": [
+          1264,
+          848
+        ],
+        "bytes": 2688737,
+        "layers": [
+          {
+            "id": "layer-mxbbopz1-1",
+            "coverage": 0.5154487759681705,
+            "adjustment": {
+              "saturation": 30
+            }
+          }
+        ]
+      },
+      "delta": {
+        "size": [
+          1264,
+          848
+        ],
+        "changedPixels": 525399,
+        "inside": {
+          "meanDelta": 4.474406607190795,
+          "maxDelta": 22.666666666666668,
+          "pixels": 549341
+        },
+        "outside": {
+          "meanDelta": 0.00048425556434163067,
+          "maxDelta": 0.6666666666666666,
+          "pixels": 489411
+        }
+      }
+    }
+  },
+  "errors": []
+}

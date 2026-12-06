@@ -4,12 +4,15 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import {installServiceWorkerUpdateHandover} from './pwa';
 import {startObjectSolveWorker} from './engine/local/objectSelectionClient';
+import {startSemanticSolveWorker} from './engine/local/semanticSolveClient';
 import './index.css';
 
 applyTheme(useUIStore.getState().theme);
 installServiceWorkerUpdateHandover();
 // WO-HF-04.2.1 (FIX-04) — object cuts run off the main thread from here on.
 startObjectSolveWorker();
+// WO-HF-04.3 — scene labelling runs off the main thread too (24 MB graph, WASM).
+startSemanticSolveWorker();
 
 // Another HD2Lab surface changed the shared theme: follow it here.
 window.addEventListener('storage',event=>{

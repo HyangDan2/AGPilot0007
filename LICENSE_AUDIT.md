@@ -77,3 +77,16 @@ No non-permissive or viral licenses are present in `package.json`.
 ## 5. Distribution Approval
 
 The technical architecture and color generation pipelines have been reviewed against commercial redistribution requirements. The 9 HD2Lab film profiles and the WebGL2 rendering engine are **APPROVED** for public release under permissive terms.
+
+---
+
+## 6. Model Asset Audit — Semantic Segmentation (WO-HF-04.3)
+
+| Asset | Remote | Revision / File | Declared License | Outcome |
+|---|---|---|---|---|
+| **PP-MobileSeg-Base ADE20K (ONNX)** | `https://huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx` | `pp-mobileseg-base.onnx` (24,139,151 B, SHA-256 `7ce5e6dd5ca4496bab5b995dc14b6c5218d48f75c0abbb5c90093473614c033f`) | Apache-2.0 (export card); upstream `PaddlePaddle/PaddleSeg` release/2.10 weights, Apache-2.0 | **APPROVED** — shipped in `public/models/`, verified by size + SHA-256 before the session is created; excluded from PWA precache |
+| SegFormer-B0/B2 ADE20K (ONNX) | `https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512` (export of `nvidia/segformer-b0-finetuned-ade-512-512`) | evaluated only, not committed | NVIDIA Source Code License for SegFormer — §3.3 limits the Work "only … for use non-commercially" | **REJECTED** — non-commercial restriction blocks product shipping |
+| ADE20K class-name table | `https://github.com/CSAILVision/sceneparsing` (`objectInfo150.txt`) | class indices only | BSD-3-Clause (devkit/annotations); dataset images are non-commercial and are **not** used | **APPROVED (reference)** — only numeric indices are reproduced in source |
+
+- Runtime for the model remains the already-audited `onnxruntime-web@1.31.1` (MIT) vendored under `public/ort/1.31.1/`.
+- The model performs inference locally in a module worker; no image or mask is transmitted. No OpenCV.js or GPL/LGPL component was added.

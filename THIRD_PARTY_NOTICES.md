@@ -678,6 +678,19 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
 * **Provenance**: extracted unmodified from the npm package `onnxruntime-web@1.31.1` (registry tarball; `license: MIT` in its package.json). The 1.31.1 WebGPU bundle resolves the `asyncify` wasm pair from its own directory, so those are the two wasm assets shipped; the jsep/plain pairs are not referenced by this build.
 * **Notice**: imported lazily inside the subject-matte module worker only when the Lens Blur panel prewarms or Auto is first used; never at boot, never from a CDN. `.mjs/.wasm` files are not in the PWA precache manifest.
 
+### 7. PP-MobileSeg-Base ADE20K ONNX (Semantic Segmentation) — model weights distributed with the app
+
+* **License**: Apache License 2.0
+* **Model**: `pp-mobileseg-base-ade20k` — PP-MobileSeg-Base trained on ADE20K (150 classes), 512×512 RGB input, fp32 ONNX export (opset 17)
+* **Pinned source**: https://huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx — `pp-mobileseg-base.onnx` (24,139,151 bytes, SHA-256 `7ce5e6dd5ca4496bab5b995dc14b6c5218d48f75c0abbb5c90093473614c033f`)
+* **Upstream**: https://github.com/PaddlePaddle/PaddleSeg (release/2.10, `configs/pp_mobileseg/pp_mobileseg_base_ade20k_512x512_80k.yml`); model card `license: apache-2.0`; weights `pp_mobileseg_base/model.pdparams` (24,052,927 bytes)
+* **License source**: PaddleSeg `LICENSE` (Apache-2.0) and the ONNX export card (Apache-2.0); an Apache-2.0 copy is reproduced below by reference: https://www.apache.org/licenses/LICENSE-2.0
+* **Distributed copy**: `public/models/pp-mobileseg-base-ade20k.onnx` is served same-origin (excluded from PWA precache; fetched only when the user first creates a Semantic mask, verified by size and SHA-256, then kept in Cache Storage)
+* **Runtime**: onnxruntime-web 1.31.1 (WASM EP), same vendored build as the subject matte; runs in the semantic module worker
+* **Class names**: ADE20K 150-class names follow `objectInfo150.txt` from CSAILVision/sceneparsing (BSD-3-Clause); only the class *indices* are used in `src/engine/local/semanticModel.ts`
+* **Privacy**: scene labelling runs entirely in a browser module worker; only the model weights are downloaded, never images
+* **Notice**: the semantic feature is opt-in per mask. No image, mask or label leaves the device.
+
 ### Not bundled: LibRaw-Wasm
 
 The Q03 PoC used LibRaw-Wasm only to produce local reference images for decoder comparison. It is not a product dependency and is not bundled: the wrapper is published as ISC, but it statically links LibRaw, which is dual-licensed LGPL-2.1 / CDDL-1.0 and would require additional relinking and source-offer review. The product RAW path uses FlashRaw only.

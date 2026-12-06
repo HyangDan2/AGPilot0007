@@ -31,6 +31,7 @@ import {
   Eye,
   Layers,
   Minus,
+  Mountain,
   Pipette,
   Plus,
   RotateCcw,
@@ -54,8 +55,11 @@ import type { CompiledMaskLayer } from '../../engine/local/maskLayerRaster';
 import {
   LUMINANCE_PRESETS,
   MASK_LAYER_ADJUSTMENT_KEYS,
+  MASK_SEMANTIC_CLASSES,
+  MASK_SEMANTIC_CLASS_LABELS,
   MAX_COLOR_SAMPLES,
   type LuminancePreset,
+  type MaskSemanticClass,
   type MaskSourceMode,
   type MaskSourceType,
 } from '../../engine/contracts/maskLayers';
@@ -79,6 +83,8 @@ const SOURCE_MENU: { type: MaskSourceType; label: string; icon: ReactNode }[] = 
   { type: 'color', label: 'Color range', icon: <Pipette className="h-3.5 w-3.5" /> },
   { type: 'luminance', label: 'Luminance range', icon: <Sun className="h-3.5 w-3.5" /> },
   { type: 'brush', label: 'Brush', icon: <Brush className="h-3.5 w-3.5" /> },
+  // HF-04.3 — the seventh generator: what is in the photo, not where you point.
+  { type: 'semantic', label: 'Semantic', icon: <Mountain className="h-3.5 w-3.5" /> },
 ];
 
 const SOURCE_TITLES: Record<MaskSourceType, string> = {
@@ -88,6 +94,7 @@ const SOURCE_TITLES: Record<MaskSourceType, string> = {
   color: 'Color range',
   luminance: 'Luminance range',
   brush: 'Brush',
+  semantic: 'Semantic',
 };
 
 /** What STATE B calls itself for a source: the tool name, not an engine noun. */
@@ -98,6 +105,7 @@ const REFINE_TITLES: Record<MaskSourceType, string> = {
   color: 'Colour range',
   luminance: 'Luminance band',
   brush: 'Paint',
+  semantic: 'Scene selection',
 };
 
 function MaskThumb({ layer, active }: { layer: CompiledMaskLayer | null; active: boolean }) {
@@ -274,6 +282,22 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
     }
     ui.addSource(type, mode);
     if (type === 'brush') ui.setBrushMode(mode === 'subtract' ? 'subtract' : 'add');
+  };
+
+  /**
+   * HF-04.3 — Foreground is the subject matte when one exists, so selecting it
+   * must start the matte rather than wait for a model that will never run.
+   * The scene analysis itself is started by the rasterizer (worker).
+   */
+  const toggleSemanticClass = async (id: MaskSemanticClass) => {
+    const currentlyOn = source?.type === 'semantic' && source.classes.includes(id);
+    if (id === 'foreground' && !currentlyOn) {
+      const result = await ensureSubjectMatte();
+      if (result === 'unavailable') {
+        ui.setNotice('Foreground needs the auto subject model; the scene labels still work without it.');
+      }
+    }
+    ui.toggleSemanticClass(id);
   };
 
   const holdOriginal = (pressed: boolean) => setCompareMode(pressed ? 'original' : 'none');
@@ -469,6 +493,9 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
   // ---------------------------------------------------------------------------
   const objectFailure = selectedCompiled?.objectFailed ?? false;
   const objectPending = selectedCompiled?.objectPending ?? false;
+  const semanticFailure = selectedCompiled?.semanticFailure ?? 'none';
+  const semanticFailed = selectedCompiled?.semanticFailed ?? false;
+  const semanticPending = selectedCompiled?.semanticPending ?? false;
 
   const sourceSwitcher = selected && selected.sources.length > 1 && (
     <div className="flex flex-wrap gap-1" role="group" aria-label="Mask sources">
@@ -581,6 +608,91 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
     </div>
   );
 
+  const semanticTools = source?.type === 'semantic' && (
+    <div className="space-y-1.5" data-testid="mask-semantic-controls">
+      <div className="grid grid-cols-3 gap-1" role="group" aria-label="Semantic categories">
+        {MASK_SEMANTIC_CLASSES.map((id) => {
+          const on = source.classes.includes(id);
+          return (
+            <button
+              key={id}
+              type="button"
+              data-testid={`mask-semantic-class-${id}`}
+              aria-pressed={on}
+              onClick={() => void toggleSemanticClass(id)}
+              className={`${compact ? touchButtonClass : buttonClass} flex items-center justify-center gap-1 ${
+                on ? activeButtonClass : ''
+              }`}
+            >
+              <span className={compact ? 'text-[10px]' : ''}>{MASK_SEMANTIC_CLASS_LABELS[id]}</span>
+              {on && <span aria-hidden="true">✓</span>}
+            </button>
+          );
+        })}
+      </div>
+      <Slider
+        label="Confidence"
+        testId="mask-semantic-confidence"
+        value={Math.round(source.confidence * 100)}
+        min={20}
+        max={95}
+        step={1}
+        onChange={(value) => ui.setSemanticParams({ confidence: value / 100 })}
+        compact={compact}
+      />
+      <Slider
+        label="Edge softness"
+        testId="mask-semantic-softness"
+        value={Math.round(source.softness * 100)}
+        min={0}
+        max={100}
+        step={1}
+        onChange={(value) => ui.setSemanticParams({ softness: value / 100 })}
+        compact={compact}
+      />
+      <p data-testid="mask-semantic-summary" className="text-[10px] leading-snug text-[color:var(--ui-text-slate400)]">
+        {source.classes.map((id) => MASK_SEMANTIC_CLASS_LABELS[id]).join(' + ')} — categories add up (Sky + Water
+        selects both). On-device scene model, nothing leaves the browser.
+      </p>
+      {semanticPending && (
+        <p
+          data-testid="mask-semantic-pending"
+          className="flex items-center gap-1 text-[10px] text-[color:var(--ui-text-slate400)]"
+        >
+          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-amber-400" />
+          Reading the scene in the background — the photo stays usable.
+        </p>
+      )}
+      {semanticFailed && (
+        <div
+          data-testid="mask-semantic-failure"
+          data-failure={semanticFailure}
+          className="space-y-1 rounded border border-red-400/40 bg-red-950/30 p-1.5"
+        >
+          <p className="text-[10px] leading-snug text-[color:var(--ui-text-red-200)]">
+            The scene could not be analysed
+            {semanticFailure === 'no-pixels'
+              ? ' — this photo cannot be read on this device.'
+              : semanticFailure === 'out-of-memory'
+                ? ' — the scene model ran out of memory on this device.'
+                : semanticFailure === 'model-unavailable'
+                  ? ' — the scene model could not be loaded.'
+                  : ' — the mask engine stopped unexpectedly.'}{' '}
+            Your categories and thresholds are kept.
+          </p>
+          <button
+            type="button"
+            data-testid="mask-semantic-retry"
+            onClick={() => ui.retrySemanticSolve()}
+            className={`${compact ? touchButtonClass : buttonClass} flex items-center justify-center gap-1`}
+          >
+            <RotateCcw className="h-3 w-3" /> Retry
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
   const refineBody = selected && source ? (
     <div className="space-y-2" data-testid="mask-stage-refine" data-source={source.type}>
       <div className={rowClass}>
@@ -592,6 +704,7 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
       {previewRow}
       {sourceSwitcher}
       {source.type === 'object' && objectTools}
+      {source.type === 'semantic' && semanticTools}
       {source.type === 'brush' && (
         <div className="space-y-1.5">
           <div className="flex gap-1">
@@ -847,11 +960,40 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
                 compact={compact}
               />
             )}
+            {source.type === 'semantic' && (
+              <div className="space-y-1.5" data-testid="mask-semantic-overrides">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[color:var(--ui-text-slate400)]">
+                  Per-category confidence
+                </p>
+                {source.classes.map((id) => {
+                  const override = source.perClass.find((entry) => entry.id === id);
+                  return (
+                    <div key={id} data-testid={`mask-semantic-override-${id}`}>
+                      <Slider
+                        label={MASK_SEMANTIC_CLASS_LABELS[id]}
+                        testId={`mask-semantic-confidence-${id}`}
+                        value={Math.round((override?.confidence ?? source.confidence) * 100)}
+                        min={20}
+                        max={95}
+                        step={1}
+                        onChange={(value) => ui.setSemanticClassSetting(id, { confidence: value / 100 })}
+                        onReset={override ? () => ui.resetSemanticClassSetting(id) : undefined}
+                        compact={compact}
+                      />
+                    </div>
+                  );
+                })}
+                <p className="text-[10px] leading-snug text-[color:var(--ui-text-slate400)]">
+                  Tap a value to fall back to the source-wide confidence. Edge softness stays one control for the
+                  whole selection.
+                </p>
+              </div>
+            )}
             {/* Adding a second source is a refinement, so it belongs here and
                 only here — the create menu in STATE A is the single way to make
                 a new mask (FIX-03: no duplicate creation menu). */}
             <div className="flex flex-wrap gap-1">
-              {(['subject', 'object', 'color', 'luminance', 'brush'] as MaskSourceType[]).map((type) => (
+              {(['subject', 'object', 'semantic', 'color', 'luminance', 'brush'] as MaskSourceType[]).map((type) => (
                 <button
                   key={`add-${type}`}
                   type="button"

@@ -31,6 +31,7 @@ import {
   type MaskGrid,
 } from './maskLayerRaster';
 import { objectSolveRevision } from './objectSelectionAsync';
+import { semanticSolveRevision } from './semanticSolveAsync';
 import { GRABCUT_MAX_NODES, GRABCUT_MAX_NODES_MOBILE } from './objectSelection';
 import { isMobileDevice } from '../platform/deviceProfile';
 import { recordRuntimeCacheHit } from './maskStageMetrics';
@@ -158,6 +159,8 @@ export function compileMaskLayersForPhoto(input: MaskLayerRuntimeInput): MaskLay
     // FIX-04: an object answer changes the compiled alpha without changing any
     // layer revision, so the solve revision is part of the cache identity.
     objectRevision: objectSolveRevision(),
+    // HF-04.3: the scene labels land the same way (worker answer, no revision).
+    semanticRevision: semanticSolveRevision(),
   });
   if (cache && cache.key === key) {
     recordRuntimeCacheHit();
