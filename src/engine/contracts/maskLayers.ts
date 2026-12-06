@@ -1,12 +1,14 @@
 /**
  * WO-HF-04 · WO-02 — Unified Mask Engine contract (Phase 1).
+ * WO-HF-04.2 — Object Selection source added (rect + GrabCut + +/- hints).
  *
  * One contract describes every local mask the product can create. A *layer* is
  * what the user sees in the Mask Layer Manager and owns its own adjustment
  * parameters; its coverage is folded from one or more *sources* (Select Subject,
- * Select Background, Color Range, Luminance Range, Brush), each with an
- * Add/Subtract/Intersect mode. That is the whole vocabulary the work order asks
- * for: Add, Subtract, Intersect, Invert, Feather, Duplicate, Rename, Delete.
+ * Select Background, Object Selection, Color Range, Luminance Range, Brush),
+ * each with an Add/Subtract/Intersect mode. That is the whole vocabulary the
+ * work order asks for: Add, Subtract, Intersect, Invert, Feather, Duplicate,
+ * Rename, Delete.
  *
  * Coordinates
  * -----------
@@ -37,6 +39,12 @@ export const MAX_SOURCES_PER_LAYER = 8;
 export const MAX_LAYER_STROKES = 64;
 export const MAX_LAYER_STROKE_POINTS = 512;
 export const MAX_COLOR_SAMPLES = 8;
+/** + or − refinement strokes one Object source may carry, per hint class. */
+export const MAX_OBJECT_HINT_STROKES = 24;
+/** GrabCut refinement passes an Object source may ask for. */
+export const MAX_OBJECT_ITERATIONS = 5;
+/** GMM components per class in the GrabCut model. */
+export const OBJECT_GMM_COMPONENTS = 5;
 
 export const MASK_LAYER_LIMITS = {
   layers: MAX_MASK_LAYERS,
@@ -44,10 +52,19 @@ export const MASK_LAYER_LIMITS = {
   strokes: MAX_LAYER_STROKES,
   points: MAX_LAYER_STROKE_POINTS,
   samples: MAX_COLOR_SAMPLES,
+  objectHints: MAX_OBJECT_HINT_STROKES,
 } as const;
 
-/** The five Phase-1 generators. GrabCut / semantic segmentation stay out. */
-export type MaskSourceType = 'subject' | 'background' | 'color' | 'luminance' | 'brush';
+/**
+ * The six Phase-1/HF-04.2 generators. Semantic segmentation (HF-04.3) stays out.
+ *
+ * `object` is the rectangle-driven GrabCut selection: the user drags a box and
+ * the engine splits foreground from background inside it, then the user paints
+ * +/− hints on the boundary. It is a source like any other, so it folds into a
+ * layer with the same Add/Subtract/Intersect modes and the same and revision
+ * rules.
+ */
+export type MaskSourceType = 'subject' | 'background' | 'object' | 'color' | 'luminance' | 'brush';
 export type MaskSourceMode = 'add' | 'subtract' | 'intersect';
 export type MaskColorSpace = 'hsv' | 'lab';
 
@@ -69,6 +86,14 @@ export interface MaskBrushStroke {
   size: number;
   feather: number;
   flow: number;
+}
+
+/** Bounding box in source NIS; `width`/`height` are positive by construction. */
+export interface MaskObjectRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 interface MaskSourceBase {
@@ -106,9 +131,37 @@ export interface MaskBrushSource extends MaskSourceBase {
   strokes: MaskBrushStroke[];
 }
 
+/**
+ * Object Selection — rectangle + GrabCut, refined with ± strokes.
+ *
+ * Everything here is stored in source NIS, so the selection follows Guided
+ * Upright, crop, zoom and pan exactly like a brush stroke does. The rasterizer
+ * re-solves the cut from the original photo pixels on every alpha revision; no
+ * solved alpha is ever serialized, which keeps recipes small and lets a recipe
+ * be replayed at any grid size.
+ */
+export interface MaskObjectSource extends MaskSourceBase {
+  type: 'object';
+  /** Only GrabCut today; named so a future engine cannot be misread as one. */
+  algorithm: 'grabcut';
+  /** The box the user dragged. A zero-area rect means "not drawn yet". */
+  rect: MaskObjectRect;
+  /** GMM components per class (1..8). */
+  components: number;
+  /** GrabCut refinement passes (1..MAX_OBJECT_ITERATIONS). */
+  iterations: number;
+  /** 0..1 — how strongly the cut follows colour edges (γ of the smoothness term). */
+  edgeSensitivity: number;
+  /** Sure-foreground hints: keep this inside the object. */
+  foregroundStrokes: MaskBrushStroke[];
+  /** Sure-background hints: take this out of the object. */
+  backgroundStrokes: MaskBrushStroke[];
+}
+
 export type MaskLayerSource =
   | MaskSubjectSource
   | MaskBackgroundSource
+  | MaskObjectSource
   | MaskColorSource
   | MaskLuminanceSource
   | MaskBrushSource;
@@ -217,6 +270,24 @@ function normalizeSample(value: unknown): MaskLayerColorSample | null {
   return { r: unit(value.r, 0), g: unit(value.g, 0), b: unit(value.b, 0) };
 }
 
+/** Rect stays inside the frame; a drag from any corner ends up as x/y + w/h. */
+function normalizeObjectRect(value: unknown): MaskObjectRect {
+  if (!isObject(value)) return { x: 0, y: 0, width: 0, height: 0 };
+  const x = unit(value.x, 0);
+  const y = unit(value.y, 0);
+  const width = Math.min(unit(value.width, 0), 1 - x);
+  const height = Math.min(unit(value.height, 0), 1 - y);
+  return { x, y, width, height };
+}
+
+function normalizeStrokeList(value: unknown): MaskBrushStroke[] {
+  const raw = Array.isArray(value) ? value : [];
+  return raw
+    .slice(0, MAX_OBJECT_HINT_STROKES)
+    .map(normalizeStroke)
+    .filter((stroke): stroke is MaskBrushStroke => stroke !== null);
+}
+
 function normalizeMode(value: unknown): MaskSourceMode {
   return value === 'subtract' || value === 'intersect' ? value : 'add';
 }
@@ -266,6 +337,18 @@ function normalizeSource(value: unknown): MaskLayerSource | null {
           .filter((stroke): stroke is MaskBrushStroke => stroke !== null) ?? [];
       return { mode, type: 'brush', strokes };
     }
+    case 'object':
+      return {
+        mode,
+        type: 'object',
+        algorithm: 'grabcut',
+        rect: normalizeObjectRect(value.rect),
+        components: Math.round(clamp(finite(value.components, OBJECT_GMM_COMPONENTS), 1, 8)),
+        iterations: Math.round(clamp(finite(value.iterations, 3), 1, MAX_OBJECT_ITERATIONS)),
+        edgeSensitivity: unit(value.edgeSensitivity, 0.55),
+        foregroundStrokes: normalizeStrokeList(value.foregroundStrokes),
+        backgroundStrokes: normalizeStrokeList(value.backgroundStrokes),
+      };
     default:
       return null;
   }
@@ -391,6 +474,73 @@ function validateSource(value: unknown): void {
       }
       return;
     }
+    case 'object': {
+      if (value.algorithm !== undefined && value.algorithm !== 'grabcut') {
+        throw new Error('Invalid mask object algorithm');
+      }
+      const rect = value.rect;
+      if (!isObject(rect)) throw new Error('Invalid mask object rect');
+      for (const key of ['x', 'y', 'width', 'height'] as const) {
+        if (!finiteUnit(rect[key])) throw new Error('Invalid mask object rect');
+      }
+      if ((rect.x as number) + (rect.width as number) > 1 + 1e-6) {
+        throw new Error('Invalid mask object rect');
+      }
+      if ((rect.y as number) + (rect.height as number) > 1 + 1e-6) {
+        throw new Error('Invalid mask object rect');
+      }
+      if (
+        value.components !== undefined &&
+        (typeof value.components !== 'number' ||
+          !Number.isInteger(value.components) ||
+          value.components < 1 ||
+          value.components > 8)
+      ) {
+        throw new Error('Invalid mask object components');
+      }
+      if (
+        value.iterations !== undefined &&
+        (typeof value.iterations !== 'number' ||
+          !Number.isInteger(value.iterations) ||
+          value.iterations < 1 ||
+          value.iterations > MAX_OBJECT_ITERATIONS)
+      ) {
+        throw new Error('Invalid mask object iterations');
+      }
+      if (!finiteUnit(value.edgeSensitivity)) throw new Error('Invalid mask object edge sensitivity');
+      for (const key of ['foregroundStrokes', 'backgroundStrokes'] as const) {
+        const strokes = value[key];
+        if (!Array.isArray(strokes) || strokes.length > MAX_OBJECT_HINT_STROKES) {
+          throw new Error('Invalid mask object hints');
+        }
+        for (const stroke of strokes) {
+          if (!isObject(stroke)) throw new Error('Invalid mask object hint stroke');
+          if (
+            !Array.isArray(stroke.points) ||
+            stroke.points.length === 0 ||
+            stroke.points.length > MAX_LAYER_STROKE_POINTS
+          ) {
+            throw new Error('Invalid mask object hint stroke');
+          }
+          for (const point of stroke.points) {
+            if (!isObject(point) || !finiteUnit(point.x) || !finiteUnit(point.y)) {
+              throw new Error('Invalid mask object hint point');
+            }
+          }
+          if (
+            typeof stroke.size !== 'number' ||
+            !Number.isFinite(stroke.size) ||
+            stroke.size <= 0 ||
+            stroke.size > 1 ||
+            !finiteUnit(stroke.feather) ||
+            !finiteUnit(stroke.flow)
+          ) {
+            throw new Error('Invalid mask object hint stroke');
+          }
+        }
+      }
+      return;
+    }
     default:
       throw new Error('Invalid mask source type');
   }
@@ -488,6 +638,8 @@ export function maskLayerSourceLabel(source: MaskLayerSource): string {
       return 'Subject';
     case 'background':
       return 'Background';
+    case 'object':
+      return 'Object';
     case 'color':
       return 'Color range';
     case 'luminance':

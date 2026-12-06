@@ -12,18 +12,25 @@ import {
   ChevronDown,
   CircleDot,
   Copy,
+  Eraser,
   Eye,
   Layers,
+  Minus,
   Pipette,
   Plus,
   RotateCcw,
+  Scan,
   Sun,
   Trash2,
   Undo2,
   X,
 } from 'lucide-react';
 import { useEditorStore } from '../../stores/editorStore';
-import { useMaskLayerUiStore, maskLayerSourceSummary, type MaskPreviewMode } from '../../stores/maskLayerStore';
+import {
+  maskLayerSourceSummary,
+  useMaskLayerUiStore,
+  type MaskPreviewMode,
+} from '../../stores/maskLayerStore';
 import { useMaskUiStore } from '../../stores/maskUiStore';
 import { ensureSubjectMatte, invalidateSubjectMatteRequests } from '../../engine/optical/autoSubjectMatte';
 import { compileMaskLayersForPhoto } from '../../engine/local/maskLayerRuntime';
@@ -52,6 +59,7 @@ const sliderClass = 'w-full accent-amber-500 cursor-pointer';
 const SOURCE_MENU: { type: MaskSourceType; label: string; icon: ReactNode }[] = [
   { type: 'subject', label: 'Select subject', icon: <CircleDot className="h-3.5 w-3.5" /> },
   { type: 'background', label: 'Select background', icon: <Layers className="h-3.5 w-3.5" /> },
+  { type: 'object', label: 'Object selection', icon: <Scan className="h-3.5 w-3.5" /> },
   { type: 'color', label: 'Color range', icon: <Pipette className="h-3.5 w-3.5" /> },
   { type: 'luminance', label: 'Luminance range', icon: <Sun className="h-3.5 w-3.5" /> },
   { type: 'brush', label: 'Brush', icon: <Brush className="h-3.5 w-3.5" /> },
@@ -376,7 +384,7 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
   }
 
   const createRow = (
-    <div className={`grid gap-1 ${compact ? 'grid-cols-5' : 'grid-cols-2'}`}>
+    <div className={`grid gap-1 ${compact ? 'grid-cols-3' : 'grid-cols-2'}`}>
       {SOURCE_MENU.map((entry) => (
         <button
           key={entry.type}
@@ -537,6 +545,24 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
                   Clear
                 </button>
               </div>
+              <Slider
+                label="Brush size"
+                testId="mask-brush-size"
+                value={Math.round(ui.brushSize * 100)}
+                min={1}
+                max={40}
+                step={1}
+                onChange={(value) => ui.setBrush({ size: value / 100 })}
+              />
+              <Slider
+                label="Brush feather"
+                testId="mask-brush-feather"
+                value={Math.round(ui.brushFeather * 100)}
+                min={0}
+                max={100}
+                step={1}
+                onChange={(value) => ui.setBrush({ feather: value / 100 })}
+              />
               <p className="text-[10px] text-[color:var(--ui-text-slate400)]">
                 {source.strokes.length} stroke{source.strokes.length === 1 ? '' : 's'} · paint on the photo
               </p>
@@ -554,10 +580,106 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
                 : 'Uses the auto subject matte already in memory — no second inference.'}
             </p>
           )}
+          {source.type === 'object' && (
+            <div className="space-y-1.5" data-testid="mask-object-controls">
+              <div className={`grid gap-1 ${compact ? 'grid-cols-4' : 'grid-cols-2'}`}>
+                {(
+                  [
+                    ['object-rect', 'Rect', <Scan key="r" className="h-3 w-3" />],
+                    ['object-foreground', 'Foreground +', <Plus key="f" className="h-3 w-3" />],
+                    ['object-background', 'Background −', <Minus key="b" className="h-3 w-3" />],
+                    ['brush', 'Brush', <Brush key="p" className="h-3 w-3" />],
+                  ] as const
+                ).map(([tool, label, icon]) => (
+                  <button
+                    key={tool}
+                    type="button"
+                    data-testid={`mask-object-tool-${tool}`}
+                    aria-pressed={ui.photoTool === tool}
+                    onClick={() => ui.setPhotoTool(tool)}
+                    className={`${compact ? touchButtonClass : buttonClass} flex items-center justify-center gap-1 ${
+                      ui.photoTool === tool ? activeButtonClass : ''
+                    }`}
+                  >
+                    {icon}
+                    <span className={compact ? 'text-[9px]' : ''}>{label}</span>
+                  </button>
+                ))}
+              </div>
+              <p
+                data-testid="mask-object-rect-state"
+                className="text-[10px] text-[color:var(--ui-text-slate400)]"
+              >
+                {source.rect.width > 0 && source.rect.height > 0
+                  ? `Box ${Math.round(source.rect.width * 100)}% × ${Math.round(source.rect.height * 100)}% at ${Math.round(
+                      source.rect.x * 100,
+                    )}%, ${Math.round(source.rect.y * 100)}% — drag again to redraw, or use a corner handle.`
+                  : 'Drag a rectangle around the object on the photo to start.'}
+              </p>
+              <Slider
+                label="Edge sensitivity"
+                testId="mask-object-edge"
+                value={Math.round(source.edgeSensitivity * 100)}
+                min={0}
+                max={100}
+                step={1}
+                onChange={(value) => ui.setObjectParams({ edgeSensitivity: value / 100 })}
+              />
+              <Slider
+                label="Hint brush size"
+                testId="mask-object-hint-size"
+                value={Math.round(ui.brushSize * 100)}
+                min={1}
+                max={40}
+                step={1}
+                onChange={(value) => ui.setBrush({ size: value / 100 })}
+              />
+              <Slider
+                label="Refine passes"
+                testId="mask-object-iterations"
+                value={source.iterations}
+                min={1}
+                max={5}
+                step={1}
+                onChange={(value) => ui.setObjectParams({ iterations: value })}
+              />
+              <div className="flex flex-wrap items-center gap-1">
+                <span
+                  data-testid="mask-object-hint-count"
+                  className="text-[10px] text-[color:var(--ui-text-slate400)]"
+                >
+                  {source.foregroundStrokes.length} + · {source.backgroundStrokes.length} − hints
+                </span>
+                <button
+                  type="button"
+                  data-testid="mask-object-hint-undo"
+                  onClick={() => ui.undoObjectHint()}
+                  className={buttonClass}
+                  title="Undo the last hint"
+                >
+                  <Undo2 className="mr-0.5 inline h-3 w-3" />
+                  Hint
+                </button>
+                <button
+                  type="button"
+                  data-testid="mask-object-hint-clear"
+                  onClick={() => ui.clearObjectHints()}
+                  className={buttonClass}
+                >
+                  <Eraser className="mr-0.5 inline h-3 w-3" />
+                  Hints
+                </button>
+              </div>
+              <p className="text-[10px] leading-snug text-[color:var(--ui-text-slate400)]">
+                The cut reads the photo's own edges inside the box; paint + / − to pull a missed part in or
+                push a stray part out.
+              </p>
+            </div>
+          )}
         </div>
       ))}
       <div className="flex flex-wrap gap-1">
-        {(['subject', 'color', 'luminance', 'brush'] as MaskSourceType[]).map((type) => (
+        {(['subject', 'object', 'color', 'luminance', 'brush'] as MaskSourceType[]).map((type) => (
           <button
             key={`add-${type}`}
             type="button"
@@ -722,19 +844,22 @@ export function MaskLayerPanel({ variant = 'full' }: { variant?: 'full' | 'compa
             <Layers className="h-3.5 w-3.5 text-[color:var(--ui-text-amber-400)]" />
             Masks
           </span>
-          <span className="min-w-0 flex-1 truncate text-[10px] text-[color:var(--ui-text-slate400)]">
-            {selected ? selected.name : 'Pick a tool to start'}
-          </span>
+          {/* The theme FAB is fixed to the bottom-right corner of the viewport,
+              so the toggle sits on the left of the bar where a thumb still
+              reaches it and the FAB cannot cover it. */}
           <button
             type="button"
             data-testid="mask-layer-details-toggle"
             aria-expanded={detailsOpen}
             onClick={() => setDetailsOpen(!detailsOpen)}
-            className="flex min-h-[44px] items-center justify-center rounded-lg border border-[color:var(--ui-border-2b3548)] px-2 text-[10px] font-semibold"
+            className="flex min-h-[44px] shrink-0 items-center justify-center rounded-lg border border-[color:var(--ui-border-2b3548)] px-2 text-[10px] font-semibold"
           >
             Details
             <ChevronDown className={`ml-1 h-3.5 w-3.5 transition-transform ${detailsOpen ? 'rotate-180' : ''}`} />
           </button>
+          <span className="min-w-0 flex-1 truncate text-right text-[10px] text-[color:var(--ui-text-slate400)]">
+            {selected ? selected.name : 'Pick a tool to start'}
+          </span>
         </div>
         {createRow}
         {actionRow}

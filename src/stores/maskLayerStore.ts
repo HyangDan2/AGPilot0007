@@ -17,6 +17,7 @@ import {
   MAX_LAYER_STROKE_POINTS,
   MAX_LAYER_STROKES,
   MAX_MASK_LAYERS,
+  MAX_OBJECT_HINT_STROKES,
   MAX_SOURCES_PER_LAYER,
   emptyMaskLayerState,
   maskLayerSourceLabel,
@@ -27,6 +28,8 @@ import {
   type MaskLayerAdjustmentKey,
   type MaskLayerColorSample,
   type MaskLayerSource,
+  type MaskObjectRect,
+  type MaskObjectSource,
   type MaskPoint,
   type MaskSourceMode,
   type MaskSourceType,
@@ -34,9 +37,20 @@ import {
 import { useEditorStore } from './editorStore';
 import { ensureSubjectMatteForRestoredLayers, invalidateSubjectMatteRequests } from '../engine/optical/autoSubjectMatte';
 import { resetMaskLayerRuntimeCache } from '../engine/local/maskLayerRuntime';
+import {
+  OBJECT_DEFAULT_COMPONENTS,
+  OBJECT_DEFAULT_EDGE_SENSITIVITY,
+  OBJECT_DEFAULT_ITERATIONS,
+} from '../engine/local/objectSelection';
 
 export type MaskPreviewMode = 'off' | 'overlay' | 'alpha';
 export type MaskBrushMode = 'add' | 'subtract';
+/**
+ * What a pointer drag on the photo does right now. The brush was implicit in
+ * Phase 1 (any drag painted); Object Selection needs the photo for the box too,
+ * so the active tool is explicit from HF-04.2 on and `brush` stays the default.
+ */
+export type MaskPhotoTool = 'brush' | 'object-rect' | 'object-foreground' | 'object-background';
 
 let counter = 0;
 const nextId = (prefix: string): string => {
@@ -46,12 +60,55 @@ const nextId = (prefix: string): string => {
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
 
+/** Index of the Object source on a layer, or −1 (a layer holds at most one). */
+export function objectSourceIndex(layer: MaskLayer): number {
+  return layer.sources.findIndex((source) => source.type === 'object');
+}
+
+/** The Object source of a layer, or null. */
+export function objectSourceOf(layer: MaskLayer | null | undefined): MaskObjectSource | null {
+  if (!layer) return null;
+  const found = layer.sources.find((source) => source.type === 'object');
+  return found && found.type === 'object' ? found : null;
+}
+
+/**
+ * True when two hint strokes paint over the same place. Used so a + hint the
+ * user repainted as − (or the other way round) does not keep both meanings at
+ * the same cell.
+ */
+function strokesOverlap(a: MaskBrushStroke, b: MaskBrushStroke): boolean {
+  const threshold = (a.size + b.size) * 0.5;
+  const limit = threshold * threshold;
+  for (const first of a.points) {
+    for (const second of b.points) {
+      const dx = first.x - second.x;
+      const dy = first.y - second.y;
+      if (dx * dx + dy * dy <= limit) return true;
+    }
+  }
+  return false;
+}
+
 function defaultSource(type: MaskSourceType, mode: MaskSourceMode = 'add'): MaskLayerSource | null {
   switch (type) {
     case 'subject':
       return { type: 'subject', mode };
     case 'background':
       return { type: 'background', mode };
+    case 'object':
+      // An empty box: nothing is selected until the user drags one.
+      return {
+        type: 'object',
+        mode,
+        algorithm: 'grabcut',
+        rect: { x: 0, y: 0, width: 0, height: 0 },
+        components: OBJECT_DEFAULT_COMPONENTS,
+        iterations: OBJECT_DEFAULT_ITERATIONS,
+        edgeSensitivity: OBJECT_DEFAULT_EDGE_SENSITIVITY,
+        foregroundStrokes: [],
+        backgroundStrokes: [],
+      };
     case 'color':
       return { type: 'color', mode, samples: [], space: 'hsv', tolerance: 0.22, softness: 0.6 };
     case 'luminance':
@@ -80,6 +137,8 @@ export interface MaskLayerUiState {
   brushFeather: number;
   brushFlow: number;
   eyedropper: boolean;
+  /** What a pointer drag on the photo does (`brush` unless an Object tool is armed). */
+  photoTool: MaskPhotoTool;
   /** Mobile details sheet. Folds itself while the photo is being touched. */
   detailsOpen: boolean;
   setDetailsOpen: (open: boolean) => void;
@@ -92,6 +151,7 @@ export interface MaskLayerUiState {
   setBrushMode: (mode: MaskBrushMode) => void;
   setBrush: (patch: { size?: number; feather?: number; flow?: number }) => void;
   setEyedropper: (on: boolean) => void;
+  setPhotoTool: (tool: MaskPhotoTool) => void;
   setNotice: (notice: string | null) => void;
   createLayer: (type: MaskSourceType, photoKey: string | null) => void;
   addSource: (type: MaskSourceType, mode?: MaskSourceMode) => void;
@@ -106,6 +166,18 @@ export interface MaskLayerUiState {
   endBrushStroke: () => void;
   clearStrokes: () => void;
   undoStroke: () => void;
+  /** Object Selection — the rectangle the user dragged, in source NIS. */
+  setObjectRect: (rect: MaskObjectRect) => void;
+  /** Object Selection — one finished ± hint stroke (committed once, solved once). */
+  addObjectHintStroke: (which: 'foreground' | 'background', stroke: MaskBrushStroke) => void;
+  /** Pops the last hint of the armed class (or the last foreground hint). */
+  undoObjectHint: (which?: 'foreground' | 'background') => void;
+  clearObjectHints: () => void;
+  setObjectParams: (patch: {
+    edgeSensitivity?: number;
+    iterations?: number;
+    components?: number;
+  }) => void;
   setAdjustment: (key: MaskLayerAdjustmentKey, value: number | null) => void;
   setFeather: (value: number) => void;
   setOpacity: (value: number) => void;
@@ -118,11 +190,20 @@ export interface MaskLayerUiState {
   selectPhoto: (photoKey: string | null) => void;
 }
 
+const SOURCE_NAMES: Record<MaskSourceType, string> = {
+  subject: 'Subject',
+  background: 'Background',
+  object: 'Object',
+  color: 'Color range',
+  luminance: 'Luminance',
+  brush: 'Brush',
+};
+
 const emptyLayer = (type: MaskSourceType, photoKey: string | null, index: number): MaskLayer => {
   const source = defaultSource(type);
   return {
     id: nextId('layer'),
-    name: `${type === 'subject' ? 'Subject' : type === 'background' ? 'Background' : type === 'color' ? 'Color range' : type === 'luminance' ? 'Luminance' : 'Brush'} ${index + 1}`,
+    name: `${SOURCE_NAMES[type]} ${index + 1}`,
     sourceImageId: photoKey ?? '',
     sources: source ? [source] : [],
     enabled: true,
@@ -186,7 +267,6 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
     const index = layer.sources.findIndex((source) => source.type === 'brush' && source.mode === mode);
     return index;
   };
-
   return {
     editing: false,
     selectedLayerId: null,
@@ -196,6 +276,7 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
     brushFeather: 0.5,
     brushFlow: 1,
     eyedropper: false,
+    photoTool: 'brush',
     detailsOpen: false,
     notice: null,
 
@@ -223,9 +304,20 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
         previewMode: layers.length > 0 ? 'overlay' : 'off',
         detailsOpen: false,
         notice: null,
+        // A new session always starts on the brush: the previous session's
+        // Object tool must not follow the pointer into a different layer.
+        photoTool: 'brush',
       });
     },
-    closeEditor: () => set({ editing: false, eyedropper: false, previewMode: 'off', detailsOpen: false, notice: null }),
+    closeEditor: () =>
+      set({
+        editing: false,
+        eyedropper: false,
+        previewMode: 'off',
+        detailsOpen: false,
+        notice: null,
+        photoTool: 'brush',
+      }),
     selectLayer: (id) =>
       set((store) => ({
         selectedLayerId: id,
@@ -240,6 +332,7 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
         brushFlow: patch.flow === undefined ? store.brushFlow : clamp01(patch.flow),
       })),
     setEyedropper: (on) => set({ eyedropper: on }),
+    setPhotoTool: (tool) => set({ photoTool: tool, eyedropper: false }),
     setNotice: (notice) => set({ notice }),
 
     createLayer: (type, photoKey) => {
@@ -253,7 +346,13 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       set({
         selectedLayerId: layer.id,
         previewMode: 'overlay',
-        notice: type === 'brush' ? 'Paint on the photo to add to this mask.' : null,
+        photoTool: type === 'object' ? 'object-rect' : 'brush',
+        notice:
+          type === 'brush'
+            ? 'Paint on the photo to add to this mask.'
+            : type === 'object'
+              ? 'Drag a rectangle around the object on the photo.'
+              : null,
       });
     },
 
@@ -269,12 +368,20 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       patchSelected((current) => ({ ...current, sources: [...current.sources, source] }));
       set({
         previewMode: get().previewMode === 'off' ? 'overlay' : get().previewMode,
+        photoTool:
+          type === 'object'
+            ? 'object-rect'
+            : type === 'brush'
+              ? 'brush'
+              : get().photoTool,
         notice:
           type === 'color'
             ? 'Arm Pick colours, then tap the photo to sample.'
             : type === 'brush'
               ? `Paint with ${mode === 'subtract' ? 'Remove' : 'Add'} to refine this mask.`
-              : null,
+              : type === 'object'
+                ? 'Drag a rectangle around the object on the photo.'
+                : null,
       });
     },
 
@@ -440,6 +547,86 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       });
     },
 
+    // -----------------------------------------------------------------------
+    // Object Selection (HF-04.2)
+    // -----------------------------------------------------------------------
+
+    setObjectRect: (rect) => {
+      const layer = selected();
+      const index = layer ? objectSourceIndex(layer) : -1;
+      if (!layer || index < 0) return;
+      patchSource(index, (source) =>
+        source.type === 'object' ? { ...source, rect: { ...rect } } : source,
+      );
+      set({ notice: null });
+    },
+
+    addObjectHintStroke: (which, stroke) => {
+      const layer = selected();
+      const index = layer ? objectSourceIndex(layer) : -1;
+      if (!layer || index < 0) return;
+      const key = which === 'foreground' ? 'foregroundStrokes' : 'backgroundStrokes';
+      const opposite = which === 'foreground' ? 'backgroundStrokes' : 'foregroundStrokes';
+      patchSource(index, (source) => {
+        if (source.type !== 'object') return source;
+        // A hint the user just repainted the other way round replaces the one it
+        // covers: keeping both would pin the cell to the older meaning.
+        const kept = source[opposite].filter((existing) => !strokesOverlap(existing, stroke));
+        const list = [...source[key], stroke].slice(-MAX_OBJECT_HINT_STROKES);
+        return {
+          ...source,
+          [key]: list,
+          [opposite]: kept,
+        };
+      });
+      set({ notice: null });
+    },
+
+    undoObjectHint: (which) => {
+      const layer = selected();
+      const index = layer ? objectSourceIndex(layer) : -1;
+      if (!layer || index < 0) return;
+      const tool = get().photoTool;
+      const target =
+        which ?? (tool === 'object-background' ? 'background' : 'foreground');
+      const key = target === 'foreground' ? 'foregroundStrokes' : 'backgroundStrokes';
+      patchSource(index, (source) =>
+        source.type === 'object' ? { ...source, [key]: source[key].slice(0, -1) } : source,
+      );
+    },
+
+    clearObjectHints: () => {
+      const layer = selected();
+      const index = layer ? objectSourceIndex(layer) : -1;
+      if (!layer || index < 0) return;
+      patchSource(index, (source) =>
+        source.type === 'object'
+          ? { ...source, foregroundStrokes: [], backgroundStrokes: [] }
+          : source,
+      );
+    },
+
+    setObjectParams: (patch) => {
+      const layer = selected();
+      const index = layer ? objectSourceIndex(layer) : -1;
+      if (!layer || index < 0) return;
+      patchSource(index, (source) => {
+        if (source.type !== 'object') return source;
+        return {
+          ...source,
+          ...(patch.edgeSensitivity === undefined
+            ? {}
+            : { edgeSensitivity: clamp01(patch.edgeSensitivity) }),
+          ...(patch.iterations === undefined
+            ? {}
+            : { iterations: Math.min(5, Math.max(1, Math.round(patch.iterations))) }),
+          ...(patch.components === undefined
+            ? {}
+            : { components: Math.min(8, Math.max(1, Math.round(patch.components))) }),
+        };
+      });
+    },
+
     setAdjustment: (key, value) => {
       patchSelected((current) => {
         const adjustment = { ...current.adjustment };
@@ -510,7 +697,14 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       if (get().editing) {
         useEditorStore.getState().cancelMaskLayerSession();
       }
-      set({ editing: false, selectedLayerId: null, previewMode: 'off', eyedropper: false, notice: null });
+      set({
+        editing: false,
+        selectedLayerId: null,
+        previewMode: 'off',
+        eyedropper: false,
+        photoTool: 'brush',
+        notice: null,
+      });
     },
   };
 });

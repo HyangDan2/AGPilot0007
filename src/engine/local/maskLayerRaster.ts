@@ -18,27 +18,31 @@
  *  - Brush: strokes are stored in source NIS and read through the same
  *    projection, so a Guided Upright warp keeps the painted area on the same
  *    content.
+ *  - Object (HF-04.2): the rectangle and the ± hints are source NIS, so the
+ *    GrabCut solve that `objectSelection.ts` runs sees the same content after a
+ *    warp as before it. The solve is cached by the layer's alpha revision, so a
+ *    slider move never re-cuts.
  */
 import {
   MAX_MASK_LAYERS,
   maskLayersRenderable,
   type MaskBrushSource,
-  type MaskBrushStroke,
   type MaskColorSource,
   type MaskLayer,
   type MaskLayerColorSample,
   type MaskLayerSource,
   type MaskLayerState,
   type MaskLuminanceSource,
+  type MaskObjectSource,
   type MaskPoint,
   type MaskSourceMode,
 } from '../contracts/maskLayers';
 import { recordAlphaCompiles } from './maskStageMetrics';
+import { EPSILON, clamp01, smoothstep, strokesCoverage } from './maskStroke';
+import { objectSelectionCoverage } from './objectSelection';
 
 /** Short side of the mask grid, in mask pixels. */
 export const MASK_GRID_SHORT_SIDE = 384;
-
-const EPSILON = 1e-9;
 
 export interface MaskGrid {
   width: number;
@@ -114,14 +118,6 @@ export interface CompiledMaskLayerState {
   matteVersion: number;
   /** Identity of everything that determines the alpha buffers (FIX-02). */
   alphaIdentity: string;
-}
-
-const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
-
-function smoothstep(edge0: number, edge1: number, value: number): number {
-  if (Math.abs(edge1 - edge0) <= EPSILON) return value >= edge1 ? 1 : 0;
-  const t = clamp01((value - edge0) / (edge1 - edge0));
-  return t * t * (3 - 2 * t);
 }
 
 /** Mask grid for an aspect ratio: the short side is fixed at MASK_GRID_SHORT_SIDE. */
@@ -259,46 +255,6 @@ function rangeBand(distance: number, tolerance: number, softness: number): numbe
   return 1 - smoothstep(inner, limit, distance);
 }
 
-/** Short-side units of the source frame, so stroke sizes stay round. */
-function toShortSideSource(point: MaskPoint, sourceAspect: number): MaskPoint {
-  return sourceAspect >= 1
-    ? { x: (point.x - 0.5) * sourceAspect, y: point.y - 0.5 }
-    : { x: point.x - 0.5, y: (point.y - 0.5) / sourceAspect };
-}
-
-function segmentDistance(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lengthSquared = dx * dx + dy * dy;
-  if (lengthSquared <= EPSILON) return Math.hypot(px - ax, py - ay);
-  const t = clamp01(((px - ax) * dx + (py - ay) * dy) / lengthSquared);
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-}
-
-function strokeCoverage(stroke: MaskBrushStroke, point: MaskPoint, sourceAspect: number): number {
-  const size = stroke.size;
-  if (size <= 0) return 0;
-  const inner = size * clamp01(1 - stroke.feather);
-  const target = toShortSideSource(point, sourceAspect);
-  const points = stroke.points.map((entry) => toShortSideSource(entry, sourceAspect));
-  let best = 0;
-  if (points.length === 1) {
-    best = 1 - smoothstep(inner, size, Math.hypot(target.x - points[0].x, target.y - points[0].y));
-  } else {
-    for (let index = 1; index < points.length; index++) {
-      const value =
-        1 -
-        smoothstep(
-          inner,
-          size,
-          segmentDistance(target.x, target.y, points[index - 1].x, points[index - 1].y, points[index].x, points[index].y),
-        );
-      if (value > best) best = value;
-    }
-  }
-  return clamp01(best * stroke.flow);
-}
-
 function blendInto(result: Float32Array, index: number, value: number, mode: MaskSourceMode): void {
   const base = result[index];
   const coverage = clamp01(value);
@@ -378,15 +334,15 @@ function rasterizeSource(
         for (let x = 0; x < width; x++) {
           const index = y * width + x;
           const point = { x: coords.coords[index * 2], y: coords.coords[index * 2 + 1] };
-          let coverage = 0;
-          for (const stroke of typed.strokes) {
-            const stamp = strokeCoverage(stroke, point, ctx.sourceAspect);
-            if (stamp <= 0) continue;
-            coverage = coverage + stamp - coverage * stamp;
-            if (coverage >= 1) break;
-          }
-          blendInto(result, index, coverage, source.mode);
+          blendInto(result, index, strokesCoverage(typed.strokes, point, ctx.sourceAspect), source.mode);
         }
+      }
+      return;
+    }
+    case 'object': {
+      const coverage = objectSelectionCoverage(source as MaskObjectSource, ctx, coords);
+      for (let index = 0; index < coverage.length; index++) {
+        blendInto(result, index, coverage[index], source.mode);
       }
       return;
     }

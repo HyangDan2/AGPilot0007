@@ -221,3 +221,88 @@
 4. **데스크톱 WebGPU 512 경로**: Subject 마테는 이 컨테이너에서 모바일 WASM 경로로만 실측했습니다(04와 동일).
 5. **30회 슬라이더 계측의 범위**: 프리뷰 렌더 기준입니다. Export는 별도 렌더러·별도 1회 컴파일이라, Export 자체의 업로드 횟수는 계측 대상이 아닙니다.
 6. **메모리 수치**: `performance.memory.usedJSHeapSize`는 브라우저가 거칠게 보고합니다(35.1 MB 일정). GPU 텍스처 메모리는 Grid 크기로 계산한 값이며 드라이버 실제 사용량은 아닙니다.
+
+---
+
+# WO-HF-04.2 — Object Selection (Rectangle + GrabCut + Interactive Refinement)
+
+- 브랜치: `feature/hf-04-hybrid-local-masking` (기준 `68435e9` — HF-04.1 완료 지점)
+- `main`·`beta` 병합·배포 없음. HF-04.3(Semantic Segmentation) 착수 없음
+- 측정 원본: [`assets/hf042/measurements.json`](./hf-04/assets/hf042/measurements.json)
+- 생성 명령: `node tools/qa/hf042-uat.mjs --out docs/uat/hf-04/assets/hf042 --shots /workspace/downloads/agpilot0007-hf042`
+- 사진: HF-04와 같은 실사진 — 인물 `docs/hf-02/assets/source/case3-portrait-foreground.jpg`(854×1280), 호수·보트 `/workspace/hf04-photos/landscape.jpg`(1800×1200). 합성 이미지·목업 없음
+- 모든 이미지는 **제품 코드 경로**로 생성했습니다. 사각형은 사진 위 실제 포인터 드래그(모바일은 터치 드래그), ± 힌트는 실제 브러시 드래그, "Actual Export" 열은 Export 다이얼로그가 부르는 것과 같은 `prepareExportImage`입니다.
+
+## 11. 무엇을 만들었나
+
+| 영역 | 구현 |
+| --- | --- |
+| 계약 | `MaskObjectSource` — `type: 'object'`, `algorithm: 'grabcut'`, `rect`(source NIS), `components`, `iterations`, `edgeSensitivity`, `foregroundStrokes[]`, `backgroundStrokes[]`. 기존 소스와 똑같이 `add/subtract/intersect`로 레이어에 접히고, `revision`(알파) / `adjustmentRevision`(보정) 분리 규칙을 그대로 따릅니다 |
+| 알고리즘 | `src/engine/local/grabcut.ts` — 순수 TypeScript. OpenCV.js **없음**, 추가 의존성 **0개**. GMM(전경·배경 각 5성분, 완전 3×3 공분산, 결정적 k-means 초기화) → 데이터 항(로그 우도비) → 4-이웃 대비 민감 스무드니스 → **Dinic 최소컷** → 재적합 3회 |
+| 좌표계 | 사각형·힌트·스트로크 전부 source NIS. `frameProjection`(output→source)으로 읽고, 화면에 그릴 때는 `src/engine/geometry/projectionInverse.ts`로 역투영(4점 호모그래피)합니다. Guided Upright·크롭·줌·팬 후에도 같은 내용 위에 남습니다 |
+| 경계 정합 | 컷은 사각형 영역만 계산하고, 결과를 마스크 그리드로 업샘플한 뒤 **루마 유도 필터**(guided filter, r=2)로 실제 사진 에지에 붙입니다. 컷이 확신하는 곳(0/1)은 그대로 두고 경계의 애매한 구간만 끌어옵니다 |
+| UI | Create Mask에 **Object selection** 추가(6번째), 사진 위 **사각형 드래그 + 코너 핸들 4개**, 도구 4종(**Rect / Foreground + / Background − / Brush**), ± 힌트 스트로크 표시(초록/빨강), Edge sensitivity·Refine passes·Hint brush size 슬라이더, 힌트 실행취소·전체 지우기 |
+| 성능 규칙 | 작업 해상도는 **사각형**이 결정합니다(그리드에서 사각형 짧은 변 96셀 유지, 노드 상한 24,000). 사각형 주변 영역만 계산하므로 비용이 사진 크기가 아니라 객체 크기에 비례합니다. 알파는 `alphaKey`로 캐시되어 슬라이더 이동·프리뷰/Export 분기에서 다시 풀지 않습니다 |
+| 호환 | 새 소스 타입 추가만으로 레시피 스키마 12·워크스페이스 세션·Undo/Redo·Apply/Cancel/Reset·레시피 저장/복원이 그대로 동작합니다(하위 호환 유지). 384 그리드 텍스처·3단 리비전·모바일 44 px 규칙도 기존 경로 그대로 |
+
+## 12. 대상 UAT 1~5 결과
+
+| # | 무엇을 | 측정 | 결과 |
+| --- | --- | --- | --- |
+| 1 | 인물 사진, 머리 둘레 사각형 드래그 | 커버리지 / 사진 자체 화소 분류 | 커버리지 **18.2 %**(머리+머리카락). 마스크 **안** 초록(잎) 비율 **0.05 %**, 마스크 **밖** 초록 비율 62.1 % — 잎을 실제로 배제 |
+| 2 | 호수 사진, 보트 사각형 + ± 힌트 | 힌트 지점의 알파 값 | 기준 1.15 % → − 힌트 **0.56 %**(힌트 지점 1 → **0**), + 힌트 **0.86 %**(힌트 지점 0 → **1**) |
+| 3 | Object 마스크 + Exposure +0.9 / Saturation +45, 원본 해상도 Export | 1800×1200 On/Off 픽셀 차 | 마스크 안 평균 Δ **41.31**, 마스크 밖 평균 Δ **0.016** |
+| 4 | Object 마스크 → Guided Upright(4.09°/1.95°, 크롭 93 %) | 1735×1157 Export + 커버리지 | 커버리지 1.15 % → **1.29 %**(같은 보트 위로 이동), Export 안 Δ **42.61** / 밖 Δ **0.018** |
+| 5 | 모바일 390×844, 터치 드래그 | 터치 타깃 / 해 | Object 119×**45**, Rect 85×**44**, Foreground 85×**44**, Background 85×**44**, Apply 51×**44**, Cancel 75×**44** px. 컷 **391 ms**, 커버리지 1.15 % |
+
+- **마스크 밖 Δ 0.016 / 0.018**은 8-bit 반올림 수준입니다. 객체 마스크가 원본 해상도 Export에 그대로 적용되고, 마스크 밖은 필름 렌더링이 그대로 유지된다는 뜻입니다.
+- UAT 2의 힌트 지점은 사진에서 읽은 좌표입니다: − 힌트 (0.330, 0.795) = 선체 아래 물(번짐), + 힌트 (0.428, 0.706) = 선미 끝. 힌트를 칠한 자리에서 알파가 정확히 뒤집혔습니다.
+- UAT 4는 **투영 정합성** 검사입니다. 사각형은 source NIS에 저장되므로 Upright 후에도 같은 내용(보트)에 남고, 컷이 새 투영에서 다시 풀리기 때문에 커버리지가 미세하게(1.15 → 1.29 %) 달라집니다.
+
+### 알고리즘·성능 실측
+
+| 케이스 | 작업 그리드 | 노드 | 아크 | 회차 | 컷 시간 |
+| --- | --- | --- | --- | --- | --- |
+| 1 인물(머리) | 133×167 | 11,520 | 91,728 | 3 | **355 ms** |
+| 2 보트(기준) | 200×135 | 8,855 | 70,456 | 3 | **258 ms** |
+| 2 보트(− 힌트) | 200×135 | 7,373 | 58,454 | 3 | **146 ms** |
+| 2 보트(+ 힌트) | 200×135 | 6,689 | 52,862 | 3 | **151 ms** |
+| 5 모바일 보트 | 199×152 | 11,040 | 87,898 | 3 | **392 ms** |
+
+- 마스크 그리드 텍스처는 Export 1800×1200에서도 **884,736 B**(576×384×4) 한 장입니다. 마스크를 Export 해상도로 올리지 않습니다(HF-04.1 FIX-04 그대로).
+- 시간은 컨테이너 Chromium(소프트웨어 GL) 기준이며, 컷은 사각형/힌트를 **확정할 때 한 번**만 돕니다. 슬라이더 이동·프리뷰 전환은 캐시된 알파를 씁니다.
+
+## 13. 대표 화면 (전체 해상도 원본은 `/workspace/downloads/agpilot0007-hf042/`)
+
+| 인물: 사각형 + 오버레이 | 인물: B&W 마스크 |
+| --- | --- |
+| ![portrait](./hf-04/assets/hf042/hf042-01-portrait-overlay.png) | ![alpha](./hf-04/assets/hf042/hf042-02-portrait-alpha.png) |
+
+| 보트: − 힌트로 물 번짐 제거 | Guided Upright 후에도 같은 보트 |
+| --- | --- |
+| ![minus](./hf-04/assets/hf042/hf042-04-boat-minus-hint.png) | ![upright](./hf-04/assets/hf042/hf042-08-upright-overlay.png) |
+
+| 모바일 390×844 (Object 도구 4종, 44 px) |
+| --- |
+| ![mobile](./hf-04/assets/hf042/hf042-10-mobile-panel.png) |
+
+- 사각형은 점선, 코너 핸들 4개, ± 힌트는 초록/빨강 스트로크로 표시됩니다.
+- 모바일에서 Details 토글이 우하단 테마 버튼에 가려지던 문제를 이번에 고쳤습니다(토글을 바 왼쪽으로 이동).
+
+## 14. 검증
+
+- `npx tsc --noEmit` **통과**
+- 신규 `tests/mask-object-selection.test.ts` **20건 통과**: 계약 normalize/validate(사각형 클램프·잘못된 값 거부·힌트 상한), 사각형 기하(드래그 방향 무관·프레임 클램프·코너 리사이즈), GrabCut(합성 장면 분리·결정성), 마스크 그리드 소스(IoU > 0.9·래스터라이저 전체 경로·±힌트가 경계를 뒤집음·사각형 없을 때 0), 투영 정합(이동·원근 워핑 왕복), 역투영(항등·이동·원근), 스토어(도구 무장·리비전 분리·힌트 추가/실행취소/지우기·레시피 왕복), 384 그리드 시간 예산
+- 마스크 관련 기존 검사 **118건 통과**(`mask-layer-hf041`·`mask-layers`·`mask-layer-store`·`local-mask-raster`·`mask-raster-brush`·`maskBridge`·`workspace-mask-restore`·`masks-limits`·`recipeCompat`·`recipeStore`)
+- 전체 단위 검사: **896건 통과 / 2건 skip**. `rawDevelopDelta`·`rawMemory`·`rawParity`·`rawRedevelop`·`rawSourceDecoder` 5개 스위트는 이 컨테이너의 `node_modules`가 다른 체크아웃을 가리키는 심볼릭 링크라 flashraw `.wasm?url` 로딩이 거부되어 **기준 커밋 `68435e9`에서도 동일하게 실패**합니다(변경과 무관, 확인함)
+- Production Build: `npm run build` **1회 통과** (`tsc && vite build`, 24.8 s, PWA 프리캐시 56개)
+- 대상 UAT 1~5: 위 표. `measurements.json`의 `errors` 배열 **0건**
+
+## 15. 확인하지 못한 것 (04.2 추가)
+
+1. **실기기 미검증**: 컨테이너 Chromium(소프트웨어 GL)입니다. iOS Safari/WebKit에서 384 그리드 컷 355 ms가 실제로 얼마인지, 발열·메모리 영향은 실기기 확인이 필요합니다.
+2. **경계 품질의 주관 평가**: 마스크 안/밖 수치로 정합성은 확인했지만, 머리카락 끝단 같은 미세 경계의 미적 품질을 블라인드 비교하지 않았습니다. 그리드가 384라 머리카락 한 올 수준의 분리는 구조적으로 불가능하고, 그 부분은 Brush/+힌트의 몫입니다.
+3. **느슨한 사각형**: 사각형이 객체보다 크게 잡히면(박스의 35 % 이하만 객체) 컷이 객체 일부만 잡습니다. GrabCut의 원래 성질이고, UAT 2에서 − 힌트로 교정되는 것을 확인했지만 "박스를 얼마나 타이트하게"에 대한 안내 문구·자동 축소는 넣지 않았습니다.
+4. **다중 객체**: 레이어당 Object 소스 1개입니다. 한 사진에서 객체 여러 개는 레이어를 나눠 잡는 방식이며, 한 번의 컷으로 여러 인스턴스를 나누는 기능은 없습니다(HF-04.3 이후).
+5. **의미 기반 선택 없음**: 이번 단계는 색·경계 기반 GrabCut입니다. "고양이"처럼 클래스로 고르는 기능은 HF-04.3(Semantic Segmentation) 범위이며 착수하지 않았습니다.
+6. **타일 Export × 마스크**: 04.1과 동일하게 미지원입니다.
