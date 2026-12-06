@@ -124,7 +124,10 @@ export function MaskLayerOverlay({ className = '' }: { className?: string }) {
       matteVersion,
       mattePhotoKey,
     }).compiled;
-  }, [layersState, image, geometry, optical, matteAlpha, matteWidth, matteHeight, matteVersion, mattePhotoKey]);
+    // FIX-04 — a worker answer changes no layer revision, so the solved cut only
+    // reaches this canvas when the solve version is part of the identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layersState, image, geometry, optical, matteAlpha, matteWidth, matteHeight, matteVersion, mattePhotoKey, ui.objectSolveVersion]);
 
   const selected =
     layersState.layers.find((layer) => layer.id === ui.selectedLayerId) ?? layersState.layers[0] ?? null;
@@ -144,6 +147,10 @@ export function MaskLayerOverlay({ className = '' }: { className?: string }) {
 
   if (!image || !ui.editing) return null;
   const hidden = compareMode === 'original';
+  // FIX-03 — the overlay is a refinement surface. In the manager and the
+  // adjustment state it still draws the preview, but it must not swallow a drag
+  // or paint a stroke the user did not ask for.
+  const interactive = ui.stage === 'refine';
 
   const readOutput = (event: { clientX: number; clientY: number }): MaskPoint | null => {
     const rect = frameRef.current?.getBoundingClientRect();
@@ -186,6 +193,7 @@ export function MaskLayerOverlay({ className = '' }: { className?: string }) {
   };
 
   const begin = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!interactive) return;
     if (event.button !== 0 && event.pointerType === 'mouse') return;
     const output = readOutput(event);
     if (!output) return;
@@ -332,6 +340,7 @@ export function MaskLayerOverlay({ className = '' }: { className?: string }) {
       ref={frameRef}
       data-testid="mask-layer-overlay"
       data-preview={ui.previewMode}
+      data-stage={ui.stage}
       data-tool={ui.eyedropper ? 'eyedropper' : objectTool ?? 'brush'}
       role="application"
       aria-label={
@@ -344,7 +353,13 @@ export function MaskLayerOverlay({ className = '' }: { className?: string }) {
               : 'Paint on the photo to edit the mask'
       }
       className={`absolute inset-0 z-10 touch-none select-none ${
-        ui.eyedropper || objectTool === 'object-rect' ? 'cursor-crosshair' : hintCursor ? 'cursor-copy' : 'cursor-none'
+        !interactive
+          ? 'pointer-events-none'
+          : ui.eyedropper || objectTool === 'object-rect'
+            ? 'cursor-crosshair'
+            : hintCursor
+              ? 'cursor-copy'
+              : 'cursor-none'
       } ${className}`}
       onPointerDown={begin}
       onPointerMove={move}

@@ -38,6 +38,13 @@ import { useEditorStore } from './editorStore';
 import { ensureSubjectMatteForRestoredLayers, invalidateSubjectMatteRequests } from '../engine/optical/autoSubjectMatte';
 import { resetMaskLayerRuntimeCache } from '../engine/local/maskLayerRuntime';
 import {
+  invalidateAllObjectCoverage,
+  invalidateObjectCoverage,
+
+  setObjectSolveListener,
+} from '../engine/local/objectSelectionAsync';
+import { cancelObjectSolve } from '../engine/local/objectSelectionClient';
+import {
   OBJECT_DEFAULT_COMPONENTS,
   OBJECT_DEFAULT_EDGE_SENSITIVITY,
   OBJECT_DEFAULT_ITERATIONS,
@@ -45,6 +52,23 @@ import {
 
 export type MaskPreviewMode = 'off' | 'overlay' | 'alpha';
 export type MaskBrushMode = 'add' | 'subtract';
+/**
+ * WO-HF-04.2.1 · FIX-03 — the three editing states, and nothing else.
+ *
+ *  - `manager` : the layer list, creating a mask, select / duplicate / rename /
+ *                delete. No selection tool, no slider.
+ *  - `refine`  : the photo owns the screen. Only the tools the selected source
+ *                actually has (Object: Rect / Foreground+ / Background− /
+ *                hints; Brush: Add / Remove / Size; Color: eyedropper /
+ *                tolerance; Luminance: band; Subject: the matte itself), the
+ *                overlay switch, Reset / Cancel / Apply.
+ *  - `adjust`  : the selected mask's sliders, opacity, invert, feather, and a
+ *                way back to refine.
+ *
+ * The same contract is used by the PC sidebar and the mobile bar. A menu that
+ * does not belong to the current state is not rendered (not CSS-hidden).
+ */
+export type MaskEditingStage = 'manager' | 'refine' | 'adjust';
 /**
  * What a pointer drag on the photo does right now. The brush was implicit in
  * Phase 1 (any drag painted); Object Selection needs the photo for the box too,
@@ -139,9 +163,28 @@ export interface MaskLayerUiState {
   eyedropper: boolean;
   /** What a pointer drag on the photo does (`brush` unless an Object tool is armed). */
   photoTool: MaskPhotoTool;
+  /** FIX-03 — which of the three editing states is on screen. */
+  stage: MaskEditingStage;
+  /** FIX-03 — technical parameters (components, flow, softness, …) folded away. */
+  advancedOpen: boolean;
+  /** FIX-03 — which source of the selected layer STATE B is editing. */
+  sourceIndex: number;
+  setSourceIndex: (index: number) => void;
+  /**
+   * FIX-04 — bumped when an object solve lands or fails, so the components
+   * recompile and a finished cut appears without any user input.
+   */
+  objectSolveVersion: number;
   /** Mobile details sheet. Folds itself while the photo is being touched. */
   detailsOpen: boolean;
   setDetailsOpen: (open: boolean) => void;
+  setStage: (stage: MaskEditingStage) => void;
+  setAdvancedOpen: (open: boolean) => void;
+  bumpObjectSolve: () => void;
+  /** FIX-05 — drops the failed solve so the same job runs again. */
+  retryObjectSolve: (key: string | null) => void;
+  /** FIX-04 — Cancel: drop every in-flight and cached cut for the draft. */
+  discardObjectSolves: () => void;
   notice: string | null;
   /** Open layer id whose source parameters are expanded (mobile details). */
   openEditor: (photoKey: string | null) => void;
@@ -277,10 +320,33 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
     brushFlow: 1,
     eyedropper: false,
     photoTool: 'brush',
+    stage: 'manager',
+    advancedOpen: false,
+    sourceIndex: 0,
+    objectSolveVersion: 0,
     detailsOpen: false,
     notice: null,
 
     setDetailsOpen: (open) => set({ detailsOpen: open }),
+    setSourceIndex: (index) => set({ sourceIndex: Math.max(0, Math.round(index)) }),
+    setStage: (stage) =>
+      set({
+        stage,
+        // A stage change is not a tool change: never carry a paint tool into the
+        // manager or the adjustment screen.
+        ...(stage === 'refine' ? {} : { photoTool: 'brush' as MaskPhotoTool, eyedropper: false }),
+      }),
+    setAdvancedOpen: (open) => set({ advancedOpen: open }),
+    bumpObjectSolve: () => set((store) => ({ objectSolveVersion: store.objectSolveVersion + 1 })),
+    retryObjectSolve: (key) => {
+      if (key) invalidateObjectCoverage(key);
+      set({ notice: null });
+    },
+    discardObjectSolves: () => {
+      invalidateAllObjectCoverage();
+      cancelObjectSolve();
+      resetMaskLayerRuntimeCache();
+    },
 
     openEditor: () => {
       const editor = useEditorStore.getState();
@@ -303,6 +369,11 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
           : (layers[0]?.id ?? null),
         previewMode: layers.length > 0 ? 'overlay' : 'off',
         detailsOpen: false,
+        advancedOpen: false,
+        // FIX-03: with nothing to manage yet the session opens on the manager;
+        // with existing layers it also opens on the manager, which is the only
+        // place a mask can be created or chosen.
+        stage: 'manager',
         notice: null,
         // A new session always starts on the brush: the previous session's
         // Object tool must not follow the pointer into a different layer.
@@ -315,12 +386,15 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
         eyedropper: false,
         previewMode: 'off',
         detailsOpen: false,
+        advancedOpen: false,
+        stage: 'manager',
         notice: null,
         photoTool: 'brush',
       }),
     selectLayer: (id) =>
       set((store) => ({
         selectedLayerId: id,
+        sourceIndex: 0,
         previewMode: id && store.previewMode === 'off' ? 'overlay' : store.previewMode,
       })),
     setPreviewMode: (mode) => set({ previewMode: mode }),
@@ -346,6 +420,9 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       set({
         selectedLayerId: layer.id,
         previewMode: 'overlay',
+        // FIX-03: creating a mask is the entry into refinement — the list is no
+        // longer the useful screen the moment the box is drawn.
+        stage: 'refine',
         photoTool: type === 'object' ? 'object-rect' : 'brush',
         notice:
           type === 'brush'
@@ -368,6 +445,7 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       patchSelected((current) => ({ ...current, sources: [...current.sources, source] }));
       set({
         previewMode: get().previewMode === 'off' ? 'overlay' : get().previewMode,
+        stage: 'refine',
         photoTool:
           type === 'object'
             ? 'object-rect'
@@ -389,6 +467,7 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
       const layer = selected();
       if (!layer || layer.sources.length <= 1) return;
       patchSelected((current) => ({ ...current, sources: current.sources.filter((_, i) => i !== index) }));
+      set({ sourceIndex: Math.max(0, Math.min(get().sourceIndex, layer.sources.length - 2)) });
     },
 
     addColorSample: (color) => {
@@ -703,6 +782,9 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
         previewMode: 'off',
         eyedropper: false,
         photoTool: 'brush',
+        stage: 'manager',
+        advancedOpen: false,
+        detailsOpen: false,
         notice: null,
       });
     },
@@ -711,13 +793,20 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
 
 /** Keeps the selection valid when undo/redo or a recipe replaces the layers. */
 export function startMaskLayerBridge(): void {
+  // FIX-04 — an object answer is not a store action: the panel recompiles when
+  // the version bumps, so a finished cut appears by itself.
+  setObjectSolveListener(() => {
+    useMaskLayerUiStore.getState().bumpObjectSolve();
+  });
   useEditorStore.subscribe((state, previous) => {
     // FIX-01/FIX-05 — a photo switch ends the session that belonged to the old
     // photo and abandons any in-flight subject request, so neither can paint
-    // onto the new photo.
+    // onto the new photo. FIX-04: the object worker's queue is dropped with it.
     if (state.image !== previous.image) {
       invalidateSubjectMatteRequests();
       resetMaskLayerRuntimeCache();
+      invalidateAllObjectCoverage();
+      cancelObjectSolve();
       const ui = useMaskLayerUiStore.getState();
       if (ui.editing) ui.closeEditor();
       useMaskLayerUiStore.setState({ selectedLayerId: null });

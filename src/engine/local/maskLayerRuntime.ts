@@ -30,6 +30,9 @@ import {
   type CompiledMaskLayerState,
   type MaskGrid,
 } from './maskLayerRaster';
+import { objectSolveRevision } from './objectSelectionAsync';
+import { GRABCUT_MAX_NODES, GRABCUT_MAX_NODES_MOBILE } from './objectSelection';
+import { isMobileDevice } from '../platform/deviceProfile';
 import { recordRuntimeCacheHit } from './maskStageMetrics';
 
 export interface MaskLayerRuntimeInput {
@@ -49,6 +52,8 @@ export interface MaskLayerRuntimeInput {
   mattePhotoKey?: string | null;
   /** Grid short side override (tests use a small grid). */
   shortSide?: number;
+  /** FIX-02 — object cut node ceiling (a phone-class device passes the lower one). */
+  objectNodeBudget?: number;
 }
 
 export interface MaskLayerRuntime {
@@ -150,6 +155,9 @@ export function compileMaskLayersForPhoto(input: MaskLayerRuntimeInput): MaskLay
     photoKey,
     matteVersion: matteApplies ? matteVersion : 0,
     grid,
+    // FIX-04: an object answer changes the compiled alpha without changing any
+    // layer revision, so the solve revision is part of the cache identity.
+    objectRevision: objectSolveRevision(),
   });
   if (cache && cache.key === key) {
     recordRuntimeCacheHit();
@@ -168,6 +176,11 @@ export function compileMaskLayersForPhoto(input: MaskLayerRuntimeInput): MaskLay
       sourceAspect: aspect,
       subjectAlpha: matte ? { width: matte.width, height: matte.height, data: matte.data } : null,
       pixels: getMaskSourcePixels(image),
+      photoKey,
+      projection: projection ? projection.serial : null,
+      // FIX-02 — a phone-class device keeps the lower node ceiling, which is what
+      // keeps the cut's working set inside the mobile memory budget.
+      nodeBudget: input.objectNodeBudget ?? (isMobileDevice() ? GRABCUT_MAX_NODES_MOBILE : GRABCUT_MAX_NODES),
     },
     {
       photoKey,

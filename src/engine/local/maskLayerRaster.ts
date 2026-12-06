@@ -27,6 +27,7 @@ import {
   MAX_MASK_LAYERS,
   maskLayersRenderable,
   type MaskBrushSource,
+  type MaskBrushStroke,
   type MaskColorSource,
   type MaskLayer,
   type MaskLayerColorSample,
@@ -39,7 +40,8 @@ import {
 } from '../contracts/maskLayers';
 import { recordAlphaCompiles } from './maskStageMetrics';
 import { EPSILON, clamp01, smoothstep, strokesCoverage } from './maskStroke';
-import { objectSelectionCoverage } from './objectSelection';
+import type { ObjectFailure, ObjectProjectionPayload } from './objectSelection';
+import { objectCoverageForSource } from './objectSelectionAsync';
 
 /** Short side of the mask grid, in mask pixels. */
 export const MASK_GRID_SHORT_SIDE = 384;
@@ -71,6 +73,12 @@ export interface MaskSourceContext {
   sourceAspect: number;
   subjectAlpha: MaskSubjectAlpha | null;
   pixels: MaskSourcePixels | null;
+  /** Photo the compile belongs to, for the object worker's last-good rule. */
+  photoKey?: string | null;
+  /** WO-HF-04.2.1 — the same projection as plain numbers, for the worker. */
+  projection?: ObjectProjectionPayload | null;
+  /** WO-HF-04.2.1 — node ceiling for an object cut (mobile passes the lower one). */
+  nodeBudget?: number;
 }
 
 export interface CompiledMaskLayerAlpha {
@@ -106,6 +114,16 @@ export interface CompiledMaskLayer {
    * failure the correction removes.
    */
   matteMissing: boolean;
+  /**
+   * WO-HF-04.2.1 (FIX-04) — an Object source is being solved in the worker. The
+   * layer keeps its last good coverage (if any) and the panel says it is working.
+   */
+  objectPending: boolean;
+  /** WO-HF-04.2.1 (FIX-05) — the last Object solve failed; Retry is offered. */
+  objectFailed: boolean;
+  objectFailure: ObjectFailure;
+  /** Identity of the object solve this layer's coverage came from, if any. */
+  objectKey: string | null;
 }
 
 export interface CompiledMaskLayerState {
@@ -266,6 +284,67 @@ function blendInto(result: Float32Array, index: number, value: number, mode: Mas
 }
 
 /**
+ * Union of a stroke list as a protection buffer, restricted to the strokes'
+ * bounding box so a long stroke list does not cost a full-grid pass. A − hint on
+ * the object source and a Remove-brush stroke on the same layer both become
+ * "never fill this cell" for FIX-01.
+ */
+function strokeProtect(
+  strokes: readonly MaskBrushStroke[],
+  gridW: number,
+  gridH: number,
+  coords: Float32Array,
+  sourceAspect: number,
+  out: Float32Array,
+): void {
+  if (strokes.length === 0) return;
+  let minX = 1;
+  let minY = 1;
+  let maxX = 0;
+  let maxY = 0;
+  let size = 0;
+  for (const stroke of strokes) {
+    if (stroke.size > size) size = stroke.size;
+    for (const point of stroke.points) {
+      if (point.x < minX) minX = point.x;
+      if (point.x > maxX) maxX = point.x;
+      if (point.y < minY) minY = point.y;
+      if (point.y > maxY) maxY = point.y;
+    }
+  }
+  if (maxX < minX) return;
+  const pad = size * Math.max(1, sourceAspect);
+  minX -= pad;
+  maxX += pad;
+  minY -= pad;
+  maxY += pad;
+  for (let y = 0; y < gridH; y++) {
+    for (let x = 0; x < gridW; x++) {
+      const index = y * gridW + x;
+      const point = { x: coords[index * 2], y: coords[index * 2 + 1] };
+      if (point.x < minX || point.x > maxX || point.y < minY || point.y > maxY) continue;
+      out[index] = strokesCoverage(strokes, point, sourceAspect) >= 0.35 ? 1 : 0;
+    }
+  }
+}
+
+/** Object-source status collected during one compile. */
+interface ObjectRasterStatus {
+  pending: boolean;
+  failed: boolean;
+  failure: ObjectFailure;
+  key: string | null;
+}
+
+/** Per-compile object context: the shared alpha key, the protection buffer. */
+interface ObjectCompileContext {
+  alphaKey: string;
+  layerId: string;
+  protect: Float32Array | null;
+  status: ObjectRasterStatus;
+}
+
+/**
  * Rasterizes one source onto the grid. `coords` is the shared projection grid;
  * `result` is the layer accumulator the source is blended into.
  */
@@ -274,6 +353,8 @@ function rasterizeSource(
   ctx: MaskSourceContext,
   coords: SourceCoordinateGrid,
   result: Float32Array,
+  object: ObjectCompileContext,
+  sourceIndex: number,
 ): void {
   const { width, height } = ctx.grid;
   switch (source.type) {
@@ -340,7 +421,25 @@ function rasterizeSource(
       return;
     }
     case 'object': {
-      const coverage = objectSelectionCoverage(source as MaskObjectSource, ctx, coords);
+      const typed = source as MaskObjectSource;
+      const resolved = objectCoverageForSource({
+        source: typed,
+        ctx,
+        coords: coords.coords,
+        alphaKey: object.alphaKey,
+        layerId: object.layerId,
+        sourceIndex,
+        photoKey: ctx.photoKey ?? null,
+        protect: object.protect,
+      });
+      if (resolved.pending) object.status.pending = true;
+      if (resolved.failed) {
+        object.status.failed = true;
+        object.status.failure = resolved.failure;
+      }
+      if (resolved.key) object.status.key = resolved.key;
+      if (!resolved.coverage) return;
+      const coverage = resolved.coverage;
       for (let index = 0; index < coverage.length; index++) {
         blendInto(result, index, coverage[index], source.mode);
       }
@@ -415,11 +514,39 @@ export function layerAlphaKey(layer: MaskLayer, grid: MaskGrid, matteMissing = f
   });
 }
 
+/**
+ * FIX-01 — the protection buffer for a layer's object solve: every − hint on the
+ * Object source plus every Remove-brush stroke folded into the same layer. One
+ * implementation, used by the compiler and by the UAT harness, so a "protected"
+ * cell means the same thing in both.
+ */
+export function objectProtectBuffer(
+  layer: MaskLayer,
+  ctx: MaskSourceContext,
+  coords: Float32Array,
+): Float32Array | null {
+  const hasObject = layer.sources.some((source) => source.type === 'object');
+  if (!hasObject) return null;
+  const { width, height } = ctx.grid;
+  const protect = new Float32Array(width * height);
+  for (const source of layer.sources) {
+    const strokes =
+      source.type === 'object'
+        ? source.backgroundStrokes
+        : source.type === 'brush' && source.mode === 'subtract'
+          ? source.strokes
+          : [];
+    strokeProtect(strokes, width, height, coords, ctx.sourceAspect, protect);
+  }
+  return protect;
+}
+
 export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coords: SourceCoordinateGrid): CompiledMaskLayer {
   const { width, height } = ctx.grid;
   const matteMissing = maskLayerNeedsMatte(layer) && !ctx.subjectAlpha;
   const alphaKey = layerAlphaKey(layer, ctx.grid, matteMissing);
   recordAlphaCompiles();
+  const objectStatus: ObjectRasterStatus = { pending: false, failed: false, failure: 'none', key: null };
   if (matteMissing) {
     return {
       id: layer.id,
@@ -432,10 +559,18 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
       coverage: 0,
       alphaKey,
       matteMissing: true,
+      objectPending: false,
+      objectFailed: false,
+      objectFailure: 'none',
+      objectKey: null,
     };
   }
+  // FIX-01 — the user's own "not here" statements on this layer, as a grid-sized
+  // buffer: the object's − hints plus any Remove-brush stroke folded into it.
+  const protect = objectProtectBuffer(layer, ctx, coords.coords);
+  const object: ObjectCompileContext = { alphaKey, layerId: layer.id, protect, status: objectStatus };
   const coverage = new Float32Array(width * height);
-  for (const source of layer.sources) rasterizeSource(source, ctx, coords, coverage);
+  layer.sources.forEach((source, index) => rasterizeSource(source, ctx, coords, coverage, object, index));
   if (layer.inverted) {
     for (let index = 0; index < coverage.length; index++) coverage[index] = 1 - coverage[index];
   }
@@ -458,6 +593,10 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
     coverage: feathered.length > 0 ? sum / feathered.length : 0,
     alphaKey,
     matteMissing: false,
+    objectPending: objectStatus.pending,
+    objectFailed: objectStatus.failed,
+    objectFailure: objectStatus.failure,
+    objectKey: objectStatus.key,
   };
 }
 
@@ -526,13 +665,19 @@ export function maskLayerCompileKey(input: {
   photoKey: string | null;
   matteVersion: number;
   grid: MaskGrid;
+  /**
+   * WO-HF-04.2.1 — bumps when an object solve changes state, so the compiled
+   * entry from a "pending" frame is never served after the worker answered.
+   */
+  objectRevision?: number;
 }): string {
   return JSON.stringify({
-    v: 2,
+    v: 3,
     photo: input.photoKey,
     projection: input.projectionKey,
     matte: input.matteVersion,
     alpha: maskAlphaIdentity(input.state, input.grid),
+    object: input.objectRevision ?? 0,
   });
 }
 

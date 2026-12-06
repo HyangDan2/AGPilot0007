@@ -25,6 +25,16 @@ export interface MaskStageMetrics {
   planBuilds: number;
   /** Compiled mask runtime cache hits. */
   runtimeCacheHits: number;
+  /** WO-HF-04.2.1 (FIX-04) — object solves started (worker or inline). */
+  objectSolves: number;
+  /** Object coverage served from the async cache (no second cut). */
+  objectSolveHits: number;
+  /** Object answers dropped because they were stale (epoch/token). */
+  objectSolveDiscards: number;
+  /** Worker requests posted. */
+  objectWorkerPosts: number;
+  /** Worker requests that came back as an error or crash. */
+  objectWorkerFaults: number;
 }
 
 const METRICS_KEY = '__filmMaskMetrics';
@@ -33,7 +43,19 @@ function readMetrics(): MaskStageMetrics {
   const scope = globalThis as unknown as Record<string, MaskStageMetrics | undefined>;
   let metrics = scope[METRICS_KEY];
   if (!metrics) {
-    metrics = { alphaCompiles: 0, canvasBuilds: 0, textureUploads: 0, textureReleases: 0, planBuilds: 0, runtimeCacheHits: 0 };
+    metrics = {
+      alphaCompiles: 0,
+      canvasBuilds: 0,
+      textureUploads: 0,
+      textureReleases: 0,
+      planBuilds: 0,
+      runtimeCacheHits: 0,
+      objectSolves: 0,
+      objectSolveHits: 0,
+      objectSolveDiscards: 0,
+      objectWorkerPosts: 0,
+      objectWorkerFaults: 0,
+    };
     scope[METRICS_KEY] = metrics;
   }
   return metrics;
@@ -67,6 +89,26 @@ export function recordRuntimeCacheHit(count = 1): void {
   if (count > 0) readMetrics().runtimeCacheHits += count;
 }
 
+export function recordObjectSolve(count = 1): void {
+  if (count > 0) readMetrics().objectSolves += count;
+}
+
+export function recordObjectSolveHit(count = 1): void {
+  if (count > 0) readMetrics().objectSolveHits += count;
+}
+
+export function recordObjectSolveDiscard(count = 1): void {
+  if (count > 0) readMetrics().objectSolveDiscards += count;
+}
+
+export function recordObjectWorkerPost(count = 1): void {
+  if (count > 0) readMetrics().objectWorkerPosts += count;
+}
+
+export function recordObjectWorkerFault(count = 1): void {
+  if (count > 0) readMetrics().objectWorkerFaults += count;
+}
+
 export function resetMaskStageMetrics(): void {
   const metrics = readMetrics();
   metrics.alphaCompiles = 0;
@@ -75,4 +117,9 @@ export function resetMaskStageMetrics(): void {
   metrics.textureReleases = 0;
   metrics.planBuilds = 0;
   metrics.runtimeCacheHits = 0;
+  metrics.objectSolves = 0;
+  metrics.objectSolveHits = 0;
+  metrics.objectSolveDiscards = 0;
+  metrics.objectWorkerPosts = 0;
+  metrics.objectWorkerFaults = 0;
 }

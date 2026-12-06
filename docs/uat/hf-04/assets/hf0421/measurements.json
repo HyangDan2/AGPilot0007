@@ -1,0 +1,495 @@
+{
+  "generatedAt": "2026-12-06T02:28:48.351Z",
+  "cases": {
+    "uat-1-portrait-holes": {
+      "after": {
+        "width": 384,
+        "height": 576,
+        "coverage": 0.1617768255460019
+      },
+      "compiled": [
+        {
+          "id": "layer-mxb82ico-1",
+          "coverage": 0.1617768255460019,
+          "matteMissing": false,
+          "objectPending": false,
+          "objectFailed": false,
+          "objectFailure": "none",
+          "objectKey": "{\"id\":\"layer-mxb82ico-1\",\"revision\":2,\"inverted\":false,\"feather\":0,\"sources\":[{\"mode\":\"add\",\"type\":\"object\",\"algorithm\":\"grabcut\",\"rect\":{\"x\":0.24000004359654017,\"y\":0.12000000161468667,\"width\":0.47000000968812006,\"height\":0.45000001614686674},\"components\":5,\"iterations\":3,\"edgeSensitivity\":0.55,\"foregroundStrokes\":[],\"backgroundStrokes\":[]}],\"grid\":[384,576],\"missing\":0}::object:0",
+          "adjustment": {}
+        }
+      ],
+      "metrics": {
+        "alphaCompiles": 4,
+        "canvasBuilds": 1,
+        "textureUploads": 0,
+        "textureReleases": 0,
+        "planBuilds": 0,
+        "runtimeCacheHits": 37,
+        "objectSolves": 2,
+        "objectSolveHits": 1,
+        "objectSolveDiscards": 0,
+        "objectWorkerPosts": 2,
+        "objectWorkerFaults": 0
+      },
+      "holesBefore": {
+        "holes": 0,
+        "holesFilled": 0,
+        "filledCells": 0,
+        "closedCells": 0,
+        "islandsRemoved": 0,
+        "protectedCells": 0,
+        "objectCells": 0
+      },
+      "holesAfter": {
+        "holes": 8,
+        "holesFilled": 8,
+        "filledCells": 206,
+        "closedCells": 16,
+        "islandsRemoved": 0,
+        "protectedCells": 0,
+        "objectCells": 35761
+      },
+      "solveMs": 1369.1,
+      "solveMsBefore": 1266.9,
+      "sameAsProduct": {
+        "maxChannelDelta": 0
+      },
+      "probes": [
+        {
+          "label": "left eye",
+          "u": 0.4,
+          "v": 0.331,
+          "before": 0,
+          "after": 1
+        },
+        {
+          "label": "right eye",
+          "u": 0.512,
+          "v": 0.327,
+          "before": 0.0784313725490196,
+          "after": 1
+        },
+        {
+          "label": "lips",
+          "u": 0.451,
+          "v": 0.447,
+          "before": 1,
+          "after": 1
+        },
+        {
+          "label": "cheek",
+          "u": 0.44,
+          "v": 0.385,
+          "before": 1,
+          "after": 1
+        },
+        {
+          "label": "hair",
+          "u": 0.33,
+          "v": 0.3,
+          "before": 1,
+          "after": 1
+        },
+        {
+          "label": "background",
+          "u": 0.05,
+          "v": 0.5,
+          "before": 0,
+          "after": 0
+        }
+      ]
+    },
+    "uat-3-chair-background": {
+      "after": {
+        "width": 572,
+        "height": 384,
+        "coverage": 0.15835764413222211
+      },
+      "holesAfter": {
+        "holes": 0,
+        "holesFilled": 0,
+        "filledCells": 0,
+        "closedCells": 16,
+        "islandsRemoved": 0,
+        "protectedCells": 0,
+        "objectCells": 34847
+      },
+      "background": {
+        "changedCells": 16,
+        "changedFromBackground": 0,
+        "changedFromBoundary": 16,
+        "changedFromInterior": 0,
+        "changedTowardBackground": 0,
+        "points": [
+          {
+            "label": "arm/body gap",
+            "u": 0.44,
+            "v": 0.72,
+            "before": 0,
+            "after": 0
+          },
+          {
+            "label": "chair slat gap",
+            "u": 0.78,
+            "v": 0.8,
+            "before": 0,
+            "after": 0
+          },
+          {
+            "label": "above the shoulder",
+            "u": 0.55,
+            "v": 0.32,
+            "before": 1,
+            "after": 1
+          },
+          {
+            "label": "forearm",
+            "u": 0.4,
+            "v": 0.9,
+            "before": 1,
+            "after": 1
+          },
+          {
+            "label": "chair top rail",
+            "u": 0.72,
+            "v": 0.66,
+            "before": 0,
+            "after": 0
+          }
+        ]
+      },
+      "diagnostics": {
+        "last": {
+          "workGrid": [
+            336,
+            245
+          ],
+          "targetShortSide": 192,
+          "nodes": 37632,
+          "arcs": 300280,
+          "iterations": 3,
+          "milliseconds": 1756.6,
+          "holes": {
+            "holes": 0,
+            "holesFilled": 0,
+            "filledCells": 0,
+            "closedCells": 0,
+            "islandsRemoved": 0,
+            "protectedCells": 0,
+            "objectCells": 0
+          },
+          "fallback": "none"
+        },
+        "solves": 2
+      }
+    },
+    "uat-4-hint-preserved": {
+      "hinted": {
+        "width": 384,
+        "height": 576,
+        "coverage": 0.16028785399996398
+      },
+      "protectedHoles": {
+        "holes": 7,
+        "holesFilled": 6,
+        "filledCells": 162,
+        "closedCells": 19,
+        "islandsRemoved": 0,
+        "protectedCells": 242,
+        "objectCells": 35468
+      },
+      "unprotectedHoles": {
+        "holes": 7,
+        "holesFilled": 7,
+        "filledCells": 500,
+        "closedCells": 16,
+        "islandsRemoved": 0,
+        "protectedCells": 0,
+        "objectCells": 35468
+      },
+      "eyeProbes": [
+        {
+          "label": "left eye (− hint)",
+          "u": 0.4,
+          "v": 0.331,
+          "withProtection": 0,
+          "withoutProtection": 1
+        },
+        {
+          "label": "right eye (no hint)",
+          "u": 0.512,
+          "v": 0.327,
+          "withProtection": 1,
+          "withoutProtection": 1
+        },
+        {
+          "label": "cheek",
+          "u": 0.44,
+          "v": 0.385,
+          "withProtection": 1,
+          "withoutProtection": 1
+        }
+      ],
+      "metrics": {
+        "alphaCompiles": 6,
+        "canvasBuilds": 1,
+        "textureUploads": 0,
+        "textureReleases": 0,
+        "planBuilds": 0,
+        "runtimeCacheHits": 50,
+        "objectSolves": 3,
+        "objectSolveHits": 2,
+        "objectSolveDiscards": 0,
+        "objectWorkerPosts": 3,
+        "objectWorkerFaults": 0
+      }
+    },
+    "uat-5-working-grid": {
+      "portrait": {
+        "96": {
+          "workGrid": [
+            109,
+            164
+          ],
+          "nodes": 14250,
+          "arcs": 113510,
+          "ms": 455.9,
+          "msFirstRun": 457.7,
+          "heapDeltaBytes": 2749392,
+          "workingSetBytes": 1708508,
+          "cornersPer100": 29.3,
+          "boundaryCells": 2421,
+          "holesFilled": 0
+        },
+        "192": {
+          "workGrid": [
+            218,
+            327
+          ],
+          "nodes": 57792,
+          "arcs": 461350,
+          "ms": 2571.5,
+          "msFirstRun": 2575.7,
+          "heapDeltaBytes": 19745588,
+          "workingSetBytes": 6925254,
+          "cornersPer100": 28,
+          "boundaryCells": 2796,
+          "holesFilled": 7
+        },
+        "256": {
+          "workGrid": [
+            291,
+            436
+          ],
+          "nodes": 103314,
+          "arcs": 825194,
+          "ms": 5667.2,
+          "msFirstRun": 5621.1,
+          "heapDeltaBytes": 35983808,
+          "workingSetBytes": 12378228,
+          "cornersPer100": 28.1,
+          "boundaryCells": 3022,
+          "holesFilled": 22
+        },
+        "productDesktop": {
+          "workGrid": [
+            304,
+            419
+          ],
+          "targetShortSide": 192,
+          "nodes": 46440,
+          "ms": 1163.1
+        },
+        "productMobile": {
+          "workGrid": [
+            211,
+            292
+          ],
+          "targetShortSide": 192,
+          "nodes": 22500,
+          "ms": 546.4
+        },
+        "productBigBox": {
+          "workGrid": [
+            112,
+            167
+          ],
+          "targetShortSide": 192,
+          "nodes": 14994,
+          "ms": 442.7,
+          "holesFilled": 2
+        }
+      },
+      "chair": {
+        "96": {
+          "workGrid": [
+            155,
+            104
+          ],
+          "nodes": 13152,
+          "arcs": 104750,
+          "ms": 1054.2,
+          "msFirstRun": 1055,
+          "heapDeltaBytes": 15062292,
+          "workingSetBytes": 1571776,
+          "cornersPer100": 21.2,
+          "boundaryCells": 1226,
+          "holesFilled": 0
+        },
+        "192": {
+          "workGrid": [
+            311,
+            209
+          ],
+          "nodes": 52689,
+          "arcs": 420580,
+          "ms": 5909.5,
+          "msFirstRun": 5890.9,
+          "heapDeltaBytes": 12321718,
+          "workingSetBytes": 6313459,
+          "cornersPer100": 22.3,
+          "boundaryCells": 1210,
+          "holesFilled": 0
+        },
+        "256": {
+          "workGrid": [
+            414,
+            278
+          ],
+          "nodes": 93184,
+          "arcs": 744232,
+          "ms": 10257.1,
+          "msFirstRun": 11609.6,
+          "heapDeltaBytes": 28316273,
+          "workingSetBytes": 11172452,
+          "cornersPer100": 23.1,
+          "boundaryCells": 1285,
+          "holesFilled": 0
+        },
+        "productDesktop": {
+          "workGrid": [
+            336,
+            245
+          ],
+          "targetShortSide": 192,
+          "nodes": 37632,
+          "ms": 2009.5
+        },
+        "productMobile": {
+          "workGrid": [
+            187,
+            137
+          ],
+          "targetShortSide": 192,
+          "nodes": 11663,
+          "ms": 492.7
+        },
+        "productBigBox": {
+          "workGrid": [
+            159,
+            107
+          ],
+          "targetShortSide": 192,
+          "nodes": 13761,
+          "ms": 547.9,
+          "holesFilled": 0
+        }
+      }
+    },
+    "uat-6-mobile-states": {
+      "stateA": "manager",
+      "stateB": "refine",
+      "stateC": "adjust",
+      "targets": {
+        "mask-layer-reset": [
+          69,
+          44
+        ],
+        "mask-layer-cancel": [
+          75,
+          44
+        ],
+        "mask-layer-apply": [
+          51,
+          44
+        ],
+        "mask-object-tool-object-rect": [
+          89,
+          44
+        ],
+        "mask-object-tool-object-foreground": [
+          89,
+          44
+        ],
+        "mask-object-tool-object-background": [
+          89,
+          44
+        ],
+        "mask-object-tool-brush": [
+          89,
+          44
+        ],
+        "mask-advanced-toggle": [
+          364,
+          44
+        ],
+        "mask-stage-to-adjust": [
+          59,
+          44
+        ],
+        "overlay": [
+          234,
+          351
+        ],
+        "viewport": [
+          390,
+          844
+        ]
+      },
+      "adjustVisible": 1
+    },
+    "uat-7-worker": {
+      "workerRun": {
+        "worker": true,
+        "syncCallMs": 6,
+        "solveMs": 1274,
+        "maxGapMs": 14,
+        "samples": 159,
+        "state": "ready"
+      },
+      "inlineRun": {
+        "worker": false,
+        "syncCallMs": 1298,
+        "solveMs": 1298,
+        "maxGapMs": 0,
+        "samples": 0,
+        "state": "ready"
+      },
+      "grid": [
+        384,
+        576
+      ],
+      "operable": {
+        "switchedAt": 0.3,
+        "mode": "alpha",
+        "stage": "refine"
+      },
+      "metrics": {
+        "alphaCompiles": 6,
+        "canvasBuilds": 0,
+        "textureUploads": 0,
+        "textureReleases": 0,
+        "planBuilds": 0,
+        "runtimeCacheHits": 41,
+        "objectSolves": 5,
+        "objectSolveHits": 2,
+        "objectSolveDiscards": 0,
+        "objectWorkerPosts": 3,
+        "objectWorkerFaults": 0
+      },
+      "note": "maxGapMs = longest gap between 8 ms timer ticks while the job ran (no React render involved); solveMs = wall time until the entry left the solving state. The app-level preview render in this container (software GL) is itself a ~1.4 s long task, so it is measured separately from the solve."
+    }
+  },
+  "errors": []
+}

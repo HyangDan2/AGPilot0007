@@ -31,6 +31,16 @@ export interface FrameProjection {
   map: (point: { x: number; y: number }) => { x: number; y: number };
   /** Stable key for caching: the matrix and framing, not the buffers. */
   key: string;
+  /**
+   * WO-HF-04.2.1 · FIX-04 — the same map as plain numbers, for the mask worker.
+   * A function cannot cross a `postMessage` boundary, so the worker rebuilds the
+   * identical chain from these fields (`buildProjectionMap`).
+   */
+  serial: {
+    aspect: number;
+    framing: GeometryTransform;
+    homography: number[] | null;
+  };
 }
 
 const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
@@ -79,6 +89,30 @@ export function frameProjection(
     map: (point) => {
       const corrected = geometryToSource(point, framing, sourceAspect);
       return matrix ? applyOpticalHomography(matrix, corrected) : corrected;
+    },
+    serial: {
+      aspect: sourceAspect,
+      framing: framing.crop
+        ? {
+            rotation: framing.rotation,
+            straighten: framing.straighten,
+            flipHorizontal: framing.flipHorizontal,
+            flipVertical: framing.flipVertical,
+            crop: {
+              x: framing.crop.x,
+              y: framing.crop.y,
+              width: framing.crop.width,
+              height: framing.crop.height,
+            },
+          }
+        : {
+            rotation: framing.rotation,
+            straighten: framing.straighten,
+            flipHorizontal: framing.flipHorizontal,
+            flipVertical: framing.flipVertical,
+            crop: null,
+          },
+      homography: matrix ? [...matrix] : null,
     },
   };
 }

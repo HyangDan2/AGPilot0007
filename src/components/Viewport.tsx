@@ -124,6 +124,9 @@ export const Viewport: React.FC = () => {
   // back in the frame: a guide line can only be drawn on an edge the user can
   // see, so a zoomed/panned view is reset to fit when the tool opens.
   const maskEditing = useMaskLayerUiStore((s) => s.editing);
+  // WO-HF-04.2.1 (FIX-04) — a solved object cut is not a store edit, so the
+  // preview has to be told to draw again when the worker answers.
+  const objectSolveVersion = useMaskLayerUiStore((s) => s.objectSolveVersion);
   const guidedUprightActive = useEditorStore((s) => s.guidedUpright.active);
   // WO-HF-04: like Guided Upright, mask editing needs the whole photo in the
   // frame — a mask cannot be painted on an edge the user cannot see.
@@ -584,7 +587,7 @@ export const Viewport: React.FC = () => {
   // Render on adjustments or comparison mode changes without recreating textures
   useEffect(() => {
     requestRender();
-  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, maskLayers, lensBlur, compareMode, isPressHolding, splitPos, matteVersion, depthFieldVersion, requestRender]);
+  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, maskLayers, lensBlur, compareMode, isPressHolding, splitPos, matteVersion, depthFieldVersion, objectSolveVersion, requestRender]);
 
   // Step zoom around center helper
   const zoomByStep = useCallback((factor: number) => {
