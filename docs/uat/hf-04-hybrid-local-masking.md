@@ -341,7 +341,7 @@
 | 머리카락 (0.330, 0.300) | 1 | 1 | 불변 |
 | 배경 (0.050, 0.500) | 0 | 0 | 불변 |
 
-- 교정 통계: **내부 구멍 8개 / 206셀 전부 채움**, closing 16셀, 섬 제거 0, 객체 35,761셀. 교정 시간은 같은 솔브에서 측정(1,181 ms 중 후처리는 수 ms).
+- 교정 통계: **내부 구멍 8개 / 206셀 전부 채움**, closing 16셀, 섬 제거 0, 객체 35,761셀. 교정 시간은 같은 솔브에서 측정(1,369 ms 중 후처리는 수 ms).
 - 제품 알파와 엔진 알파의 **최대 채널 차 0** — 갤러리 이미지가 제품 경로 그대로임을 확인.
 - Before/After: [`case1-portrait-before-alpha.png`](./hf-04/assets/hf0421/case1-portrait-before-alpha.png) · [`case1-portrait-after-alpha.png`](./hf-04/assets/hf0421/case1-portrait-after-alpha.png), 눈 확대: [`case1-eye-zoom.png`](./hf-04/assets/hf0421/case1-eye-zoom.png)
 
@@ -487,6 +487,7 @@
 - 전체 단위 검사: **915건 통과 / 2건 skip**. `raw*` 5개 스위트는 이 컨테이너의 `node_modules` 심볼릭 링크 때문에 flashraw `.wasm?url` 로딩이 거부되어 **기준 `4fe80f6`에서도 동일하게 실패**합니다(변경과 무관)
 - Production Build: `npm run build` **1회 통과**
 - 대상 UAT 1~7: 위 표. `measurements.json`의 `errors` 배열 **0건**
+- 이전 단계의 하네스 `tools/qa/hf042-uat.mjs`(04.2)는 당시 UI의 `mask-layer-details-toggle`을 사용합니다. 3단계 UI에서 그 토글이 사라졌으므로 04.2.1 이후로는 **`tools/qa/hf0421-uat.mjs`가 정본**입니다(04.2 하네스는 이력 보존용).
 
 ## 20. 확인하지 못한 것 (04.2.1 추가)
 
