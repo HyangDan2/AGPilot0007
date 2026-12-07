@@ -120,12 +120,14 @@ const report: string[] = [];
     cells.push({ width: CELL, height: CELL, data });
     labels.push(`${weights.length} taps`);
   }
-  const dense = denseApertureKernel(CELL * 0.45, 6, 0, 8);
+  const dense = denseApertureKernel(CELL * 0.35, 6, 0, 8);
   const data = new Uint8Array(CELL * CELL * 4);
   for (let y = 0; y < CELL; y++) {
     for (let x = 0; x < CELL; x++) {
-      const kx = x - Math.floor(dense.size / 2) + (CELL - dense.size) / 2;
-      const ky = y - Math.floor(dense.size / 2) + (CELL - dense.size) / 2;
+      // Map the kernel image onto the cell proportionally so the aperture is
+      // centred and never clipped by the cell border.
+      const kx = Math.round(x - (CELL - dense.size) / 2);
+      const ky = Math.round(y - (CELL - dense.size) / 2);
       const inside = kx >= 0 && ky >= 0 && kx < dense.size && ky < dense.size;
       const v = inside ? Math.min(1, dense.weights[ky * dense.size + kx] * dense.area * 1.6) : 0;
       const i = (y * CELL + x) * 4;
