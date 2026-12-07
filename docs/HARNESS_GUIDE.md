@@ -200,3 +200,21 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - **Export 준비 게이트**: `src/engine/local/maskExportGate.ts`가 활성 마스크의 `objectPending`/`semanticPending`/`matteMissing`(matte 로딩 중)을 기다리고, `objectFailed`/`semanticFailed`/matte 없음은 레이어 이름과 이유를 담아 명시적으로 차단합니다. Export 다이얼로그는 `waiting` 단계에서 최대 45초 대기 후 차단 메시지를 보여줍니다. 마스크가 pending/failed인 채로 조용히 빠진 PNG를 내보내지 않습니다.
 - **검증**: `npx vitest run tests/model-residency* tests/semantic-worker-reliability.test.ts tests/lens-depth-cache.test.ts tests/mask-export-gate.test.ts tests/depth-runner.test.ts`, `npx tsc --noEmit`, `npm run build`. 실사진 UAT: `LD_LIBRARY_PATH=/workspace/.libs node tools/qa/hf05-uat.mjs --out docs/uat/hf-05/assets --shots /workspace/downloads/agpilot0007-hf05` (`--only 1,3`). 결과는 `docs/uat/hf-05-release-stabilization.md`.
 - 이 컨테이너는 `RLIMIT_DATA` 2GB라 세 모델을 한 렌더러에서 연속 로드할 때 워커 종료 없이는 탭이 죽습니다. 위 “residency 해제 시 워커 종료”는 그 한도 안에서 시나리오 3을 통과시키는 조건이기도 합니다. 실기기(iOS/Android) GPU·메모리 수치는 `PO UAT`로 분리합니다.
+
+## Optical Sampling (WO-HF-06.1)
+
+- **Prefilter 계약**: `src/engine/optical/lensBlur.ts`의 `psfCellPx`/`psfPrefilterLevel`/`planPrefilterLevel`이
+  탭 cell(`R·√(π/N)`)과 mip level(`log2(cell·0.5)`)을 정합니다. level 0은 prefilter 없음이며 기존 경로와
+  바이트 단위로 동일합니다. `shortSide`는 **출력** 해상도입니다(preview/export/타일 동일 level).
+- **렌더러**: `RenderTarget.ensure(w,h,mipmapped)` + `generateMips()`. mip 생성이 실패하면 `0`을 돌려주고
+  호출자는 `u_q02_lens_prefilter.y=0`(level 0)으로 폴백합니다. lens scene target만 mip을 가지며, prefilter가
+  필요 없는 plan에서는 mip 체인을 만들지 않습니다.
+- **CPU 레퍼런스**: `blurRgbaReference(src, w, h, plan, { guard, prefilter })`. `prefilter:false`가 HF-05
+  기준 동작이고, 기본값이 개선 경로입니다. GLSL `textureLod`와 같은 삼선형 mip 샘플을 씁니다.
+- **검증**: `npx vitest run tests/hf061-prefilter.test.ts tests/lens-blur.test.ts tests/alpha-psf.test.ts tests/hybrid-optics.test.ts tests/lens-tiled.test.ts`.
+- **측정 도구** (`tools/hf061/`, 모두 `vite-node`로 실행):
+  - `isolation.ts` — 단계별 원인 사다리(탭 수/guard/boost/preview) vs 면적 적분 reference
+  - `gallery.ts` — PSF 분포·Impulse·조리개별 Bokeh·배경 확대·Preview/Export Diff 갤러리 생성
+  - `gpu-run.ts` — 실제 GLSL chunk를 WebGL2(SwiftShader)로 렌더해 GPU/CPU parity·프레임 타임 측정
+    (`LD_LIBRARY_PATH=/workspace/work/hf061/chromelibs/usr/lib/x86_64-linux-gnu`)
+  - 결과: `downloads/agpilot0007_hf061/`, 해설: `docs/hf-06/WO-HF-06.1-optical-sampling.md`

@@ -5,7 +5,13 @@ import { buildCurveTexture, CURVE_SAMPLES } from '../color/userCurves';
 import { getEffectiveCamera } from '../../films/cameraEffects';
 import { createDateStamp } from '../overlay/dateStamp';
 import { VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE } from './shaderManager';
-import { LENS_BLUR_FRAGMENT, LENS_PLATE_FRAGMENT } from '../optical/lensBlur';
+import {
+  LENS_BLUR_FRAGMENT,
+  LENS_PLATE_FRAGMENT,
+  PSF_PREFILTER_FOOTPRINT,
+  PSF_PREFILTER_MAX_LEVEL,
+  psfPrefilterLevel,
+} from '../optical/lensBlur';
 import { plateRadiusPx } from '../optical/alphaMatte';
 import type { LensBlurPlan } from '../contracts/lensBlur';
 import { lensDepthUploadKey, shouldUploadLensDepth } from '../../components/optical/lensStageCache';
@@ -55,7 +61,7 @@ const LENS_UNIFORM_NAMES = [
   'u_q02_lens_focus_range', 'u_q02_lens_falloff', 'u_q02_lens_max_coc',
   'u_q02_lens_guard', 'u_q02_lens_highlight_boost', 'u_q02_lens_alpha_guard',
   'u_q02_lens_plate', 'u_q02_lens_alpha', 'u_q02_lens_alpha_rect', 'u_q02_lens_alpha_mode',
-  'u_q02_lens_alpha_composite', 'u_q02_lens_plate_mode',
+  'u_q02_lens_alpha_composite', 'u_q02_lens_plate_mode', 'u_q02_lens_prefilter',
 ];
 
 const PLATE_UNIFORM_NAMES = [
@@ -102,6 +108,9 @@ export class WebGL2FilmRenderer {
   private localGroupCount = 0;
   private warnedLocalBudget = false;
   private lensSourceTarget: RenderTarget | null = null;
+  /** WO-HF-06.1 — whether this frame's lens scene target carries a mip chain. */
+  private lensPrefilterWanted = false;
+  private lensPrefilterLevels = 0;
   private lensProgram: WebGLProgram | null = null;
   private lensUniforms: Record<string, WebGLUniformLocation | null> = {};
   private lensPsfTexture: WebGLTexture | null = null;
@@ -120,6 +129,11 @@ export class WebGL2FilmRenderer {
   /** Count/message of lens passes that fell back to the graded frame (P0 item 8). */
   private lensFailureCount = 0;
   private lensFailureMessage = '';
+
+  /** Mip levels actually used by the last lens prefilter (0 = baseline gather). */
+  get lensPrefilterMipLevels(): number {
+    return this.lensPrefilterLevels;
+  }
 
   /** How many lens passes this renderer has dropped; a rise means a fresh failure. */
   get lensFailures(): number {
@@ -600,7 +614,11 @@ export class WebGL2FilmRenderer {
     if (lens) {
       try {
         this.lensSourceTarget ??= new RenderTarget(gl);
-        this.lensSourceTarget.ensure(this.canvas.width, this.canvas.height);
+        // WO-HF-06.1: the CoC-aware prefilter reads a mip chain of this same
+        // texture. It is allocated only when this plan's tap lattice is coarser
+        // than a texel, so a small-CoC or low-blur frame keeps the plain target.
+        this.lensPrefilterWanted = psfPrefilterLevel(lens.maxCocPx, lens.tapCount, PSF_PREFILTER_MAX_LEVEL) > 0;
+        this.lensSourceTarget.ensure(this.canvas.width, this.canvas.height, this.lensPrefilterWanted);
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.lensSourceTarget.handle);
       } catch (error) {
         // No room for the intermediate scene target: draw the graded frame
@@ -862,9 +880,33 @@ export class WebGL2FilmRenderer {
     gl.useProgram(program);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
 
+    // WO-HF-06.1 — refresh the prefilter chain from the scene just drawn. A
+    // driver that refuses float mip generation reports 0, and the gather then
+    // samples level 0 with the plain filter: baseline behaviour, never black.
+    let levels = 0;
+    if (this.lensPrefilterWanted && this.lensSourceTarget) {
+      levels = this.lensSourceTarget.generateMips(this.canvas.width, this.canvas.height);
+      if (levels === 0) {
+        gl.bindTexture(gl.TEXTURE_2D, scene);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      }
+    }
+    this.lensPrefilterLevels = levels;
+
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, scene);
     gl.uniform1i(u.u_q02_lens_scene, 0);
+    // Tap cell radius == maxCocPx * sqrt(pi / taps); the prefilter footprint is a
+    // fixed fraction of it, expressed in CoC units and px on the output short
+    // side (not the canvas or a tile crop, so preview/export/tiles agree).
+    const shortSide = Math.max(1, Math.min(plan.outputWidth, plan.outputHeight));
+    const usableLevels = Math.max(0, Math.min(levels, PSF_PREFILTER_MAX_LEVEL));
+    gl.uniform3f(
+      u.u_q02_lens_prefilter,
+      Math.sqrt(Math.PI / Math.max(1, plan.tapCount)) * PSF_PREFILTER_FOOTPRINT,
+      usableLevels,
+      shortSide,
+    );
 
     if (!this.lensPsfTexture) {
       this.lensPsfTexture = gl.createTexture();

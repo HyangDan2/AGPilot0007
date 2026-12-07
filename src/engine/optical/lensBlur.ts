@@ -45,6 +45,20 @@ export const MAX_TAPS = 64;
 export const DEPTH_GUARD_BAND = 0.08;
 export const DEPTH_GUARD_STRENGTH = 1;
 
+/**
+ * WO-HF-06.1 — CoC-aware prefilter contract.
+ *
+ * A finite tap set turns the aperture integral into a quadrature on a lattice of
+ * spacing `cell = maxCocPx * sqrt(pi / taps)`. Source detail finer than that
+ * spacing aliases into a repeating grid, so each tap reads a prefiltered copy of
+ * the scene (mip level chosen per pixel) whose footprint is a fixed fraction of
+ * the cell. Half a cell keeps the extra blur inside the aperture PSF while
+ * removing the frequencies the gather cannot resolve. Below ~1 texel the level is
+ * 0 and the gather is byte-identical to the HF-05 baseline.
+ */
+export const PSF_PREFILTER_FOOTPRINT = 0.5;
+export const PSF_PREFILTER_MAX_LEVEL = 4;
+
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 const EPSILON = 1e-6;
 
@@ -86,6 +100,48 @@ function insideAperture(theta: number, radius: number, aperture: ApertureShape):
   const roundness = clamp(aperture.roundness, 0, 1);
   const limit = roundness + (1 - roundness) * polygonRadius(theta, aperture.blades, aperture.rotation);
   return radius <= limit;
+}
+
+/**
+ * Tap cell radius in pixels for a CoC radius: an area-uniform aperture PSF with
+ * `taps` samples has one sample per `pi * R^2 / taps` px^2, i.e. a cell radius of
+ * `R * sqrt(pi / taps)`. This is the gather's effective sample spacing, and the
+ * footprint the prefilter has to cover.
+ */
+export function psfCellPx(cocPx: number, taps: number): number {
+  return Math.max(0, finite(cocPx, 0)) * Math.sqrt(Math.PI / Math.max(1, Math.floor(finite(taps, 1))));
+}
+
+/**
+ * Mip level for the CoC-aware source prefilter (fractional: GPUs sample two
+ * levels trilinearly). 0 means "no prefilter" and is returned for every CoC
+ * whose tap cell is smaller than one texel, so small-CoC frames keep the
+ * baseline gather exactly.
+ */
+export function psfPrefilterLevel(
+  cocPx: number,
+  taps: number,
+  maxLevel = PSF_PREFILTER_MAX_LEVEL,
+): number {
+  const cell = psfCellPx(cocPx, taps) * PSF_PREFILTER_FOOTPRINT;
+  if (!(cell > 1)) return 0;
+  return Math.min(Math.max(0, maxLevel), Math.log2(cell));
+}
+
+/**
+ * Prefilter level for one plan at a given (normalized) CoC. Defined on the
+ * output short side so a half-res preview and a full-res export choose the same
+ * level for the same recipe — the WO's "same optical model" requirement.
+ */
+export function planPrefilterLevel(
+  plan: Pick<LensBlurPlan, 'outputWidth' | 'outputHeight'>,
+  cocShortSide: number,
+  tapCount: number,
+  maxLevel = PSF_PREFILTER_MAX_LEVEL,
+): number {
+  const shortSide = Math.min(plan.outputWidth, plan.outputHeight);
+  const usable = Math.max(0, Math.min(maxLevel, Math.floor(Math.log2(Math.max(1, shortSide)))));
+  return psfPrefilterLevel(cocShortSide * shortSide, tapCount, usable);
 }
 
 /**
@@ -465,6 +521,60 @@ function sampleBilinear(
   }
 }
 
+interface MipLevel {
+  data: Float32Array;
+  width: number;
+  height: number;
+}
+
+/** Box-filtered 2x2 mip chain, mirroring `GL_LINEAR_MIPMAP_LINEAR` generation. */
+function buildMipChain(src: Float32Array, width: number, height: number, levels: number): MipLevel[] {
+  const mips: MipLevel[] = [{ data: src, width, height }];
+  for (let level = 1; level <= levels; level++) {
+    const previous = mips[level - 1];
+    const w = Math.max(1, previous.width >> 1);
+    const h = Math.max(1, previous.height >> 1);
+    const data = new Float32Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.min(previous.width - 1, x * 2);
+        const x1 = Math.min(previous.width - 1, x * 2 + 1);
+        const y0 = Math.min(previous.height - 1, y * 2);
+        const y1 = Math.min(previous.height - 1, y * 2 + 1);
+        const i00 = (y0 * previous.width + x0) * 4;
+        const i10 = (y0 * previous.width + x1) * 4;
+        const i01 = (y1 * previous.width + x0) * 4;
+        const i11 = (y1 * previous.width + x1) * 4;
+        for (let c = 0; c < 4; c++) {
+          data[(y * w + x) * 4 + c] =
+            (previous.data[i00 + c] + previous.data[i10 + c] + previous.data[i01 + c] + previous.data[i11 + c]) * 0.25;
+        }
+      }
+    }
+    mips.push({ data, width: w, height: h });
+  }
+  return mips;
+}
+
+/** Trilinear fetch across the prefilter chain (`level` may be fractional). */
+function sampleMip(
+  mips: readonly MipLevel[],
+  level: number,
+  u: number,
+  v: number,
+  out: number[],
+): void {
+  const clamped = Math.max(0, Math.min(mips.length - 1, level));
+  const low = Math.floor(clamped);
+  const high = Math.min(mips.length - 1, low + 1);
+  const frac = clamped - low;
+  sampleBilinear(mips[low].data, mips[low].width, mips[low].height, u, v, out);
+  if (frac <= 1e-4 || high === low) return;
+  const other = [0, 0, 0, 0];
+  sampleBilinear(mips[high].data, mips[high].width, mips[high].height, u, v, other);
+  for (let c = 0; c < 4; c++) out[c] = out[c] * (1 - frac) + other[c] * frac;
+}
+
 function depthAt(
   depth: Float32Array,
   width: number,
@@ -509,7 +619,7 @@ export function blurRgbaReference(
   width: number,
   height: number,
   plan: LensBlurPlan,
-  options: { guard?: boolean } = {},
+  options: { guard?: boolean; prefilter?: boolean } = {},
 ): Float32Array {
   if (src.length !== width * height * 4) throw new Error('RGBA buffer size mismatch');
   if (width !== plan.width || height !== plan.height) throw new Error('Lens plan size mismatch');
@@ -523,6 +633,21 @@ export function blurRgbaReference(
   const taps = tapsFromPsf(plan);
   const out = new Float32Array(src.length);
   const sample = [0, 0, 0, 0];
+  // WO-HF-06.1 — CoC-aware prefilter. Built once per call and only when the tap
+  // lattice is coarser than a texel, so small-CoC renders keep the baseline
+  // gather bit-for-bit. Footprint is defined in output-resolution pixels so a
+  // half-res preview and a full-res export agree on the level.
+  const shortSide = Math.min(plan.outputWidth, plan.outputHeight);
+  const maxLevel = Math.max(
+    0,
+    Math.min(PSF_PREFILTER_MAX_LEVEL, Math.floor(Math.log2(Math.max(1, shortSide)))),
+  );
+  const mips =
+    options.prefilter !== false &&
+    maxLevel > 0 &&
+    psfPrefilterLevel(plan.maxCocShortSide * shortSide, plan.tapCount, maxLevel) > 0
+      ? buildMipChain(src, width, height, maxLevel)
+      : null;
 
   for (let y = 0; y < height; y++) {
     const v = (y + 0.5) / height;
@@ -542,6 +667,7 @@ export function blurRgbaReference(
       }
       const du = coc / scaleU;
       const dv = coc / scaleV;
+      const prefilterLevel = mips ? planPrefilterLevel(plan, coc, plan.tapCount, maxLevel) : 0;
       const centerAlpha = alphaGuard > 0 && plan.alpha ? sampleAlpha(plan.alpha, u, v) : 0;
       let r = 0;
       let g = 0;
@@ -550,7 +676,8 @@ export function blurRgbaReference(
       for (const tap of taps) {
         const su = u + tap.offset.x * du;
         const sv = v + tap.offset.y * dv;
-        sampleBilinear(src, width, height, su, sv, sample);
+        if (mips && prefilterLevel > 0) sampleMip(mips, prefilterLevel, su, sv, sample);
+        else sampleBilinear(src, width, height, su, sv, sample);
         let weight = tap.weight;
         if (useGuard && plan.depth) {
           const tapDepth = depthAt(plan.depth, width, height, su, sv);
@@ -624,6 +751,9 @@ uniform float u_q02_lens_max_coc;
 uniform vec4 u_q02_lens_guard;
 uniform float u_q02_lens_highlight_boost;
 uniform float u_q02_lens_alpha_guard;
+// WO-HF-06.1 — CoC-aware source prefilter: x = tap cell radius per unit CoC at
+// the output short side, y = highest mip level that exists, z = short side in px.
+uniform vec3 u_q02_lens_prefilter;
 
 float q02_lens_depth(vec2 uv) {
   if (u_q02_lens_use_depth == 1) return texture(u_q02_lens_depth, uv).r;
@@ -647,6 +777,12 @@ vec3 q02_lens_source(vec3 fallback, vec2 uv) {
   return fallback;
 }
 
+float q02_lens_lod(float coc) {
+  if (u_q02_lens_prefilter.y <= 0.0) return 0.0;
+  float cell = coc * u_q02_lens_prefilter.z * u_q02_lens_prefilter.x;
+  return clamp(log2(max(cell, 1e-4)), 0.0, u_q02_lens_prefilter.y);
+}
+
 float q02_lens_coc(float depth) {
   float delta = abs(depth - u_q02_lens_focus_plane) - u_q02_lens_focus_range * 0.5;
   return u_q02_lens_max_coc * smoothstep(0.0, 1.0, delta / u_q02_lens_falloff);
@@ -660,6 +796,7 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
   vec2 scale = vec2(max(1.0, u_q02_lens_aspect), max(1.0, 1.0 / u_q02_lens_aspect));
   vec2 step_uv = coc / scale;
   float band = max(u_q02_lens_guard.x, 1e-4);
+  float lod = q02_lens_lod(coc);
   vec3 sum = vec3(0.0);
   float total = 0.0;
   for (int i = 0; i < 64; i++) {
@@ -668,7 +805,7 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     vec2 suv = uv + tap.xy * step_uv;
     vec3 sampled = (u_q02_lens_alpha_mode == 1 && u_q02_lens_plate_mode == 1)
       ? q02_lens_source(color, suv)
-      : texture(u_q02_lens_scene, suv).rgb;
+      : textureLod(u_q02_lens_scene, suv, lod).rgb;
     float weight = tap.z;
     if (u_q02_lens_guard.y > 0.0 && u_q02_lens_use_depth == 1) {
       float tapDepth = texture(u_q02_lens_depth, suv).r;
