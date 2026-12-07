@@ -129,6 +129,6 @@ p95 1.4 s는 소프트웨어 GL에서 Depth Focus 첫 재계획(392→프리뷰 
 
 - `npx tsc --noEmit` — 통과
 - `npx vitest run` — 106 파일 / **969 통과**, 2 skip, RAW 5파일은 기존 Vite 캐시 환경 이슈(`Denied ID … flashraw_simd.wasm?url`)로 수집 실패(이번 변경과 무관, HF-04 기록과 동일)
-- `npm run build` — 결과는 최종 보고 참조
+- `npm run build` — **성공** (26.36 s, PWA precache 58 entries, `NODE_OPTIONS=--max-old-space-size=1400 --max-semi-space-size=64`)
 - 신규 검사: `tests/semantic-worker-reliability.test.ts`(8), `tests/lens-depth-cache.test.ts`(8), `tests/mask-export-gate.test.ts`(8), `tests/model-residency` 확장 3건(depth-runner), `tests/depth-runner.test.ts`(11)
 - UAT: 위 §2의 `tools/qa/hf05-uat.mjs` 7케이스, 오류 0
