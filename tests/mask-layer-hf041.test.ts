@@ -156,7 +156,9 @@ describe('FIX-01 — async photo isolation', () => {
     );
 
     const request = ensureSubjectMatte();
-    await Promise.resolve();
+    // FIX-02: the runner claims the single-resident slot before it starts, so
+    // the mocked segment is reached a macrotask later.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(currentSubjectMatteRequest()?.photoKey).toBe('photo-a');
 
     // The user switches to photo B while A is still inferring.
@@ -196,7 +198,7 @@ describe('FIX-01 — async photo isolation', () => {
         }),
     );
     const request = ensureSubjectMatte();
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     invalidateSubjectMatteRequests();
     progress.tick?.({ phase: 'infer', ratio: 0.5 });
     matteRunner.pending[0].reject(new Error('cancelled'));

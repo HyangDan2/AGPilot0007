@@ -98,6 +98,8 @@ export interface CompiledMaskLayerAlpha {
 
 export interface CompiledMaskLayer {
   id: string;
+  /** Layer name at compile time (export gate messages / future UI). */
+  name: string;
   revision: number;
   adjustmentRevision: number;
   opacity: number;
@@ -686,6 +688,7 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
   if (matteMissing) {
     return {
       id: layer.id,
+      name: layer.name,
       revision: layer.revision,
       adjustmentRevision: layer.adjustmentRevision,
       opacity: layer.opacity,
@@ -736,6 +739,7 @@ export function compileMaskLayer(layer: MaskLayer, ctx: MaskSourceContext, coord
   }
   return {
     id: layer.id,
+    name: layer.name,
     revision: layer.revision,
     adjustmentRevision: layer.adjustmentRevision,
     opacity: layer.opacity,
@@ -803,6 +807,7 @@ export function maskAlphaIdentity(state: MaskLayerState, grid: MaskGrid): string
     .filter((layer) => layer.enabled)
     .map((layer) => ({
       id: layer.id,
+      name: layer.name,
       revision: layer.revision,
       inverted: layer.inverted,
       feather: layer.feather,

@@ -138,7 +138,12 @@ export type MatteWorkerResponse =
       provider?: 'webgpu' | 'wasm';
       timings?: MatteStageTimings;
     }
-  | { id: number; type: 'released'; releaseMs: number }
+  /**
+   * WO-HF-05 · FIX-02 — the session is actually gone. `ok: false` means the
+   * runtime refused to release (or threw); the client keeps reporting the owner
+   * as resident so the next claim does not load on top of a live arena.
+   */
+  | { id: number; type: 'released'; releaseMs: number; ok?: boolean; message?: string }
   | {
       id: number;
       type: 'result';

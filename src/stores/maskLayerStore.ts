@@ -49,6 +49,8 @@ import {
 } from '../engine/local/objectSelectionAsync';
 import { cancelObjectSolve } from '../engine/local/objectSelectionClient';
 import {
+  clearFailedSemanticCoverage,
+  discardSemanticInFlight,
   invalidateAllSemanticCoverage,
   setSemanticSolveListener,
 } from '../engine/local/semanticSolveAsync';
@@ -830,7 +832,9 @@ export const useMaskLayerUiStore = create<MaskLayerUiState>((set, get) => {
     },
 
     retrySemanticSolve: () => {
-      invalidateAllSemanticCoverage();
+      // FIX-02: only failed answers are dropped — solved maps for other photos
+      // stay cached instead of paying for another forward pass.
+      clearFailedSemanticCoverage();
       set({ notice: null });
     },
 
@@ -946,7 +950,8 @@ export function startMaskLayerBridge(): void {
       resetMaskLayerRuntimeCache();
       invalidateAllObjectCoverage();
       cancelObjectSolve();
-      invalidateAllSemanticCoverage();
+      // FIX-02: abandon in-flight labels, keep solved class maps per photo.
+      discardSemanticInFlight();
       cancelSemanticSolve();
       const ui = useMaskLayerUiStore.getState();
       if (ui.editing) ui.closeEditor();

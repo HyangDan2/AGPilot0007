@@ -200,13 +200,8 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const setDepthFailure = useDepthUiStore((store) => store.setDepthFailure);
   const clearDepthState = useDepthUiStore((store) => store.clearDepth);
 
-  useEffect(() => {
-    const runner = getSubjectMatteRunner();
-    return getModelResidency().register('matte', {
-      release: () => runner.releaseSession('residency'),
-      holds: () => runner.hasSession,
-    });
-  }, []);
+  // FIX-02: the matte runner registers itself with the residency coordinator,
+  // so the policy also covers a session built before this panel ever mounted.
 
   useEffect(() => {
     const node = panelRef.current;
@@ -411,7 +406,17 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
       // matte graph is built (sequential execution, previous model released).
       getModelResidency()
         .claim('matte')
-        .then(() => runner.segment(source, onProgress, image.previewCanvas))
+        .then((claim) => {
+          // FIX-02: a release that failed means the previous arena may still be
+          // resident; do not build the matte session on top of it.
+          if (!claim.ok) {
+            throw new MatteRunError(
+              'runtime',
+              `The previous model could not release its memory (${claim.failed.join(', ')}); the subject model was not started.`,
+            );
+          }
+          return runner.segment(source, onProgress, image.previewCanvas);
+        })
         .then((result) => {
           setMatteAlpha(result.alpha, {
             width: result.width,

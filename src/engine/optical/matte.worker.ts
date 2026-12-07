@@ -62,6 +62,13 @@ let initPromise: Promise<ReadyState> | null = null;
 let running = 0;
 /** Set when a release arrived mid-run, so the session dies after the alpha is out. */
 let releasePending = false;
+/**
+ * WO-HF-05 · FIX-02 — release acknowledgements that are still waiting for the
+ * running inference to leave. The old code answered `released` immediately (ms 0)
+ * and the residency coordinator then let the next model load while this arena was
+ * still live; the ack now goes out only after `session.release()` has settled.
+ */
+const releaseWaiters: number[] = [];
 let initOrtUrl: string | undefined;
 let initModelUrl: string | undefined;
 let initMobile: boolean | undefined;
@@ -102,18 +109,45 @@ function progress(id: number, phase: MatteWorkerProgress): void {
  * that is the cheap half of the teardown, and re-evaluating the runtime is what
  * an iOS tab cannot afford twice.
  */
-async function releaseReady(): Promise<number> {
+export interface MatteReleaseReport {
+  releaseMs: number;
+  ok: boolean;
+  message?: string;
+}
+
+async function releaseReady(): Promise<MatteReleaseReport> {
   const state = ready;
-  ready = null;
-  initPromise = null;
-  if (!state) return 0;
+  if (!state) {
+    initPromise = null;
+    return { releaseMs: 0, ok: true };
+  }
   const started = performance.now();
   try {
     await state.session.release?.();
+    ready = null;
+    initPromise = null;
+    return { releaseMs: Math.round((performance.now() - started) * 10) / 10, ok: true };
   } catch (error) {
-    console.warn('[Subject matte] session release failed:', (error as Error)?.message ?? error);
+    // The arena may still be resident: keep the state so a retry can release it
+    // and so the client does not report this owner as gone.
+    const message = (error as Error)?.message ?? String(error);
+    console.warn('[Subject matte] session release failed:', message);
+    return { releaseMs: Math.round((performance.now() - started) * 10) / 10, ok: false, message };
   }
-  return performance.now() - started;
+}
+
+/**
+ * Answers every release request that arrived while an inference was running,
+ * once that inference has left the session. Awaited from both `handleRun` and
+ * `handleRefine` finally blocks (the refine path used to leave a pending release
+ * unanswered until the next run).
+ */
+async function flushReleaseWaiters(force = false): Promise<void> {
+  if (!force && releaseWaiters.length === 0) return;
+  const ids = releaseWaiters.splice(0);
+  releasePending = false;
+  const report = await releaseReady();
+  for (const id of ids) post({ id, type: 'released', ...report });
 }
 
 function errorCode(error: unknown): 'network' | 'integrity' | 'unsupported' | 'runtime' {
@@ -555,15 +589,14 @@ async function handleRun(
     running -= 1;
     if (releaseAfterRun || releasePending) {
       // A release that arrived during the run waits for the alpha to leave.
-      releasePending = false;
       const releaseStart = performance.now();
-      await releaseReady();
+      await flushReleaseWaiters(releaseAfterRun);
       timings.releaseMs = performance.now() - releaseStart;
     }
   }
 }
 
-function handleRefine(
+async function handleRefine(
   id: number,
   lowAlpha: Uint8Array | undefined,
   guide: { bitmap: ImageBitmap; width: number; height: number },
@@ -571,7 +604,7 @@ function handleRefine(
   baseAlpha?: Uint8Array,
   add?: MaskData[] | null,
   erase?: MaskData[] | null,
-): void {
+): Promise<void> {
   // Counted like a run: a `release` that arrives during a refinement must wait,
   // otherwise the session dies under an inference that is still reading it.
   running += 1;
@@ -624,13 +657,15 @@ function handleRefine(
   } finally {
     guide.bitmap.close();
     running -= 1;
+    // FIX-02: a release that arrived during the refinement leaves with it.
+    if (releasePending) await flushReleaseWaiters();
   }
 }
 
 scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
   const message = event.data;
   if (message.type === 'refine') {
-    handleRefine(
+    void handleRefine(
       message.id,
       message.lowAlpha,
       {
@@ -685,13 +720,13 @@ scope.onmessage = (event: MessageEvent<MatteWorkerRequest>) => {
     return;
   }
   if (message.type === 'release' || message.type === 'dispose') {
+    // Never release the session under a running inference: queue the ack and let
+    // the run/refine `finally` answer it once the session is actually free.
+    releaseWaiters.push(message.id);
     if (running > 0) {
-      // Never release the session under a running inference: mark it and let
-      // the run's `finally` do it once the alpha is posted.
       releasePending = true;
-      post({ id: message.id, type: 'released', releaseMs: 0 });
       return;
     }
-    void releaseReady().then((releaseMs) => post({ id: message.id, type: 'released', releaseMs }));
+    void flushReleaseWaiters(true);
   }
 };

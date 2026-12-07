@@ -122,8 +122,16 @@ export async function ensureSubjectMatte(): Promise<EnsureMatteResult> {
   const source = mobile ? image.previewCanvas : image.originalElement;
   void getModelResidency()
     .claim('matte')
-    .then(() =>
-      runner.segment(
+    .then((claim) => {
+      // FIX-02: a failed release keeps the previous arena resident; loading the
+      // matte graph on top of it is the crash class this rule exists for.
+      if (!claim.ok) {
+        throw new MatteRunError(
+          'runtime',
+          `The previous model could not release its memory (${claim.failed.join(', ')}); the subject model was not started.`,
+        );
+      }
+      return runner.segment(
         source,
         (progress) => {
           // A tick from an abandoned request must not repaint the panel.
@@ -146,8 +154,8 @@ export async function ensureSubjectMatte(): Promise<EnsureMatteResult> {
           }
         },
         image.previewCanvas,
-      ),
-    )
+      );
+    })
     .then((result) => {
       // The alpha is this photo's own result either way; cache it under its key.
       writeMatteResult(key, result.modelId, result);

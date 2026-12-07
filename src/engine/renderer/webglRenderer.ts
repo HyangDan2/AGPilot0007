@@ -8,6 +8,7 @@ import { VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE } from './shaderManager';
 import { LENS_BLUR_FRAGMENT, LENS_PLATE_FRAGMENT } from '../optical/lensBlur';
 import { plateRadiusPx } from '../optical/alphaMatte';
 import type { LensBlurPlan } from '../contracts/lensBlur';
+import { lensDepthUploadKey, shouldUploadLensDepth } from '../../components/optical/lensStageCache';
 import { ParsedLut3D } from '../color/lutLoader';
 import { RenderTarget } from './renderTarget';
 import type { RenderRequest } from '../pipeline/renderSettings';
@@ -110,6 +111,8 @@ export class WebGL2FilmRenderer {
   /** Identity of the depth source last uploaded (matte buffer, or the plan's own depth). */
   private lensDepthSource: unknown = null;
   private lensDepthKey = '';
+  /** Plan the depth texture was uploaded for (FIX-01: mode identity). */
+  private lensDepthPlan: unknown = null;
   /** Reused row-flip scratch buffers: no per-frame canvas-sized allocation. */
   private flipFloatScratch: Float32Array | null = null;
   private flipByteScratch: Uint8Array | null = null;
@@ -221,7 +224,7 @@ export class WebGL2FilmRenderer {
       this.lensSourceTarget?.dispose(); this.lensSourceTarget = null;
       this.lensProgram = null; this.lensUniforms = {};
       this.lensPsfTexture = null; this.lensDepthTexture = null; this.lensFallbackDepth = null;
-      this.lensUploadedPlan = null; this.lensDepthSource = null; this.lensDepthKey = '';
+      this.lensUploadedPlan = null; this.lensDepthSource = null; this.lensDepthKey = ''; this.lensDepthPlan = null;
       this.flipFloatScratch = null; this.flipByteScratch = null;
       this.lensPlateTargets[0]?.dispose(); this.lensPlateTargets[1]?.dispose();
       this.lensPlateTargets = [null, null];
@@ -825,6 +828,7 @@ export class WebGL2FilmRenderer {
     this.lensUploadedAlpha = null;
     this.lensDepthSource = null;
     this.lensDepthKey = '';
+    this.lensDepthPlan = null;
     this.lensPlateSource = null;
     this.lensPlateKey = '';
     this.flipFloatScratch = null;
@@ -890,9 +894,17 @@ export class WebGL2FilmRenderer {
       // upload on the source identity keeps a canvas-sized R32F upload (and its
       // flipped scratch copy) off every pointer event — the reuse the P0 brief
       // asks for.
-      const depthKey = `${plan.width}x${plan.height}`;
+      // FIX-01 — mode is part of the identity. Depth mode and Subject mode both
+      // carry the same matte, so keying on the matte alone kept the previous
+      // mode's texture and the picture did not match the selected mode.
+      const depthKey = lensDepthUploadKey(plan);
       const depthSource = plan.alpha?.data ?? plan.depth;
-      if (this.lensDepthSource !== depthSource || this.lensDepthKey !== depthKey) {
+      if (
+        shouldUploadLensDepth(
+          { key: this.lensDepthKey, plan: this.lensDepthPlan, alpha: (this.lensDepthSource as Uint8Array | null) ?? null },
+          plan,
+        )
+      ) {
         const filter = this.lensDepthLinear ? gl.LINEAR : gl.NEAREST;
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
@@ -910,6 +922,7 @@ export class WebGL2FilmRenderer {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, width, height, 0, gl.RED, gl.FLOAT, flipped);
         this.lensDepthSource = depthSource;
         this.lensDepthKey = depthKey;
+        this.lensDepthPlan = plan;
       }
       gl.uniform1i(u.u_q02_lens_use_depth, 1);
     } else {
@@ -1180,7 +1193,7 @@ export class WebGL2FilmRenderer {
     if (this.lensPlateProgram) { gl.deleteProgram(this.lensPlateProgram); this.lensPlateProgram = null; }
     this.lensPlateUniforms = {}; this.lensPlateSource = null; this.lensUploadedAlpha = null;
     this.lensUniforms = {}; this.lensUploadedPlan = null;
-    this.lensDepthSource = null; this.lensDepthKey = ''; this.lensPlateKey = '';
+    this.lensDepthSource = null; this.lensDepthKey = ''; this.lensDepthPlan = null; this.lensPlateKey = '';
     this.flipFloatScratch = null; this.flipByteScratch = null;
     if (this.quadBuffer) { gl.deleteBuffer(this.quadBuffer); this.quadBuffer = null; }
     if (this.vao) { gl.deleteVertexArray(this.vao); this.vao = null; }

@@ -26,7 +26,8 @@ export type SemanticWorkerRequest =
       job: SemanticWorkerJob;
     }
   | { type: 'cancel'; epoch: number }
-  | { type: 'release' };
+  | { type: 'release'; id: number }
+  | { type: 'dispose'; id: number };
 
 export type SemanticWorkerResponse =
   | {
@@ -48,4 +49,11 @@ export type SemanticWorkerResponse =
       key: string;
       failure: SemanticFailure;
       message: string;
-    };
+    }
+  /**
+   * WO-HF-05 · FIX-02/FIX-03 — the session is actually gone (the worker waited
+   * for any running inference first). `ok: false` means the runtime refused to
+   * release; the client keeps the owner resident and refuses to load the next
+   * model on top of it.
+   */
+  | { type: 'released'; id: number; ok: boolean; message?: string; releaseMs: number };

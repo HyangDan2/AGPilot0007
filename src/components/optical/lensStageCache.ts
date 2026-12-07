@@ -39,6 +39,48 @@ export interface LensStageRequest<State = unknown> extends LensStageCacheKey {
   state: State;
 }
 
+export interface LensDepthUploadState {
+  /** Key of the upload currently in the texture. */
+  key: string;
+  /** Plan object the texture was last uploaded for. */
+  plan: unknown;
+  /** Identity of the matte the subject-mode field was derived from. */
+  alpha: Uint8Array | null;
+}
+
+/**
+ * WO-HF-05 · FIX-01 — identity of the depth texture's content.
+ *
+ * The renderer used to key this upload on `plan.alpha?.data ?? plan.depth`. Both
+ * modes carry the same matte, so switching Subject → Depth (or back) on a photo
+ * with a matte kept the texture that the *other* mode uploaded: the preview then
+ * blurred with the subject field while the panel said Depth (and vice versa).
+ * The mode and the actual data source are part of the key now.
+ */
+export function lensDepthUploadKey(plan: LensBlurPlan): string {
+  return `${plan.width}x${plan.height}|${plan.depthMode ?? 'subject'}|${plan.alpha ? 'alpha' : 'field'}`;
+}
+
+/**
+ * True when the depth texture must be re-uploaded for `plan`.
+ *
+ * - Depth mode: `plan.depth` is a freshly encoded CoC curve, so every new plan
+ *   is new content (upload once per plan, never per frame).
+ * - Subject mode with a matte: the field is a function of the matte buffer, so
+ *   an unchanged matte keeps the texture across slider drags.
+ * - Subject mode without a matte (legacy guide/depth mask): the field depends on
+ *   plan inputs that have no cheap identity, so a new plan re-uploads.
+ */
+export function shouldUploadLensDepth(
+  previous: LensDepthUploadState,
+  plan: LensBlurPlan,
+): boolean {
+  const key = lensDepthUploadKey(plan);
+  if (previous.key !== key) return true;
+  if ((plan.depthMode ?? 'subject') === 'depth' || !plan.alpha) return previous.plan !== plan;
+  return previous.alpha !== plan.alpha.data;
+}
+
 /** True when the cached plan was built from exactly these inputs. */
 export function lensStageCacheMatches<State>(
   cache: LensStageCacheEntry<State> | null,

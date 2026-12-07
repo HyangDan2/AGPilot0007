@@ -221,6 +221,38 @@ export function invalidateAllSemanticCoverage(): void {
   notify();
 }
 
+/**
+ * Photo switch / Cancel without throwing the cache away: in-flight jobs are
+ * abandoned (their answers are dropped by epoch), while solved class maps stay
+ * for their photo. FIX-02 asks for exactly this — a Semantic map that was
+ * already generated is not inferred again when the photo is reopened.
+ */
+export function discardSemanticInFlight(): void {
+  for (const [key, entry] of [...entries]) {
+    if (entry.state === 'solving') {
+      entries.delete(key);
+      const index = order.indexOf(key);
+      if (index >= 0) order.splice(index, 1);
+    }
+  }
+  pending.clear();
+  epoch += 1;
+  notify();
+}
+
+/** Retry: forget every failed answer so the next compile asks again. */
+export function clearFailedSemanticCoverage(): void {
+  for (const [key, entry] of [...entries]) {
+    if (entry.state === 'failed') {
+      entries.delete(key);
+      const index = order.indexOf(key);
+      if (index >= 0) order.splice(index, 1);
+    }
+  }
+  pending.clear();
+  notify();
+}
+
 export function failPendingSemanticCoverage(message: string): void {
   for (const active of [...pending.values()]) {
     settle(active.job, epoch, active.token, false, null, null, 'worker-error', message);

@@ -40,6 +40,8 @@ let ready: ReadyState | null = null;
 let initPromise: Promise<ReadyState> | null = null;
 let running = 0;
 let releasePending = false;
+/** WO-HF-05 · FIX-02 — release acks that wait for the running inference. */
+const releaseWaiters: number[] = [];
 let initOrtUrl: string | undefined;
 let initModelUrl: string | undefined;
 let initQuality: boolean | undefined;
@@ -81,18 +83,31 @@ function fail(id: number, error: unknown, timings?: DepthStageTimings): void {
   });
 }
 
-async function releaseReady(): Promise<number> {
+async function releaseReady(): Promise<{ releaseMs: number; ok: boolean; message?: string }> {
   const state = ready;
-  ready = null;
-  initPromise = null;
-  if (!state) return 0;
+  if (!state) {
+    initPromise = null;
+    return { releaseMs: 0, ok: true };
+  }
   const started = performance.now();
   try {
     await state.session.release?.();
+    ready = null;
+    initPromise = null;
+    return { releaseMs: Math.round((performance.now() - started) * 10) / 10, ok: true };
   } catch (error) {
-    console.warn('[Depth] session release failed:', (error as Error)?.message ?? error);
+    const message = (error as Error)?.message ?? String(error);
+    console.warn('[Depth] session release failed:', message);
+    return { releaseMs: Math.round((performance.now() - started) * 10) / 10, ok: false, message };
   }
-  return performance.now() - started;
+}
+
+async function flushReleaseWaiters(force = false): Promise<void> {
+  if (!force && releaseWaiters.length === 0) return;
+  const ids = releaseWaiters.splice(0);
+  releasePending = false;
+  const report = await releaseReady();
+  for (const id of ids) post({ id, type: 'released', ...report });
 }
 
 function sameOriginWeightsUrl(spec: DepthModelSpec): string {
@@ -309,10 +324,7 @@ async function handleRun(
   } finally {
     bitmap.close();
     running -= 1;
-    if (releasePending) {
-      releasePending = false;
-      await releaseReady();
-    }
+    if (releasePending) await flushReleaseWaiters();
   }
 }
 
@@ -351,11 +363,11 @@ scope.onmessage = (event: MessageEvent<DepthWorkerRequest>) => {
     return;
   }
   if (message.type === 'release' || message.type === 'dispose') {
+    releaseWaiters.push(message.id);
     if (running > 0) {
       releasePending = true;
-      post({ id: message.id, type: 'released', releaseMs: 0 });
       return;
     }
-    void releaseReady().then((releaseMs) => post({ id: message.id, type: 'released', releaseMs }));
+    void flushReleaseWaiters(true);
   }
 };
