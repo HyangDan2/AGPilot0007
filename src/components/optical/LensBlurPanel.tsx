@@ -200,17 +200,8 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
   const setDepthFailure = useDepthUiStore((store) => store.setDepthFailure);
   const clearDepthState = useDepthUiStore((store) => store.clearDepth);
 
-  // Register residency so depth and matte never hold sessions concurrently.
-  useEffect(() => {
-    const runner = getSubjectMatteRunner();
-    return getModelResidency().register('matte', {
-      release: async () => {
-        await runner.releaseSession('residency');
-        setLoadedMatteModelId(null);
-      },
-      holds: () => runner.hasSession,
-    });
-  }, [setLoadedMatteModelId]);
+  // FIX-02: the matte runner registers itself with the residency coordinator,
+  // so the policy also covers a session built before this panel ever mounted.
 
   // Lightweight capability probe (no model download, no auto-prewarm).
   useEffect(() => {
@@ -394,12 +385,20 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
       const source = mobile ? image.previewCanvas : image.originalElement;
       getModelResidency()
         .claim('matte')
-        .then(() =>
-          runner.segment(source, onProgress, image.previewCanvas, {
+        .then((claim) => {
+          // FIX-02: a release that failed means the previous arena may still be
+          // resident; do not build the matte session on top of it.
+          if (!claim.ok) {
+            throw new MatteRunError(
+              'runtime',
+              `The previous model could not release its memory (${claim.failed.join(', ')}); the subject model was not started.`,
+            );
+          }
+          return runner.segment(source, onProgress, image.previewCanvas, {
             modelId: targetModelId,
             provider: targetProvider,
-          }),
-        )
+          });
+        })
         .then((result) => {
           setLoadedMatteModelId(result.modelId);
           setMatteAlpha(result.alpha, {

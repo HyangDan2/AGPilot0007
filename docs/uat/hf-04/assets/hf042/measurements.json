@@ -1,0 +1,762 @@
+{
+  "generatedAt": "2026-12-06T00:29:47.758Z",
+  "cases": {
+    "uat-1-rect-portrait": {
+      "drawn": {
+        "tool": "object-rect",
+        "rectDrawn": true
+      },
+      "after": {
+        "imageKey": null,
+        "imageName": "case3-portrait-foreground.jpg",
+        "imageSize": [
+          854,
+          1280
+        ],
+        "editing": true,
+        "photoTool": "object-rect",
+        "geometryKey": "identity",
+        "grid": [
+          384,
+          576
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3ropg-1",
+            "name": "Object 1",
+            "revision": 2,
+            "adjustmentRevision": 1,
+            "adjustment": {},
+            "sources": [
+              {
+                "type": "object",
+                "rect": {
+                  "x": 0.16000002906436012,
+                  "y": 0.020000003633045015,
+                  "width": 0.7200000096881201,
+                  "height": 0.5999999576144749
+                },
+                "iterations": 3,
+                "edgeSensitivity": 0.55,
+                "foregroundHints": 0,
+                "backgroundHints": 0
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxb3ropg-1",
+            "coverage": 0.18244083437314576,
+            "matteMissing": false,
+            "alphaMax": 1,
+            "alphaMean": 0.18244083437314576,
+            "adjustment": {}
+          }
+        ],
+        "objectDiagnostics": {
+          "last": {
+            "workGrid": [
+              133,
+              167
+            ],
+            "nodes": 11520,
+            "arcs": 91728,
+            "iterations": 3,
+            "milliseconds": 354.7,
+            "fallback": "none"
+          },
+          "solves": 1
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        }
+      },
+      "alpha": {
+        "width": 384,
+        "height": 576,
+        "coverage": 0.18244083437314576,
+        "probes": [
+          {
+            "u": 0.5,
+            "v": 0.5,
+            "value": 1
+          },
+          {
+            "u": 0.5,
+            "v": 0.2,
+            "value": 1
+          },
+          {
+            "u": 0.5,
+            "v": 0.85,
+            "value": 0
+          },
+          {
+            "u": 0.1,
+            "v": 0.5,
+            "value": 0
+          }
+        ]
+      },
+      "colour": {
+        "kind": "green",
+        "pixelSize": [
+          683,
+          1024
+        ],
+        "maskedPixels": 127620,
+        "backgroundInsideMask": 0.0005171603196991067,
+        "backgroundOutsideMask": 0.620820028912294,
+        "backgroundShareOfFrame": 0.5067786867887997
+      }
+    },
+    "uat-2-hints-boat": {
+      "drawn": {
+        "tool": "object-rect",
+        "rectDrawn": true
+      },
+      "base": {
+        "imageKey": null,
+        "imageName": "landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "editing": true,
+        "photoTool": "object-rect",
+        "geometryKey": "identity",
+        "grid": [
+          576,
+          384
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3rxto-1",
+            "name": "Object 1",
+            "revision": 2,
+            "adjustmentRevision": 1,
+            "adjustment": {},
+            "sources": [
+              {
+                "type": "object",
+                "rect": {
+                  "x": 0.2699999879733682,
+                  "y": 0.63000003158936,
+                  "width": 0.20000003006657946,
+                  "height": 0.20000002256382854
+                },
+                "iterations": 3,
+                "edgeSensitivity": 0.55,
+                "foregroundHints": 0,
+                "backgroundHints": 0
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxb3rxto-1",
+            "coverage": 0.011456524884259259,
+            "matteMissing": false,
+            "alphaMax": 1,
+            "alphaMean": 0.011456524884259259,
+            "adjustment": {}
+          }
+        ],
+        "objectDiagnostics": {
+          "last": {
+            "workGrid": [
+              200,
+              135
+            ],
+            "nodes": 8855,
+            "arcs": 70456,
+            "iterations": 3,
+            "milliseconds": 258.3,
+            "fallback": "none"
+          },
+          "solves": 1
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        }
+      },
+      "minus": {
+        "imageKey": null,
+        "imageName": "landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "editing": true,
+        "photoTool": "object-background",
+        "geometryKey": "identity",
+        "grid": [
+          576,
+          384
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3rxto-1",
+            "name": "Object 1",
+            "revision": 3,
+            "adjustmentRevision": 1,
+            "adjustment": {},
+            "sources": [
+              {
+                "type": "object",
+                "rect": {
+                  "x": 0.2699999879733682,
+                  "y": 0.63000003158936,
+                  "width": 0.20000003006657946,
+                  "height": 0.20000002256382854
+                },
+                "iterations": 3,
+                "edgeSensitivity": 0.55,
+                "foregroundHints": 0,
+                "backgroundHints": 1
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxb3rxto-1",
+            "coverage": 0.005565502025462963,
+            "matteMissing": false,
+            "alphaMax": 1,
+            "alphaMean": 0.005565502025462963,
+            "adjustment": {}
+          }
+        ],
+        "objectDiagnostics": {
+          "last": {
+            "workGrid": [
+              200,
+              135
+            ],
+            "nodes": 7373,
+            "arcs": 58454,
+            "iterations": 3,
+            "milliseconds": 146.3,
+            "fallback": "none"
+          },
+          "solves": 2
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        }
+      },
+      "plus": {
+        "imageKey": null,
+        "imageName": "landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "editing": true,
+        "photoTool": "object-foreground",
+        "geometryKey": "identity",
+        "grid": [
+          576,
+          384
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3rxto-1",
+            "name": "Object 1",
+            "revision": 4,
+            "adjustmentRevision": 1,
+            "adjustment": {},
+            "sources": [
+              {
+                "type": "object",
+                "rect": {
+                  "x": 0.2699999879733682,
+                  "y": 0.63000003158936,
+                  "width": 0.20000003006657946,
+                  "height": 0.20000002256382854
+                },
+                "iterations": 3,
+                "edgeSensitivity": 0.55,
+                "foregroundHints": 1,
+                "backgroundHints": 1
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxb3rxto-1",
+            "coverage": 0.008639865451388888,
+            "matteMissing": false,
+            "alphaMax": 1,
+            "alphaMean": 0.008639865451388888,
+            "adjustment": {}
+          }
+        ],
+        "objectDiagnostics": {
+          "last": {
+            "workGrid": [
+              200,
+              135
+            ],
+            "nodes": 6689,
+            "arcs": 52862,
+            "iterations": 3,
+            "milliseconds": 151.1,
+            "fallback": "none"
+          },
+          "solves": 3
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        }
+      },
+      "probes": {
+        "minusPoint": {
+          "at": [
+            0.33,
+            0.795
+          ],
+          "base": 1,
+          "after": 0
+        },
+        "plusPoint": {
+          "at": [
+            0.428,
+            0.706
+          ],
+          "base": 0,
+          "after": 1
+        }
+      },
+      "baseAlpha": {
+        "coverage": 0.011456524884259259
+      },
+      "minusAlpha": {
+        "coverage": 0.005565502025462963
+      },
+      "plusAlpha": {
+        "coverage": 0.008639865451388888
+      },
+      "colourBase": {
+        "kind": "water",
+        "pixelSize": [
+          1024,
+          683
+        ],
+        "maskedPixels": 7977,
+        "backgroundInsideMask": 0.14391375203710668,
+        "backgroundOutsideMask": 0.617697554705007,
+        "backgroundShareOfFrame": 0.6122889693791832
+      },
+      "colour": {
+        "kind": "water",
+        "pixelSize": [
+          1024,
+          683
+        ],
+        "maskedPixels": 5989,
+        "backgroundInsideMask": 0.4030722992152279,
+        "backgroundOutsideMask": 0.6141445222521779,
+        "backgroundShareOfFrame": 0.6123357157677091
+      }
+    },
+    "uat-3-export": {
+      "before": {
+        "imageKey": null,
+        "imageName": "landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "editing": true,
+        "photoTool": "object-rect",
+        "geometryKey": "identity",
+        "grid": [
+          576,
+          384
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3sdch-1",
+            "name": "Object 1",
+            "revision": 2,
+            "adjustmentRevision": 3,
+            "adjustment": {
+              "exposure": 0.9,
+              "saturation": 45
+            },
+            "sources": [
+              {
+                "type": "object",
+                "rect": {
+                  "x": 0.2699999879733682,
+                  "y": 0.63000003158936,
+                  "width": 0.20000003006657946,
+                  "height": 0.20000002256382854
+                },
+                "iterations": 3,
+                "edgeSensitivity": 0.55,
+                "foregroundHints": 0,
+                "backgroundHints": 0
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxb3sdch-1",
+            "coverage": 0.011456524884259259,
+            "matteMissing": false,
+            "alphaMax": 1,
+            "alphaMean": 0.011456524884259259,
+            "adjustment": {
+              "exposure": 0.9,
+              "saturation": 45
+            }
+          }
+        ],
+        "objectDiagnostics": {
+          "last": {
+            "workGrid": [
+              200,
+              135
+            ],
+            "nodes": 8855,
+            "arcs": 70456,
+            "iterations": 3,
+            "milliseconds": 259.8,
+            "fallback": "none"
+          },
+          "solves": 1
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        }
+      },
+      "export": {
+        "size": [
+          1800,
+          1200
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3sdch-1",
+            "coverage": 0.011456524884259259,
+            "matteMissing": false,
+            "adjustment": {
+              "exposure": 0.9,
+              "saturation": 45
+            }
+          }
+        ],
+        "grid": {
+          "width": 576,
+          "height": 384
+        },
+        "maskTextureBytes": 884736,
+        "stageGroups": 1
+      },
+      "delta": {
+        "size": [
+          1800,
+          1200
+        ],
+        "insideMean": 41.30751505841454,
+        "insidePixels": 24737,
+        "outsideMean": 0.015801800527616507,
+        "outsidePixels": 2135263
+      }
+    },
+    "uat-4-upright": {
+      "before": {
+        "imageKey": null,
+        "imageName": "landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "editing": true,
+        "photoTool": "object-rect",
+        "geometryKey": "identity",
+        "grid": [
+          576,
+          384
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3szjh-1",
+            "name": "Object 1",
+            "revision": 2,
+            "adjustmentRevision": 3,
+            "adjustment": {
+              "exposure": 0.9,
+              "saturation": 45
+            },
+            "sources": [
+              {
+                "type": "object",
+                "rect": {
+                  "x": 0.2699999879733682,
+                  "y": 0.63000003158936,
+                  "width": 0.20000003006657946,
+                  "height": 0.20000002256382854
+                },
+                "iterations": 3,
+                "edgeSensitivity": 0.55,
+                "foregroundHints": 0,
+                "backgroundHints": 0
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxb3szjh-1",
+            "coverage": 0.011456524884259259,
+            "matteMissing": false,
+            "alphaMax": 1,
+            "alphaMean": 0.011456524884259259,
+            "adjustment": {
+              "exposure": 0.9,
+              "saturation": 45
+            }
+          }
+        ],
+        "objectDiagnostics": {
+          "last": {
+            "workGrid": [
+              200,
+              135
+            ],
+            "nodes": 8855,
+            "arcs": 70456,
+            "iterations": 3,
+            "milliseconds": 244.3,
+            "fallback": "none"
+          },
+          "solves": 1
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        }
+      },
+      "after": {
+        "imageKey": null,
+        "imageName": "landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "editing": false,
+        "photoTool": "brush",
+        "geometryKey": "{\"version\":1,\"aspect\":1.5,\"geometry\":[0,",
+        "grid": [
+          576,
+          384
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3szjh-1",
+            "name": "Object 1",
+            "revision": 2,
+            "adjustmentRevision": 3,
+            "adjustment": {
+              "exposure": 0.9,
+              "saturation": 45
+            },
+            "sources": [
+              {
+                "type": "object",
+                "rect": {
+                  "x": 0.2699999879733682,
+                  "y": 0.63000003158936,
+                  "width": 0.20000003006657946,
+                  "height": 0.20000002256382854
+                },
+                "iterations": 3,
+                "edgeSensitivity": 0.55,
+                "foregroundHints": 0,
+                "backgroundHints": 0
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxb3szjh-1",
+            "coverage": 0.012889720775462963,
+            "matteMissing": false,
+            "alphaMax": 1,
+            "alphaMean": 0.012889720775462963,
+            "adjustment": {
+              "exposure": 0.9,
+              "saturation": 45
+            }
+          }
+        ],
+        "objectDiagnostics": {
+          "last": {
+            "workGrid": [
+              217,
+              142
+            ],
+            "nodes": 9765,
+            "arcs": 77708,
+            "iterations": 3,
+            "milliseconds": 199.5,
+            "fallback": "none"
+          },
+          "solves": 2
+        },
+        "history": {
+          "length": 3,
+          "index": 2
+        }
+      },
+      "beforeAlpha": {
+        "coverage": 0.011456524884259259
+      },
+      "afterAlpha": {
+        "coverage": 0.012889720775462963
+      },
+      "export": {
+        "size": [
+          1735,
+          1157
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3szjh-1",
+            "coverage": 0.012889720775462963,
+            "matteMissing": false,
+            "adjustment": {
+              "exposure": 0.9,
+              "saturation": 45
+            }
+          }
+        ],
+        "grid": {
+          "width": 576,
+          "height": 384
+        }
+      },
+      "delta": {
+        "size": [
+          1735,
+          1157
+        ],
+        "insideMean": 42.60923676132979,
+        "insidePixels": 25846,
+        "outsideMean": 0.018182408476062558,
+        "outsidePixels": 1981549
+      }
+    },
+    "uat-5-mobile": {
+      "targets": {
+        "panel": 390,
+        "object": {
+          "width": 119,
+          "height": 45
+        },
+        "rect": {
+          "width": 85,
+          "height": 44
+        },
+        "foreground": {
+          "width": 85,
+          "height": 44
+        },
+        "background": {
+          "width": 85,
+          "height": 44
+        },
+        "apply": {
+          "width": 51,
+          "height": 44
+        },
+        "cancel": {
+          "width": 75,
+          "height": 44
+        }
+      },
+      "after": {
+        "imageKey": null,
+        "imageName": "landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "editing": true,
+        "photoTool": "object-rect",
+        "geometryKey": "identity",
+        "grid": [
+          576,
+          384
+        ],
+        "layers": [
+          {
+            "id": "layer-mxb3truu-1",
+            "name": "Object 1",
+            "revision": 2,
+            "adjustmentRevision": 1,
+            "adjustment": {},
+            "sources": [
+              {
+                "type": "object",
+                "rect": {
+                  "x": 0.26000001000576334,
+                  "y": 0.5,
+                  "width": 0.23999998999423666,
+                  "height": 0.3000000500288166
+                },
+                "iterations": 3,
+                "edgeSensitivity": 0.55,
+                "foregroundHints": 0,
+                "backgroundHints": 0
+              }
+            ]
+          }
+        ],
+        "compiled": [
+          {
+            "id": "layer-mxb3truu-1",
+            "coverage": 0.011502669834722791,
+            "matteMissing": false,
+            "alphaMax": 1,
+            "alphaMean": 0.011502669834722791,
+            "adjustment": {}
+          }
+        ],
+        "objectDiagnostics": {
+          "last": {
+            "workGrid": [
+              199,
+              152
+            ],
+            "nodes": 11040,
+            "arcs": 87898,
+            "iterations": 3,
+            "milliseconds": 391.5,
+            "fallback": "none"
+          },
+          "solves": 1
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        }
+      }
+    }
+  },
+  "errors": []
+}

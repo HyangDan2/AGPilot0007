@@ -1,5 +1,6 @@
 import {useUIStore} from './stores/uiStore';
 import {ThemeFab} from './components/ThemeFab';
+import {useMaskLayerUiStore} from './stores/maskLayerStore';
 import {ColorMixerButton} from './components/ColorMixer';
 import {ToneCurveButton} from './components/ToneCurve';
 import {CameraEffectsButton} from './components/CameraEffects';
@@ -31,6 +32,7 @@ export const App: React.FC = () => {
   const [isTabletAdjustmentsOpen, setIsTabletAdjustmentsOpen] = useState(false);
 
   const { loadRecipes, image, currentView } = useEditorStore();
+  const maskEditing = useMaskLayerUiStore((state) => state.editing);
 
   useEffect(() => {
     loadRecipes();
@@ -192,8 +194,11 @@ export const App: React.FC = () => {
           </button>
         </div>
       )}
-      {/* Floating Light/Dark toggle (Navy & Lavender) */}
-      <ThemeFab />
+      {/* Floating Light/Dark toggle (Navy & Lavender).
+          WO-HF-04.2.1 (FIX-03): it is hidden while a mask session is open — the
+          editing bar owns the bottom of the screen and the FAB was landing on a
+          tool button on a 390 px phone. */}
+      {!maskEditing && <ThemeFab />}
     </div>
   );
 };

@@ -3,11 +3,12 @@
  * cheap, pure step; full field validation stays in recipeStore/feature
  * validators. RECIPE_SCHEMA_MAX is the highest readable version; new and
  * migrated recipes write v8 (default), v9 when optical/local features are
- * active, or v10 when lens blur / RAW develop are active
+ * active, v10 when lens blur / RAW develop are active, v11 when a Guided
+ * Upright edit carries guide lines, or v12 when local mask layers are present
  * (CURRENT_SCHEMA_VERSION). Every earlier version stays readable and is
  * migrated in memory, so upgrading never edits stored records.
  */
-export const RECIPE_SCHEMA_MAX = 10;
+export const RECIPE_SCHEMA_MAX = 12;
 
 export const RECIPE_STORAGE_KEYS = Object.freeze({
   stable: 'hd2lab_film_studio_recipes_v1',

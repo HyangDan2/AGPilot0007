@@ -4,6 +4,7 @@ import {
   planLocalStage,
   type LocalStagePlan,
 } from '../local/maskRaster';
+import { maskLayerPlanKey, planMaskLayerStage, releaseMaskStageCanvases } from '../local/maskLayerPlan';
 import type { PreviewRequestFlags, RenderPipelineBackend, RenderPipelineFrame } from '../pipeline/renderPipeline';
 import type { RenderRequest } from '../pipeline/renderSettings';
 import type { WebGL2FilmRenderer } from './webglRenderer';
@@ -91,6 +92,21 @@ export function createWebGLPipelineBackend(renderer: WebGL2FilmRenderer, options
     corrected: CanvasImageSource;
     plan: LocalStagePlan | null;
   } | null = null;
+  // WO-HF-04: mask-layer plans key off the compiled buffers, not the pixels.
+  let maskLayerCache: { key: string; plan: LocalStagePlan | null } | null = null;
+
+  const resolveMaskLayerPlan = (frame: RenderPipelineFrame): LocalStagePlan | null => {
+    const compiled = frame.settings.maskLayerCompiled;
+    const key = maskLayerPlanKey(compiled, frame.width, frame.height);
+    if (!key) {
+      maskLayerCache = null;
+      return null;
+    }
+    if (!maskLayerCache || maskLayerCache.key !== key) {
+      maskLayerCache = { key, plan: planMaskLayerStage(compiled, frame.width, frame.height) };
+    }
+    return maskLayerCache.plan;
+  };
 
   const resolveLocalPlan = (frame: RenderPipelineFrame, corrected: CanvasImageSource | null): LocalStagePlan | null => {
     const state = frame.settings.localAdjustments;
@@ -121,6 +137,11 @@ export function createWebGLPipelineBackend(renderer: WebGL2FilmRenderer, options
     resetSourceStage() {
       appliedCanvas = null;
       planCache = null;
+      maskLayerCache = null;
+      // FIX-04: the mask textures and grid canvases belong to the photo that
+      // was open; a new photo starts from an empty stage.
+      renderer.releaseLocalStageResources();
+      releaseMaskStageCanvases();
     },
     render(frame) {
       const source = frame.source;
@@ -161,7 +182,9 @@ export function createWebGLPipelineBackend(renderer: WebGL2FilmRenderer, options
         }
       }
       const request = buildRenderRequest(frame);
-      const localStage = resolveLocalPlan(frame, corrected);
+      // WO-HF-04 layers win when present; the legacy group stage stays for the
+      // recipes (v9) that still carry it.
+      const localStage = resolveMaskLayerPlan(frame) ?? resolveLocalPlan(frame, corrected);
       if (localStage) request.localStage = localStage;
       renderer.render(request);
     },

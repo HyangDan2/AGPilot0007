@@ -1,4 +1,6 @@
-import { Thermometer } from 'lucide-react';
+import { Crop, Layers, Thermometer } from 'lucide-react';
+import { GuidedUprightPanel } from './geometry/GuidedUprightPanel';
+import { MaskLayerPanel } from './masks/MaskLayerPanel';
 import { DevelopPanel } from './raw/DevelopPanel';
 import { useEditorStore } from '../stores/editorStore';
 import { isFeatureVisible } from '../config/featureVisibility';
@@ -8,9 +10,26 @@ const sectionHeader =
 
 /**
  * Photo editing tools shared by the desktop AdjustmentPanel and the mobile
- * tools sheet. Lens Blur & Subject Matte now lives in its own floating overlay
+ * tools sheet, so a feature cannot appear in one layout and stay missing in
+ * the other.
+ *
+ * Lens Blur & Subject Matte lives in its own floating overlay
  * (`LensBlurOverlayPanel`) alongside Color Lab, Tone Curve and Camera Effects,
  * keeping the sidebar clean and preserving PC viewport dimensions.
+ *
+ * HOTFIX — Mobile Legacy UI Removal: the legacy Geometry section (crop / rotate
+ * / straighten / perspective) and the legacy Local Masks section (brush /
+ * linear / radial / luminance / colour range) have no renderer here; they were
+ * deleted, not hidden with CSS. `FEATURE_VISIBILITY` keeps both off for every
+ * layout. The geometry engine, its state contracts and recipe compatibility
+ * stay intact — old recipes still load and render.
+ *
+ * Lens blur keeps its own subject-matte correction brush, separate from the
+ * local adjustment engine.
+ *
+ * WO-HF-03 adds one new entry point, `Geometry`, and it contains Guided Upright
+ * only: the legacy crop/rotate/straighten/perspective controls stay deleted and
+ * `FEATURE_VISIBILITY.geometry` stays false.
  */
 export function PhaseTools() {
   const { image, rawDevelop, develop, setDevelop } = useEditorStore();
@@ -25,6 +44,24 @@ export function PhaseTools() {
 
   return (
     <div data-testid="phase-tools" className="space-y-6">
+      {image && isFeatureVisible('guidedUpright') && (
+        <section className="space-y-2" data-testid="geometry-section">
+          <div className={sectionHeader}>
+            <Crop className="w-3.5 h-3.5" />
+            <span className="flex-1">Geometry</span>
+          </div>
+          <GuidedUprightPanel />
+        </section>
+      )}
+      {image && isFeatureVisible('localMasksV2') && (
+        <section className="space-y-2" data-testid="mask-layer-section">
+          <div className={sectionHeader}>
+            <Layers className="w-3.5 h-3.5" />
+            <span className="flex-1">Local masks</span>
+          </div>
+          <MaskLayerPanel />
+        </section>
+      )}
       <section className="space-y-2" data-testid="develop-section">
         <div className={sectionHeader}>
           <Thermometer className="w-3.5 h-3.5" />

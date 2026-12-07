@@ -12,6 +12,7 @@ import { renderTiled } from '../renderer/tiledExport';
 import { renderLensTiled, shouldTileLensExport } from '../optical/lensTiledExport';
 import { planLensStage } from '../optical/lensPlan';
 import { isNeutralLensBlur, type LensBlurPlan } from '../contracts/lensBlur';
+import { compiledMaskLayersActive } from '../local/maskLayerRaster';
 import { budgetForDevice, detectDeviceCapabilities, estimateFrameBytes } from '../contracts/resourceBudget';
 
 export type { ExportOptions, PreparedExport };
@@ -133,7 +134,11 @@ export async function prepareExportImage(
     (Math.max(output.width, output.height) > maxSafeDim ||
       estimateFrameBytes(output.width, output.height, 'rgba8') > budget.maxGpuBytes);
   const local = settings.localAdjustments;
-  const localActive = !!local && local.enabled && local.groups.some((group) => group.enabled);
+  // WO-HF-04: a mask-layer stage is a frame-global effect like the legacy local
+  // groups — the tiled paths cannot resample it, so it takes the same road.
+  const maskLayerActive = compiledMaskLayersActive(settings.maskLayerCompiled);
+  const localActive =
+    (!!local && local.enabled && local.groups.some((group) => group.enabled)) || maskLayerActive;
   const lensActive = !!settings.lensBlur && !isNeutralLensBlur(settings.lensBlur);
   const renderLensInTiles = async () => {
     throwIfExportAborted(control?.signal);
@@ -155,8 +160,12 @@ export async function prepareExportImage(
   };
   if (needsTiling) {
     if (settings.localStage || localActive) {
+      // FIX-04: the mask is sampled in frame coordinates, so a tiled render
+      // would need the tile's slice of the grid — not implemented. The limit is
+      // checked here, before any GPU surface is allocated, so the app refuses
+      // safely instead of failing mid-render on memory.
       throw new Error(
-        'This export needs tiled rendering, which does not support local adjustments yet. Disable local adjustments or export at a smaller size.',
+        'This export needs tiled rendering (the frame exceeds this device\u2019s GPU texture or memory limit), and tiled rendering does not support local masks yet. Export at a smaller size or turn the local masks off.',
       );
     }
     if (lensActive) {
@@ -182,7 +191,7 @@ export async function prepareExportImage(
 
   // Lens exports that exceed the GPU texture limit tile; everything else keeps
   // the single pass, which is faster and stays off the tiled code path.
-  if (fullResRequest && lensActive && !settings.localStage && !localActive && shouldTileLensExport(output, maxSafeDim)) {
+  if (fullResRequest && lensActive && !settings.localStage && !localActive && !maskLayerActive && shouldTileLensExport(output, maxSafeDim)) {
     return renderLensInTiles();
   }
 

@@ -10,16 +10,30 @@ import type { DecodedSource } from '../engine/contracts/imageBuffer';
 import type { RawDevelopInfo, RawRedevelopDecoded, RawRedeveloper } from '../engine/raw/rawPreview';
 import { FilmId, AdjustmentSettings, DEFAULT_ADJUSTMENTS, CustomRecipe } from '../types/film';
 import { FILM_PROFILES } from '../films/registry';
-import { loadSavedRecipes, persistRecipes, validateRecipeJSON, shouldWriteRecipeV9, shouldWriteRecipeV10 } from './recipeStore';
-import { IDENTITY_GEOMETRY, normalizeGeometry, type GeometryTransform } from '../engine/contracts/geometry';
+import { loadSavedRecipes, persistRecipes, validateRecipeJSON, shouldWriteRecipeV9, shouldWriteRecipeV10, shouldWriteRecipeV11, shouldWriteRecipeV12 } from './recipeStore';
+import { IDENTITY_GEOMETRY, normalizeCrop, normalizeGeometry, type CropRect, type GeometryTransform } from '../engine/contracts/geometry';
+import {
+  EMPTY_GUIDED_UPRIGHT,
+  normalizeGuidedUpright,
+  sameGuidedUpright,
+  type GuidedUprightState,
+} from '../engine/contracts/guidedUpright';
+import { geometryWithCrop } from '../engine/geometry/guidedUprightPlan';
 import { normalizeOpticalTransform } from '../engine/optical/transform';
 import type { OpticalTransform } from '../engine/contracts/optical';
 import { normalizeLocalAdjustments, type LocalAdjustmentState } from '../engine/contracts/localAdjustments';
+import {
+  emptyMaskLayerState,
+  normalizeMaskLayerState,
+  type MaskLayerState,
+} from '../engine/contracts/maskLayers';
 import { normalizeLensBlur, isNeutralLensBlur, type LensBlurState } from '../engine/contracts/lensBlur';
 import { normalizeDevelop, isNeutralDevelop, rawDevelopStateFromInfo, type RawDevelopState } from '../engine/contracts/develop';
 import { RECIPE_SCHEMA_V8 } from '../engine/contracts/recipeV8';
 import { RECIPE_SCHEMA_V9 } from '../engine/contracts/recipeV9';
 import { RECIPE_SCHEMA_V10 } from '../engine/contracts/recipeV10';
+import { RECIPE_SCHEMA_V11 } from '../engine/contracts/recipeV11';
+import { RECIPE_SCHEMA_V12 } from '../engine/contracts/recipeV12';
 import { useMaskUiStore } from './maskUiStore';
 
 import { getMargarinePreset, MARGARINE_PRESETS } from '../presets/margarine';
@@ -133,6 +147,39 @@ export async function decodeEditorImage(file: File | Blob, signal?: AbortSignal)
   }
 }
 
+/**
+ * WO-HF-03.1 — guided upright edit transaction.
+ *
+ * The tool is an editing session: while it is open every change is a draft that
+ * the renderer shows but the undo stack does not record. Apply writes the draft
+ * as one history entry; Cancel puts back everything the session touched,
+ * including the history array and its cursor, so the photo behaves as if the
+ * tool had never been opened.
+ */
+export interface GuidedUprightSessionBaseline {
+  guidedUpright: GuidedUprightState;
+  optical: OpticalTransform | null;
+  geometry: GeometryTransform;
+  history: EditorSnapshot[];
+  historyIndex: number;
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
+export interface GuidedUprightSession {
+  baseline: GuidedUprightSessionBaseline;
+}
+
+export interface MaskLayerSession {
+  baseline: {
+    maskLayers: MaskLayerState;
+    history: EditorSnapshot[];
+    historyIndex: number;
+    canUndo: boolean;
+    canRedo: boolean;
+  };
+}
+
 export interface EditorSnapshot {
   sharpening: SharpeningSettings;
   colorMixer: ColorMixerSettings;
@@ -145,8 +192,13 @@ export interface EditorSnapshot {
   optical: OpticalTransform | null;
   localAdjustments: LocalAdjustmentState;
   lensBlur: LensBlurState;
+  /** WO-HF-04 local mask layers (recipe schema 12). Absent means "none". */
+  maskLayers?: MaskLayerState;
+  /** Absent on the few literal sources (fresh photo, test fixtures) means "no guides". */
+  guidedUpright?: GuidedUprightState;
 }
 
+/* Snapshot shape is declared once, above; see EditorSnapshot. */
 interface SnapshotSource {
   sharpening: SharpeningSettings;
   colorMixer: ColorMixerSettings;
@@ -159,6 +211,8 @@ interface SnapshotSource {
   optical: OpticalTransform | null;
   localAdjustments: LocalAdjustmentState;
   lensBlur: LensBlurState;
+  maskLayers?: MaskLayerState;
+  guidedUpright?: GuidedUprightState;
 }
 
 function snapshotOf(state: SnapshotSource, overrides: Partial<EditorSnapshot> = {}): EditorSnapshot {
@@ -174,6 +228,8 @@ function snapshotOf(state: SnapshotSource, overrides: Partial<EditorSnapshot> = 
     optical: state.optical ? normalizeOpticalTransform(state.optical) : null,
     localAdjustments: normalizeLocalAdjustments(state.localAdjustments),
     lensBlur: normalizeLensBlur(state.lensBlur),
+    maskLayers: normalizeMaskLayerState(state.maskLayers),
+    guidedUpright: normalizeGuidedUpright(state.guidedUpright),
     ...overrides,
   };
 }
@@ -188,7 +244,7 @@ function pushSnapshot(
 
 function sameSnapshot(a:EditorSnapshot,b:EditorSnapshot|undefined){
   if(!b)return false;
-  const values=(s:EditorSnapshot)=>[s.sharpening,s.colorMixer,s.curves,s.camera,s.adjustments,s.activeFilmId,s.activePresetId,s.geometry,s.optical,s.localAdjustments,s.lensBlur];
+  const values=(s:EditorSnapshot)=>[s.sharpening,s.colorMixer,s.curves,s.camera,s.adjustments,s.activeFilmId,s.activePresetId,s.geometry,s.optical,s.localAdjustments,s.lensBlur,normalizeMaskLayerState(s.maskLayers),s.guidedUpright];
   return JSON.stringify(values(a))===JSON.stringify(values(b));
 }
 
@@ -231,7 +287,35 @@ interface EditorState extends MixerUI {
   geometry: GeometryTransform;
   optical: OpticalTransform | null;
   localAdjustments: LocalAdjustmentState;
+  /** WO-HF-04: local mask layers, the only local-adjustment state the UI edits. */
+  maskLayers: MaskLayerState;
+  /** Open mask editing transaction, null when the tool is closed. */
+  maskLayerSession: MaskLayerSession | null;
+  setMaskLayers: (value: MaskLayerState, commit?: boolean) => void;
+  beginMaskLayerSession: () => void;
+  commitMaskLayerSession: () => void;
+  cancelMaskLayerSession: () => void;
+  resetMaskLayers: () => void;
   isCropEditing: boolean;
+  guidedUpright: GuidedUprightState;
+  /** Open guided-upright editing transaction, null when the tool is closed. */
+  guidedUprightSession: GuidedUprightSession | null;
+  setGuidedUpright: (patch: Partial<GuidedUprightState>, commit?: boolean) => void;
+  /** Opens the transaction and arms the overlay; a no-op when already open. */
+  beginGuidedUprightSession: () => void;
+  /** Closes the transaction with one history entry carrying guides·matrix·crop. */
+  commitGuidedUprightSession: () => void;
+  /** Closes the transaction and restores the state (and history) from entry. */
+  cancelGuidedUprightSession: () => void;
+  /** One history step: guides, warp matrix and valid-region crop together. */
+  applyGuidedUpright: (input: {
+    state?: GuidedUprightState;
+    optical: OpticalTransform | null;
+    crop: CropRect | null;
+    /** False keeps a live preview out of the undo stack. */
+    commit?: boolean;
+  }) => void;
+  resetGuidedUpright: () => void;
   setCropEditing: (value: boolean) => void;
   setGeometry: (value: GeometryTransform, commit?: boolean) => void;
   setOptical: (value: OpticalTransform | null, commit?: boolean) => void;
@@ -365,7 +449,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   camera: normalizeCamera(),
   geometry: IDENTITY_GEOMETRY,
   optical: null,
+  guidedUpright: { ...EMPTY_GUIDED_UPRIGHT, guides: [] },
+  guidedUprightSession: null,
   localAdjustments: normalizeLocalAdjustments(undefined),
+  maskLayers: emptyMaskLayerState(),
+  maskLayerSession: null,
   hasOldSchoolSettings: false,
   isCameraEffectsOpen: false,
   toggleCameraEffects: () => { if (supportsCameraEffects(get().activeFilmId)) set({ detailZoomReturn:null,sharpeningMask:false,isCameraEffectsOpen: !get().isCameraEffectsOpen, isToneCurveOpen: false, isColorMixerOpen:false,isLensBlurOpen:false,mixerTool:'none',mixerVisualize:false }); },
@@ -394,7 +482,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   isMargarineOpen: false,
   history: [snapshotOf({
     sharpening:{...DEFAULT_SHARPENING}, colorMixer:defaultColorMixer(), curves: defaultCurves(), camera: normalizeCamera(), adjustments: { ...DEFAULT_ADJUSTMENTS }, activeFilmId: 'FS-001', activePresetId: null,
-    geometry: IDENTITY_GEOMETRY, optical: null, localAdjustments: normalizeLocalAdjustments(undefined), lensBlur: normalizeLensBlur({}),
+    geometry: IDENTITY_GEOMETRY, optical: null, localAdjustments: normalizeLocalAdjustments(undefined), lensBlur: normalizeLensBlur({}), maskLayers: emptyMaskLayerState(),
   })],
   historyIndex: 0,
   canUndo: false,
@@ -450,6 +538,135 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     set({...snapshot,history,historyIndex:history.length-1,canUndo:history.length>1,canRedo:false});
   },
   setCropEditing: (value) => set({ isCropEditing: value }),
+  setGuidedUpright: (patch, commit = false) => {
+    const state = get();
+    const guidedUpright = normalizeGuidedUpright({ ...state.guidedUpright, ...patch });
+    // Inside a session every change is a draft: the single history entry is
+    // written by commitGuidedUprightSession, never by a drag or a toggle.
+    if (!commit || state.guidedUprightSession) { set({ guidedUpright }); return; }
+    if (sameGuidedUpright(guidedUpright, state.guidedUpright)) { set({ guidedUpright }); return; }
+    const history = pushSnapshot(state, snapshotOf(state, { guidedUpright }));
+    if (!history) { set({ guidedUpright }); return; }
+    set({ guidedUpright, history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false });
+  },
+  beginGuidedUprightSession: () => {
+    const state = get();
+    if (state.guidedUprightSession) {
+      if (!state.guidedUpright.active) set({ guidedUpright: { ...state.guidedUpright, active: true } });
+      return;
+    }
+    set({
+      guidedUprightSession: {
+        baseline: {
+          guidedUpright: state.guidedUpright,
+          optical: state.optical,
+          geometry: state.geometry,
+          history: state.history,
+          historyIndex: state.historyIndex,
+          canUndo: state.canUndo,
+          canRedo: state.canRedo,
+        },
+      },
+      guidedUpright: { ...state.guidedUpright, active: true },
+    });
+  },
+  commitGuidedUprightSession: () => {
+    const state = get();
+    const session = state.guidedUprightSession;
+    const guidedUpright = normalizeGuidedUpright({ ...state.guidedUpright, active: false });
+    if (!session) {
+      set({ guidedUpright });
+      return;
+    }
+    const baseline = session.baseline;
+    const snapshot = snapshotOf(state, {
+      guidedUpright,
+      optical: state.optical,
+      geometry: state.geometry,
+    });
+    // A session that changed nothing must not add an empty undo step.
+    if (sameSnapshot(snapshot, baseline.history[baseline.historyIndex])) {
+      set({
+        guidedUpright,
+        guidedUprightSession: null,
+        history: baseline.history,
+        historyIndex: baseline.historyIndex,
+        canUndo: baseline.canUndo,
+        canRedo: baseline.canRedo,
+      });
+      return;
+    }
+    const history = [
+      ...baseline.history.slice(0, baseline.historyIndex + 1),
+      snapshot,
+    ].slice(-50);
+    set({
+      guidedUpright,
+      guidedUprightSession: null,
+      history,
+      historyIndex: history.length - 1,
+      canUndo: history.length > 1,
+      canRedo: false,
+    });
+  },
+  cancelGuidedUprightSession: () => {
+    const state = get();
+    const session = state.guidedUprightSession;
+    if (!session) {
+      set({ guidedUpright: normalizeGuidedUpright({ ...state.guidedUpright, active: false }) });
+      return;
+    }
+    const baseline = session.baseline;
+    set({
+      guidedUpright: baseline.guidedUpright,
+      optical: baseline.optical,
+      geometry: baseline.geometry,
+      history: baseline.history,
+      historyIndex: baseline.historyIndex,
+      canUndo: baseline.canUndo,
+      canRedo: baseline.canRedo,
+      guidedUprightSession: null,
+    });
+  },
+  applyGuidedUpright: (input) => {
+    const state = get();
+    const guidedUpright = normalizeGuidedUpright(input.state ?? state.guidedUpright);
+    const optical = input.optical ? normalizeOpticalTransform(input.optical) : null;
+    const geometry = geometryWithCrop(state.geometry, input.crop ? normalizeCrop(input.crop) : null);
+    if (input.commit === false || state.guidedUprightSession) {
+      set({ guidedUpright, optical, geometry });
+      return;
+    }
+    const history = pushSnapshot(state, snapshotOf(state, { guidedUpright, optical, geometry }));
+    if (!history) {
+      set({ guidedUpright, optical, geometry });
+      return;
+    }
+    set({ guidedUpright, optical, geometry, history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false });
+  },
+  resetGuidedUpright: () => {
+    const state = get();
+    const guidedUpright = normalizeGuidedUpright({
+      ...EMPTY_GUIDED_UPRIGHT,
+      mode: state.guidedUpright.mode,
+      constrainCrop: state.guidedUpright.constrainCrop,
+      keepAspect: state.guidedUpright.keepAspect,
+      active: state.guidedUpright.active,
+    });
+    const geometry = geometryWithCrop(state.geometry, null);
+    // Reset inside a session clears the draft only; Apply still decides whether
+    // there is a history entry to write.
+    if (state.guidedUprightSession) {
+      set({ guidedUpright, optical: null, geometry });
+      return;
+    }
+    const history = pushSnapshot(state, snapshotOf(state, { guidedUpright, optical: null, geometry }));
+    if (!history) {
+      set({ guidedUpright, optical: null, geometry });
+      return;
+    }
+    set({ guidedUpright, optical: null, geometry, history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false });
+  },
   setGeometry: (value, commit = true) => {
     const state=get(), geometry=normalizeGeometry(value);
     if(!commit){set({geometry});return;}
@@ -474,6 +691,72 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   resetGeometry: () => get().setGeometry(IDENTITY_GEOMETRY),
   resetOptical: () => get().setOptical(null),
   resetLocalAdjustments: () => get().setLocalAdjustments(normalizeLocalAdjustments(undefined)),
+  setMaskLayers: (value, commit = true) => {
+    const state = get();
+    const maskLayers = normalizeMaskLayerState(value);
+    // Inside a session every edit is a draft: Apply writes the one history entry.
+    if (!commit || state.maskLayerSession) { set({ maskLayers }); return; }
+    const history = pushSnapshot(state, snapshotOf(state, { maskLayers }));
+    if (!history) { set({ maskLayers }); return; }
+    set({ maskLayers, history, historyIndex: history.length - 1, canUndo: history.length > 1, canRedo: false });
+  },
+  beginMaskLayerSession: () => {
+    const state = get();
+    if (state.maskLayerSession) return;
+    set({
+      maskLayerSession: {
+        baseline: {
+          maskLayers: state.maskLayers,
+          history: state.history,
+          historyIndex: state.historyIndex,
+          canUndo: state.canUndo,
+          canRedo: state.canRedo,
+        },
+      },
+    });
+  },
+  commitMaskLayerSession: () => {
+    const state = get();
+    const session = state.maskLayerSession;
+    if (!session) return;
+    const baseline = session.baseline;
+    const snapshot = snapshotOf(state, { maskLayers: state.maskLayers });
+    // A session that changed nothing must not add an empty undo step.
+    if (sameSnapshot(snapshot, baseline.history[baseline.historyIndex])) {
+      set({
+        maskLayerSession: null,
+        history: baseline.history,
+        historyIndex: baseline.historyIndex,
+        canUndo: baseline.canUndo,
+        canRedo: baseline.canRedo,
+      });
+      return;
+    }
+    const history = [...baseline.history.slice(0, baseline.historyIndex + 1), snapshot].slice(-50);
+    set({
+      maskLayerSession: null,
+      history,
+      historyIndex: history.length - 1,
+      canUndo: history.length > 1,
+      canRedo: false,
+    });
+  },
+  cancelMaskLayerSession: () => {
+    const state = get();
+    const session = state.maskLayerSession;
+    if (!session) return;
+    const baseline = session.baseline;
+    // Entering the tool left nothing behind: state and history both roll back.
+    set({
+      maskLayers: baseline.maskLayers,
+      maskLayerSession: null,
+      history: baseline.history,
+      historyIndex: baseline.historyIndex,
+      canUndo: baseline.canUndo,
+      canRedo: baseline.canRedo,
+    });
+  },
+  resetMaskLayers: () => get().setMaskLayers(emptyMaskLayerState()),
   setDevelop: (next) => {
     const develop = normalizeDevelop(next);
     set({ develop });
@@ -536,13 +819,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const geometry = IDENTITY_GEOMETRY;
     const optical: OpticalTransform | null = null;
     const localAdjustments = normalizeLocalAdjustments(undefined);
-    const snapshot = snapshotOf(state,{camera,geometry,optical,localAdjustments,lensBlur:normalizeLensBlur({})});
+    const maskLayers = emptyMaskLayerState();
+    // A new photo starts with no guides: they describe the previous frame.
+    const guidedUpright = normalizeGuidedUpright({
+      ...EMPTY_GUIDED_UPRIGHT,
+      mode: state.guidedUpright.mode,
+      constrainCrop: state.guidedUpright.constrainCrop,
+      keepAspect: state.guidedUpright.keepAspect,
+    });
+    const snapshot = snapshotOf(state,{camera,geometry,optical,localAdjustments,lensBlur:normalizeLensBlur({}),maskLayers,guidedUpright});
     set({
       isCameraEffectsOpen: false, mixerTool:'none', mixerVisualize:false,
-      camera, geometry, optical, localAdjustments,
+      camera, geometry, optical, localAdjustments, guidedUpright, maskLayers,
       history: [snapshot], historyIndex: 0, canUndo: false, canRedo: false,
       isColorMixerOpen:false,mixerPointId:null,
       isCropEditing:false,
+      guidedUprightSession: null,
+      maskLayerSession: null,
       sharpeningMask:false,isSharpeningDragging:false,detailZoomReturn:null,
       image: img,
       rawSource,
@@ -636,6 +929,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   undo: () => {
+    // An open editing session owns history until Apply or Cancel.
+    if (get().guidedUprightSession || get().maskLayerSession) return;
     const { historyIndex, history } = get();
     if (historyIndex > 0) {
       const newIndex = historyIndex - 1;
@@ -652,6 +947,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   },
 
   redo: () => {
+    if (get().guidedUprightSession || get().maskLayerSession) return;
     const { historyIndex, history } = get();
     if (historyIndex < history.length - 1) {
       const newIndex = historyIndex + 1;
@@ -681,6 +977,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   saveCurrentAsRecipe: async (name: string) => {
     const state = get();
+    const writeV12 = shouldWriteRecipeV12(state);
+    const writeV11 = writeV12 || shouldWriteRecipeV11(state);
     const writeV10 = shouldWriteRecipeV10(state);
     const writeV9 = writeV10 || shouldWriteRecipeV9(state);
     const optical = state.optical ? normalizeOpticalTransform(state.optical) : null;
@@ -696,12 +994,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       adjustments: { ...state.adjustments },
       createdAt: Date.now(),
       updatedAt: Date.now(),
-      schemaVersion: writeV10 ? RECIPE_SCHEMA_V10 : writeV9 ? RECIPE_SCHEMA_V9 : RECIPE_SCHEMA_V8,
+      schemaVersion: writeV12 ? RECIPE_SCHEMA_V12 : writeV11 ? RECIPE_SCHEMA_V11 : writeV10 ? RECIPE_SCHEMA_V10 : writeV9 ? RECIPE_SCHEMA_V9 : RECIPE_SCHEMA_V8,
       geometry: normalizeGeometry(state.geometry),
       ...(writeV9 && optical ? { optical } : {}),
       ...(writeV9 && localAdjustments.groups.length > 0 ? { localAdjustments } : {}),
       ...(writeV10 && !isNeutralLensBlur(lensBlur) ? { lensBlur } : {}),
       ...(writeV10 && develop && !isNeutralDevelop(develop) ? { develop } : {}),
+      ...(writeV11 ? { guidedUpright: normalizeGuidedUpright(state.guidedUpright) } : {}),
+      ...(writeV12 ? { maskLayers: normalizeMaskLayerState(state.maskLayers) } : {}),
       sharpening:normalizeSharpening(state.sharpening),
       colorMixer:normalizeColorMixer(state.colorMixer),
       curves: normalizeCurves(state.curves),
@@ -747,7 +1047,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const state=get();
     const geometry=normalizeGeometry(recipe.geometry);
     const optical=recipe.optical?normalizeOpticalTransform(recipe.optical):null;
+    const guidedUpright=normalizeGuidedUpright(recipe.guidedUpright);
     const localAdjustments=normalizeLocalAdjustments(recipe.localAdjustments);
+    const maskLayers=normalizeMaskLayerState(recipe.maskLayers);
     const lensBlur=normalizeLensBlur(recipe.lensBlur ?? {});
     const develop=recipe.develop && state.rawDevelop ? normalizeDevelop(recipe.develop) : null;
     const snapshot = snapshotOf(state,{
@@ -760,7 +1062,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       adjustments:{...recipe.adjustments},
       geometry,
       optical,
+      guidedUpright,
       localAdjustments,
+      maskLayers,
       lensBlur,
     });
     const history = [...state.history.slice(0, state.historyIndex + 1), snapshot].slice(-50);
@@ -771,7 +1075,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       adjustments: { ...recipe.adjustments },
       geometry,
       optical,
+      guidedUpright,
       localAdjustments,
+      maskLayers,
       lensBlur,
       ...(develop ? { develop } : {}),
     });

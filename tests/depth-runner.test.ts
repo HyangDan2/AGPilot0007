@@ -151,9 +151,40 @@ describe('DepthRunner', () => {
     const release = runner.releaseSession('mode');
     const releaseRequest = worker.requests[worker.requests.length - 1];
     expect(releaseRequest.type).toBe('release');
+    // FIX-02: the session stays reported as resident until the worker confirms
+    // the release, so the next claim cannot load on live memory.
+    expect(runner.hasSession).toBe(true);
+    worker.respond({ id: releaseRequest.id, type: 'released', releaseMs: 5, ok: true });
+    const outcome = await release;
+    expect(outcome.ok).toBe(true);
     expect(runner.hasSession).toBe(false);
-    worker.respond({ id: releaseRequest.id, type: 'released', releaseMs: 5 });
-    await release;
+  });
+
+  it('keeps the session reported as resident when the worker refuses to release', async () => {
+    const worker = manualWorker();
+    const runner = new DepthRunner({ workerFactory: () => worker as unknown as Worker });
+    stubBitmap();
+    const run = runner.run(source);
+    await flush();
+    const request = worker.requests[0];
+    worker.respond({
+      id: request.id,
+      type: 'result',
+      depth: new Float32Array(4),
+      width: 2,
+      height: 2,
+      modelId: 'depth-anything-v2-small-q4f16',
+      inputSize: 392,
+      inferMs: 1000,
+      timings: TIMINGS,
+    });
+    await run;
+    const release = runner.releaseSession('mode');
+    const releaseRequest = worker.requests[worker.requests.length - 1];
+    worker.respond({ id: releaseRequest.id, type: 'released', releaseMs: 1, ok: false, message: 'refused' });
+    const outcome = await release;
+    expect(outcome.ok).toBe(false);
+    expect(runner.hasSession).toBe(true);
   });
 });
 
@@ -175,7 +206,8 @@ describe('DepthRunner — residency policy (WO-04)', () => {
     const run = runner.run(source);
     await flush();
     expect(order).toEqual(['matte-released']);
-    expect(residency.holders()).toEqual([]);
+    // FIX-02: the depth worker now exists, so depth is the one resident owner.
+    expect(residency.holders()).toEqual(['depth']);
     const request = worker.requests[0];
     worker.respond({
       id: request.id,
@@ -236,7 +268,7 @@ describe('DepthRunner — residency policy (WO-04)', () => {
     expect(events).toEqual(['depth:start', 'depth:end']);
   });
 
-  it('does not block a claim when a release fails', async () => {
+  it('refuses the claim when a release fails (FIX-02)', async () => {
     const residency = new ModelResidency();
     residency.register('matte', {
       release: async () => {
@@ -245,6 +277,44 @@ describe('DepthRunner — residency policy (WO-04)', () => {
       holds: () => true,
     });
     const claimed = await residency.claim('depth');
-    expect(claimed.released).toEqual(['matte']);
+    // The failed owner is not reported as released, and the claimant must not
+    // load: its arena may still be resident.
+    expect(claimed.released).toEqual([]);
+    expect(claimed.failed).toEqual(['matte']);
+    expect(claimed.ok).toBe(false);
+  });
+
+  it('treats an explicit ok:false release as a failure', async () => {
+    const residency = new ModelResidency();
+    residency.register('matte', {
+      release: async () => ({ ok: false, message: 'runtime refused' }),
+      holds: () => true,
+    });
+    const claimed = await residency.claim('depth');
+    expect(claimed.ok).toBe(false);
+    expect(claimed.failed).toEqual(['matte']);
+  });
+
+  it('serializes overlapping claims so two features do not tear each other down', async () => {
+    const residency = new ModelResidency();
+    const events: string[] = [];
+    residency.register('matte', {
+      release: async () => {
+        events.push('matte:release:start');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        events.push('matte:release:end');
+      },
+      holds: () => true,
+    });
+    residency.register('semantic', {
+      release: async () => {
+        events.push('semantic:release:start');
+        events.push('semantic:release:end');
+      },
+      holds: () => true,
+    });
+    await Promise.all([residency.claim('depth'), residency.claim('semantic')]);
+    // The second claim starts only after the first claim's releases finished.
+    expect(events.indexOf('semantic:release:start')).toBeGreaterThan(events.indexOf('matte:release:end'));
   });
 });

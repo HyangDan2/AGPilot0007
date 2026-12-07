@@ -88,7 +88,8 @@ export type DepthWorkerResponse =
       warmupMs: number;
       timings?: DepthStageTimings;
     }
-  | { id: number; type: 'released'; releaseMs: number }
+  /** WO-HF-05 · FIX-02 — `ok: false` = the runtime refused to release. */
+  | { id: number; type: 'released'; releaseMs: number; ok?: boolean; message?: string }
   | {
       id: number;
       type: 'result';

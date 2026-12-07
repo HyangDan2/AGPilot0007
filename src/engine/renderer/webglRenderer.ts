@@ -8,9 +8,11 @@ import { VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE } from './shaderManager';
 import { LENS_BLUR_FRAGMENT, LENS_PLATE_FRAGMENT } from '../optical/lensBlur';
 import { plateRadiusPx } from '../optical/alphaMatte';
 import type { LensBlurPlan } from '../contracts/lensBlur';
+import { lensDepthUploadKey, shouldUploadLensDepth } from '../../components/optical/lensStageCache';
 import { ParsedLut3D } from '../color/lutLoader';
 import { RenderTarget } from './renderTarget';
 import type { RenderRequest } from '../pipeline/renderSettings';
+import { recordTextureReleases, recordTextureUpload } from '../local/maskStageMetrics';
 import {
   localStageAdjustmentUniforms,
   localStageBlendCode,
@@ -94,7 +96,8 @@ export class WebGL2FilmRenderer {
   private curveKey = '';
   private curvesEnabled = false;
   private localMaskTextures: (WebGLTexture | null)[] = [];
-  private localPlan: LocalStagePlan | null = null;
+  /** Upload identity of each bound mask texture (WO-HF-04.1 FIX-03). */
+  private localMaskKeys: string[] = [];
   private localPlanMasks: HTMLCanvasElement[] = [];
   private localGroupCount = 0;
   private warnedLocalBudget = false;
@@ -108,6 +111,8 @@ export class WebGL2FilmRenderer {
   /** Identity of the depth source last uploaded (matte buffer, or the plan's own depth). */
   private lensDepthSource: unknown = null;
   private lensDepthKey = '';
+  /** Plan the depth texture was uploaded for (FIX-01: mode identity). */
+  private lensDepthPlan: unknown = null;
   /** Reused row-flip scratch buffers: no per-frame canvas-sized allocation. */
   private flipFloatScratch: Float32Array | null = null;
   private flipByteScratch: Uint8Array | null = null;
@@ -215,11 +220,11 @@ export class WebGL2FilmRenderer {
       this.stampTexture = null;
       this.stampKey = '';
       this.curveTexture = null; this.curveKey = '';
-      this.localMaskTextures = []; this.localPlan = null; this.localPlanMasks = []; this.localGroupCount = 0;
+      this.localMaskTextures = []; this.localMaskKeys = []; this.localPlanMasks = []; this.localGroupCount = 0;
       this.lensSourceTarget?.dispose(); this.lensSourceTarget = null;
       this.lensProgram = null; this.lensUniforms = {};
       this.lensPsfTexture = null; this.lensDepthTexture = null; this.lensFallbackDepth = null;
-      this.lensUploadedPlan = null; this.lensDepthSource = null; this.lensDepthKey = '';
+      this.lensUploadedPlan = null; this.lensDepthSource = null; this.lensDepthKey = ''; this.lensDepthPlan = null;
       this.flipFloatScratch = null; this.flipByteScratch = null;
       this.lensPlateTargets[0]?.dispose(); this.lensPlateTargets[1]?.dispose();
       this.lensPlateTargets = [null, null];
@@ -572,6 +577,7 @@ export class WebGL2FilmRenderer {
     if(detail){
       try {
         this.ensureDetailTarget();
+        this.applyLocalStage(gl, options.localStage ?? null);
         gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,null);gl.uniform1i(this.uniforms.u_graded,4);
         gl.bindFramebuffer(gl.FRAMEBUFFER,this.detailTarget!.handle);
         gl.uniform1i(this.uniforms.u_detail_stage,1);
@@ -614,6 +620,9 @@ export class WebGL2FilmRenderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
     const activeLens = options.lensStage && options.lensStage.tapCount >= 2 ? options.lensStage : null;
+    // Any target allocated above may have created a texture on the active unit;
+    // bind the mask textures again immediately before the draw that samples them.
+    this.applyLocalStage(gl, options.localStage ?? null);
     // Draw
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -819,6 +828,7 @@ export class WebGL2FilmRenderer {
     this.lensUploadedAlpha = null;
     this.lensDepthSource = null;
     this.lensDepthKey = '';
+    this.lensDepthPlan = null;
     this.lensPlateSource = null;
     this.lensPlateKey = '';
     this.flipFloatScratch = null;
@@ -884,9 +894,17 @@ export class WebGL2FilmRenderer {
       // upload on the source identity keeps a canvas-sized R32F upload (and its
       // flipped scratch copy) off every pointer event — the reuse the P0 brief
       // asks for.
-      const depthKey = `${plan.width}x${plan.height}`;
+      // FIX-01 — mode is part of the identity. Depth mode and Subject mode both
+      // carry the same matte, so keying on the matte alone kept the previous
+      // mode's texture and the picture did not match the selected mode.
+      const depthKey = lensDepthUploadKey(plan);
       const depthSource = plan.alpha?.data ?? plan.depth;
-      if (this.lensDepthSource !== depthSource || this.lensDepthKey !== depthKey) {
+      if (
+        shouldUploadLensDepth(
+          { key: this.lensDepthKey, plan: this.lensDepthPlan, alpha: (this.lensDepthSource as Uint8Array | null) ?? null },
+          plan,
+        )
+      ) {
         const filter = this.lensDepthLinear ? gl.LINEAR : gl.NEAREST;
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
@@ -904,6 +922,7 @@ export class WebGL2FilmRenderer {
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, width, height, 0, gl.RED, gl.FLOAT, flipped);
         this.lensDepthSource = depthSource;
         this.lensDepthKey = depthKey;
+        this.lensDepthPlan = plan;
       }
       gl.uniform1i(u.u_q02_lens_use_depth, 1);
     } else {
@@ -990,7 +1009,9 @@ export class WebGL2FilmRenderer {
         gl.uniform1i(countLocation, 0);
         this.localGroupCount = 0;
       }
-      this.localPlan = null;
+      // FIX-04 — the last mask is gone (or the photo changed): hand the mask
+      // textures back instead of keeping them for a stage that is not there.
+      if (this.localMaskTextures.length > 0) this.releaseMaskTextures(gl);
       return;
     }
     const budget = localStageTextureBudget(gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) as number);
@@ -1004,31 +1025,71 @@ export class WebGL2FilmRenderer {
         gl.uniform1i(countLocation, 0);
         this.localGroupCount = 0;
       }
-      this.localPlan = null;
       return;
     }
 
-    const planChanged = this.localPlan !== plan;
-    const masksChanged = planChanged || plan.masks.some((mask, index) => this.localPlanMasks[index] !== mask);
-    if (planChanged || masksChanged) {
-      for (let index = 0; index < count; index++) {
-        let texture = this.localMaskTextures[index];
-        if (!texture) {
-          texture = gl.createTexture();
-          if (!texture) continue;
-          this.localMaskTextures[index] = texture;
-        }
-        gl.activeTexture(gl.TEXTURE0 + budget.base + index);
-        gl.bindTexture(gl.TEXTURE_2D, texture);
+    // Bind on every call, upload only when a mask's identity changed. A render
+    // target allocated later in the same frame (the detail prepass, the lens
+    // scene target) creates its texture on whichever unit is active and binds
+    // null there afterwards, so a mask texture bound once earlier in the frame
+    // can be replaced by an empty one before the pixel it feeds is drawn — which
+    // is how a local adjustment silently vanished whenever Lens Blur was enabled
+    // (WO-HF-04 UAT-E). Re-binding the cached textures costs nothing.
+    //
+    // FIX-03: identity comes from the plan's mask keys, not from the plan
+    // object. An adjustment-only edit builds a new plan with the same coverage
+    // buffers, so this loop binds and updates uniforms without a single
+    // `texImage2D`.
+    const uploads: number[] = [];
+    for (let index = 0; index < count; index++) {
+      const currentKey = plan.maskKeys ? plan.maskKeys[index] : undefined;
+      const previousCanvas = this.localPlanMasks[index];
+      const changed =
+        plan.maskKeys !== undefined
+          ? this.localMaskKeys[index] !== currentKey
+          : previousCanvas !== plan.masks[index];
+      if (changed) uploads.push(index);
+    }
+    for (let index = 0; index < count; index++) {
+      let texture = this.localMaskTextures[index];
+      if (!texture) {
+        texture = gl.createTexture();
+        if (!texture) continue;
+        this.localMaskTextures[index] = texture;
+      }
+      gl.activeTexture(gl.TEXTURE0 + budget.base + index);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      if (uploads.includes(index)) {
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        // FIX-04: the mask canvas is the grid buffer itself; the sampler's
+        // bilinear filter is what scales it to the frame.
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, plan.masks[index]);
+        recordTextureUpload();
       }
-      this.localPlan = plan;
+    }
+    if (uploads.length > 0) {
       this.localPlanMasks = plan.masks.slice();
+      this.localMaskKeys = plan.maskKeys ? plan.maskKeys.slice() : plan.masks.map((_, index) => `canvas-${index}`);
+    }
+    // Surplus textures from a previous, larger plan are released here rather
+    // than left bound to dead canvases (FIX-04 resource rule).
+    let released = 0;
+    for (let index = count; index < this.localMaskTextures.length; index++) {
+      const texture = this.localMaskTextures[index];
+      if (texture) {
+        gl.deleteTexture(texture);
+        released += 1;
+      }
+    }
+    recordTextureReleases(released);
+    if (this.localMaskTextures.length > count) {
+      this.localMaskTextures.length = count;
+      this.localMaskKeys.length = Math.min(this.localMaskKeys.length, count);
+      this.localPlanMasks.length = Math.min(this.localPlanMasks.length, count);
     }
 
     const units = new Int32Array(8);
@@ -1056,6 +1117,8 @@ export class WebGL2FilmRenderer {
     gl.uniform4fv(this.uniforms['u_q02_local_adjust_a[0]'], adjustA);
     gl.uniform4fv(this.uniforms['u_q02_local_adjust_b[0]'], adjustB);
     gl.uniform4fv(this.uniforms['u_q02_local_adjust_c[0]'], adjustC);
+    // Leave the sampler unit state where the rest of the frame expects it.
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   private ensureDetailTarget(){
@@ -1075,6 +1138,32 @@ export class WebGL2FilmRenderer {
     return pixels;
   }
 
+  /**
+   * WO-HF-04.1 · FIX-04 — releases every mask texture and upload identity.
+   * Called when the photo changes (the grid belongs to the old photo) and when
+   * the renderer is rebuilt, so a session never leaves mask textures bound.
+   */
+  public releaseLocalStageResources(): void {
+    const gl = this.gl;
+    if (gl) this.releaseMaskTextures(gl);
+    this.localGroupCount = 0;
+  }
+
+  /** Deletes every bound mask texture and forgets its identity (FIX-04). */
+  private releaseMaskTextures(gl: WebGL2RenderingContext): void {
+    let released = 0;
+    for (const texture of this.localMaskTextures) {
+      if (texture) {
+        gl.deleteTexture(texture);
+        released += 1;
+      }
+    }
+    recordTextureReleases(released);
+    this.localMaskTextures = [];
+    this.localMaskKeys = [];
+    this.localPlanMasks = [];
+  }
+
   public destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
@@ -1092,7 +1181,7 @@ export class WebGL2FilmRenderer {
     if (this.stampTexture) { gl.deleteTexture(this.stampTexture); this.stampTexture = null; }
     if (this.curveTexture) { gl.deleteTexture(this.curveTexture); this.curveTexture = null; }
     for (const texture of this.localMaskTextures) { if (texture) gl.deleteTexture(texture); }
-    this.localMaskTextures = []; this.localPlan = null; this.localPlanMasks = []; this.localGroupCount = 0;
+    this.localMaskTextures = []; this.localMaskKeys = []; this.localPlanMasks = []; this.localGroupCount = 0;
     if (this.lensSourceTarget) { this.lensSourceTarget.dispose(); this.lensSourceTarget = null; }
     if (this.lensPsfTexture) { gl.deleteTexture(this.lensPsfTexture); this.lensPsfTexture = null; }
     if (this.lensDepthTexture) { gl.deleteTexture(this.lensDepthTexture); this.lensDepthTexture = null; }
@@ -1104,7 +1193,7 @@ export class WebGL2FilmRenderer {
     if (this.lensPlateProgram) { gl.deleteProgram(this.lensPlateProgram); this.lensPlateProgram = null; }
     this.lensPlateUniforms = {}; this.lensPlateSource = null; this.lensUploadedAlpha = null;
     this.lensUniforms = {}; this.lensUploadedPlan = null;
-    this.lensDepthSource = null; this.lensDepthKey = ''; this.lensPlateKey = '';
+    this.lensDepthSource = null; this.lensDepthKey = ''; this.lensDepthPlan = null; this.lensPlateKey = '';
     this.flipFloatScratch = null; this.flipByteScratch = null;
     if (this.quadBuffer) { gl.deleteBuffer(this.quadBuffer); this.quadBuffer = null; }
     if (this.vao) { gl.deleteVertexArray(this.vao); this.vao = null; }

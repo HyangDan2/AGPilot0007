@@ -24,7 +24,7 @@ export interface MatteSessionHost {
 }
 
 export interface MatteSessionRunner {
-  releaseSession(reason?: 'idle' | 'clear' | 'photo-change' | 'manual' | 'hidden'): Promise<void>;
+  releaseSession(reason?: 'idle' | 'clear' | 'photo-change' | 'manual' | 'hidden'): Promise<unknown>;
 }
 
 export interface MatteSessionReleaseOptions {

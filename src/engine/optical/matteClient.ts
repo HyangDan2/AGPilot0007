@@ -1,6 +1,7 @@
 import { resolveMatteModel } from './matteModels';
 import { MATTE_ORT_PATH } from './matteInference';
 import { shouldPrewarmMatte } from '../platform/deviceProfile';
+import { getModelResidency, type ModelResidency } from './modelResidency';
 import type { MaskData } from '../contracts/masks';
 import {
   matteRuntimeModeOverride,
@@ -54,6 +55,17 @@ export interface MatteRunResult {
 export type MatteProgressHandler = (progress: MatteWorkerProgress) => void;
 
 /**
+ * WO-HF-05 · FIX-02 — what a release actually achieved. `ok: false` means the
+ * runtime refused to free the session (or never answered); the residency
+ * coordinator then keeps this owner listed and refuses to load the next model.
+ */
+export interface SessionReleaseResult {
+  ok: boolean;
+  message?: string;
+  releaseMs: number;
+}
+
+/**
  * One brush-refinement request. `baseAlpha` + `add`/`erase` compose inside the
  * worker (WO-HF-02 · WO-01); `lowAlpha` is the legacy pre-composed form.
  */
@@ -84,6 +96,8 @@ interface Pending {
 
 export interface RunnerOptions {
   workerFactory?: () => Worker;
+  /** Test seam; production shares the app-wide coordinator. */
+  residency?: ModelResidency;
   ortUrl?: string;
   /** Test seam; production resolves the same-origin weight under document.baseURI. */
   modelUrl?: string;
@@ -143,6 +157,10 @@ export class SubjectMatteRunner {
   private readonly mobile: boolean;
   private readonly mode: MatteRuntimeMode;
   private readonly sessionIdleMs: number;
+  private readonly residency: ModelResidency;
+  private unregisterResidency: (() => void) | null = null;
+  /** Pending release acknowledgements, keyed by request id (FIX-02). */
+  private readonly releaseWaiters = new Map<number, (result: SessionReleaseResult) => void>();
   private inflightSegment: Promise<MatteRunResult> | null = null;
   private inflightPrewarm: Promise<MatteRunResult> | null = null;
   /**
@@ -167,6 +185,16 @@ export class SubjectMatteRunner {
     this.mobile = options.mobile ?? !shouldPrewarmMatte();
     this.mode = options.mode ?? (this.mobile ? matteRuntimeModeOverride() : 'auto');
     this.sessionIdleMs = options.sessionIdleMs ?? MOBILE_SESSION_IDLE_MS;
+    // FIX-02 — every model owner registers in one place. The panel used to do
+    // this while it was mounted, which left the runner unregistered after a
+    // layout switch even though the worker and its session were still alive.
+    this.residency = options.residency ?? getModelResidency();
+    this.unregisterResidency = this.residency.register('matte', {
+      release: () => this.releaseSession('residency'),
+      // A live worker holds the runtime module even after its session is gone,
+      // so it counts as resident until the next model asks for the slot.
+      holds: () => this.worker !== null,
+    });
   }
 
   /** Which model id a result from this runner would carry (for cache keys/labels). */
@@ -204,6 +232,11 @@ export class SubjectMatteRunner {
       this.ready = false;
       this.activeModelId = null;
       this.activeProvider = null;
+      // A terminated worker is the strongest release this side can perform.
+      for (const waiter of this.releaseWaiters.values()) {
+        waiter({ ok: true, message: 'Worker terminated', releaseMs: 0 });
+      }
+      this.releaseWaiters.clear();
       this.worker?.terminate();
       this.worker = null;
     };
@@ -213,6 +246,22 @@ export class SubjectMatteRunner {
   }
 
   private handleMessage(message: MatteWorkerResponse): void {
+    if (message.type === 'released') {
+      // FIX-02: the worker answers only after the session is actually gone.
+      const waiter = this.releaseWaiters.get(message.id);
+      if (waiter) {
+        this.releaseWaiters.delete(message.id);
+        const ok = message.ok !== false;
+        this.ready = !ok;
+        // A confirmed release drops the resident model, so the panel stops showing it as loaded.
+        if (ok) {
+          this.activeModelId = null;
+          this.activeProvider = null;
+        }
+        waiter({ ok, message: message.message, releaseMs: message.releaseMs });
+        return;
+      }
+    }
     const pending = this.pending.get(message.id);
     if (!pending) return;
     if (message.type === 'progress') {
@@ -289,7 +338,8 @@ export class SubjectMatteRunner {
       });
       return;
     }
-    // `ready` (init/prewarm/loadModel acknowledgement)
+    // `ready` (init/prewarm acknowledgement)
+    if (message.type !== 'ready') return;
     this.ready = true;
     this.activeModelId = message.modelId ?? this.expectedModelId;
     this.activeProvider = message.provider ?? 'webgpu';
@@ -375,13 +425,22 @@ export class SubjectMatteRunner {
       );
     }
     if (this.inflightPrewarm) return this.inflightPrewarm;
-    const run = this.serialize(() =>
-      this.send(
+    const run = this.serialize(async () => {
+      // FIX-02: a prewarm builds the same session as a run, so it claims the
+      // single-resident slot first (and refuses when a release failed).
+      const claimed = await this.residency.claim('matte');
+      if (!claimed.ok) {
+        throw new MatteRunError(
+          'runtime',
+          `The previous model could not release its memory (${claimed.failed.join(', ')}); the subject model was not prepared.`,
+        );
+      }
+      return this.send(
         { id: this.nextId++, type: 'init', ortUrl: this.ortUrl, modelUrl: this.modelUrl, mode: this.mode },
         [],
         onProgress,
-      ),
-    );
+      );
+    });
     this.inflightPrewarm = run;
     void run.finally(() => {
       if (this.inflightPrewarm === run) this.inflightPrewarm = null;
@@ -622,40 +681,60 @@ export class SubjectMatteRunner {
    */
   releaseSession(
     reason: 'idle' | 'clear' | 'photo-change' | 'manual' | 'hidden' | 'residency' = 'manual',
-  ): Promise<void> {
+  ): Promise<SessionReleaseResult> {
     this.clearIdleTimer();
-    if (!this.worker || !this.ready) return Promise.resolve();
-    this.ready = false;
+    if (!this.worker) return Promise.resolve({ ok: true, releaseMs: 0 });
+    if (!this.ready) {
+      // Nothing built, but the worker still owns the runtime module + arena.
+      if (reason === 'residency') this.terminateWorker();
+      return Promise.resolve({ ok: true, releaseMs: 0 });
+    }
     console.info('[Subject matte] releasing session', reason);
     const worker = this.worker;
     const id = this.nextId++;
-    return new Promise<void>((resolve) => {
-      const done = () => resolve();
-      // The ack is optional: a worker torn down mid-release must not hang callers.
+    // FIX-02: `ready` stays true until the worker confirms the session is gone,
+    // so a failed release leaves this owner visible to the next claim (and the
+    // next claim is refused instead of stacking a second arena on top of it).
+    return new Promise<SessionReleaseResult>((resolve) => {
+      const settle = (result: SessionReleaseResult) => {
+        clearTimeout(timer);
+        this.releaseWaiters.delete(id);
+        if (result.ok && reason === 'residency') {
+          // FIX-02/03 — hand the whole worker (ORT module + arena) back after the
+          // session is gone, so the next model does not load next to it. The
+          // weights stay in Cache Storage; the next run rebuilds from there.
+          this.terminateWorker();
+        }
+        resolve(result);
+      };
+      // A run or refinement may be in front of the release: the worker answers
+      // only after it has left the session. The timeout is a failure, not a
+      // silent success — a hung teardown must not let the next model load.
       const timer = setTimeout(() => {
-        this.pending.delete(id);
-        done();
-      }, 2000);
+        settle({ ok: false, message: 'The subject model did not confirm its release in time.', releaseMs: 0 });
+      }, 30000);
       (timer as { unref?: () => void }).unref?.();
-      this.pending.set(id, {
-        resolve: () => {
-          clearTimeout(timer);
-          done();
-        },
-        reject: () => {
-          clearTimeout(timer);
-          done();
-        },
-      });
+      this.releaseWaiters.set(id, settle);
       try {
         worker.postMessage({ id, type: 'release' } satisfies MatteWorkerRequest);
-      } catch {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        done();
-        return;
+      } catch (error) {
+        settle({ ok: false, message: (error as Error)?.message ?? 'The subject worker is gone.', releaseMs: 0 });
       }
     });
+  }
+
+  /** Stops the worker thread after a confirmed release (residency handover). */
+  private terminateWorker(): void {
+    const worker = this.worker;
+    this.worker = null;
+    this.ready = false;
+    this.queue = Promise.resolve();
+    try {
+      worker?.postMessage({ id: this.nextId++, type: 'dispose' } satisfies MatteWorkerRequest);
+    } catch {
+      // Already gone; terminate below is what matters.
+    }
+    worker?.terminate();
   }
 
   /** Alias kept for callers that released the idle worker in the P0 hotfix. */
@@ -672,6 +751,10 @@ export class SubjectMatteRunner {
     this.queue = Promise.resolve();
     this.inflightSegment = null;
     this.inflightPrewarm = null;
+    for (const waiter of this.releaseWaiters.values()) {
+      waiter({ ok: false, message: 'Cancelled', releaseMs: 0 });
+    }
+    this.releaseWaiters.clear();
     const error = new MatteRunError('runtime', 'Cancelled');
     this.rejectRefineWaiters(error);
     for (const pending of this.pending.values()) pending.reject(error);
@@ -696,6 +779,12 @@ export class SubjectMatteRunner {
 
   dispose(): void {
     this.clearIdleTimer();
+    this.unregisterResidency?.();
+    this.unregisterResidency = null;
+    for (const waiter of this.releaseWaiters.values()) {
+      waiter({ ok: false, message: 'Disposed', releaseMs: 0 });
+    }
+    this.releaseWaiters.clear();
     const error = new MatteRunError('runtime', 'Disposed');
     this.rejectRefineWaiters(error);
     // Settle everything still in flight: a terminated worker never answers, and

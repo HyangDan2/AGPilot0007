@@ -26,7 +26,11 @@ import {
   type DepthWorkerResponse,
 } from './depthProtocol';
 import type { DepthField } from './depthInference';
-import { getModelResidency, type ModelResidency } from './modelResidency';
+import { getModelResidency, type ModelResidency, type ReleaseOutcome } from './modelResidency';
+
+export interface DepthReleaseResult extends ReleaseOutcome {
+  releaseMs: number;
+}
 
 export type DepthFailureCode = 'network' | 'integrity' | 'unsupported' | 'runtime';
 
@@ -98,6 +102,8 @@ export class DepthRunner {
   private readonly residency: ModelResidency;
   private sessionAlive = false;
   private unregister: (() => void) | null = null;
+  /** FIX-02 — release acknowledgements (only answered once the session is gone). */
+  private readonly releaseWaiters = new Map<number, (result: DepthReleaseResult) => void>();
 
   constructor(options: DepthRunnerOptions = {}) {
     this.workerFactory =
@@ -109,7 +115,8 @@ export class DepthRunner {
     this.residency = options.residency ?? getModelResidency();
     this.unregister = this.residency.register('depth', {
       release: () => this.releaseSession('residency'),
-      holds: () => this.sessionAlive,
+      // The worker's runtime module counts too (see matteClient FIX-02 note).
+      holds: () => this.worker !== null,
     });
   }
 
@@ -136,6 +143,10 @@ export class DepthRunner {
       for (const pending of this.pending.values()) pending.reject(error);
       this.pending.clear();
       this.sessionAlive = false;
+      for (const waiter of this.releaseWaiters.values()) {
+        waiter({ ok: true, message: 'Worker terminated', releaseMs: 0 });
+      }
+      this.releaseWaiters.clear();
       this.worker?.terminate();
       this.worker = null;
     };
@@ -144,6 +155,16 @@ export class DepthRunner {
   }
 
   private handleMessage(message: DepthWorkerResponse): void {
+    if (message.type === 'released') {
+      const waiter = this.releaseWaiters.get(message.id);
+      if (waiter) {
+        this.releaseWaiters.delete(message.id);
+        const ok = message.ok !== false;
+        this.sessionAlive = !ok;
+        waiter({ ok, message: message.message, releaseMs: message.releaseMs });
+        return;
+      }
+    }
     const pending = this.pending.get(message.id);
     if (!pending) return;
     if (message.type === 'progress') {
@@ -182,17 +203,6 @@ export class DepthRunner {
       });
       return;
     }
-    // 'released'
-    this.sessionAlive = false;
-    pending.resolve({
-      field: { width: 0, height: 0, data: new Float32Array(0) },
-      modelId: this.expectedModelId,
-      inputSize: this.gridSize,
-      provider: 'wasm',
-      inferMs: 0,
-      timings: { ...EMPTY_DEPTH_TIMINGS, releaseMs: message.releaseMs },
-      sessionReused: false,
-    });
   }
 
   private logTimings(timings: DepthStageTimings | undefined, modelId: string): void {
@@ -224,7 +234,13 @@ export class DepthRunner {
   /** Builds the session before the click path (desktop only; optional). */
   prewarm(onProgress?: DepthProgressHandler): Promise<DepthRunResult> {
     return this.serialize(async () => {
-      await this.residency.claim('depth');
+      const claimed = await this.residency.claim('depth');
+      if (!claimed.ok) {
+        throw new DepthRunError(
+          'runtime',
+          `The previous model could not release its memory (${claimed.failed.join(', ')}); depth analysis was not started.`,
+        );
+      }
       return this.send(
         {
           id: this.nextId++,
@@ -252,6 +268,14 @@ export class DepthRunner {
     const quality = options.quality ?? this.quality;
     const run = this.serialize(async () => {
       const claimed = await this.residency.claim('depth');
+      if (!claimed.ok) {
+        // FIX-02: never build a second session on top of memory the previous
+        // model failed to hand back.
+        throw new DepthRunError(
+          'runtime',
+          `The previous model could not release its memory (${claimed.failed.join(', ')}); depth analysis was not started.`,
+        );
+      }
       if (claimed.released.length > 0) {
         console.info(
           '[Depth] released before depth session:',
@@ -288,35 +312,50 @@ export class DepthRunner {
   }
 
   /** Drops the session (weights, kernels, arenas) but keeps the worker. */
-  releaseSession(reason: 'idle' | 'clear' | 'photo-change' | 'manual' | 'hidden' | 'residency' | 'mode' = 'manual'): Promise<void> {
-    if (!this.worker) return Promise.resolve();
+  releaseSession(reason: 'idle' | 'clear' | 'photo-change' | 'manual' | 'hidden' | 'residency' | 'mode' = 'manual'): Promise<DepthReleaseResult> {
+    if (!this.worker) return Promise.resolve({ ok: true, releaseMs: 0 });
     const worker = this.worker;
+    if (!this.sessionAlive && reason === 'residency') {
+      try {
+        worker.postMessage({ id: this.nextId++, type: 'dispose' } satisfies DepthWorkerRequest);
+      } catch {
+        // ignore
+      }
+      worker.terminate();
+      if (this.worker === worker) this.worker = null;
+      this.queue = Promise.resolve();
+      return Promise.resolve({ ok: true, releaseMs: 0 });
+    }
     const id = this.nextId++;
     if (this.sessionAlive) console.info('[Depth] releasing session', reason);
-    this.sessionAlive = false;
-    return new Promise<void>((resolve) => {
-      const done = () => resolve();
+    // FIX-02: `sessionAlive` flips only when the worker confirms the release;
+    // a failed release keeps this owner resident for the next claim.
+    return new Promise<DepthReleaseResult>((resolve) => {
+      const settle = (result: DepthReleaseResult) => {
+        clearTimeout(timer);
+        this.releaseWaiters.delete(id);
+        if (result.ok && reason === 'residency') {
+          // FIX-02/03 — stop the worker thread after the session is gone.
+          try {
+            worker.postMessage({ id: this.nextId++, type: 'dispose' } satisfies DepthWorkerRequest);
+          } catch {
+            // ignore
+          }
+          worker.terminate();
+          if (this.worker === worker) this.worker = null;
+          this.queue = Promise.resolve();
+        }
+        resolve(result);
+      };
       const timer = setTimeout(() => {
-        this.pending.delete(id);
-        done();
-      }, 2000);
+        settle({ ok: false, message: 'The depth model did not confirm its release in time.', releaseMs: 0 });
+      }, 30000);
       (timer as { unref?: () => void }).unref?.();
-      this.pending.set(id, {
-        resolve: () => {
-          clearTimeout(timer);
-          done();
-        },
-        reject: () => {
-          clearTimeout(timer);
-          done();
-        },
-      });
+      this.releaseWaiters.set(id, settle);
       try {
         worker.postMessage({ id, type: 'release' } satisfies DepthWorkerRequest);
-      } catch {
-        clearTimeout(timer);
-        this.pending.delete(id);
-        done();
+      } catch (error) {
+        settle({ ok: false, message: (error as Error)?.message ?? 'The depth worker is gone.', releaseMs: 0 });
       }
     });
   }
@@ -329,6 +368,10 @@ export class DepthRunner {
     this.unregister?.();
     this.unregister = null;
     this.sessionAlive = false;
+    for (const waiter of this.releaseWaiters.values()) {
+      waiter({ ok: false, message: 'Disposed', releaseMs: 0 });
+    }
+    this.releaseWaiters.clear();
     const error = new DepthRunError('runtime', 'Disposed');
     for (const pending of this.pending.values()) pending.reject(error);
     this.pending.clear();

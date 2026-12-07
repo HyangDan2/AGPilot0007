@@ -1,6 +1,6 @@
 # Film Studio 개발·검증 하네스
 
-상태: 현재 저장소에서 확인한 작업 절차 · 2026-11-27 · Q01 단독 소유
+상태: 현재 저장소에서 확인한 작업 절차 · 2026-11-11
 
 ## 1. 범위와 제품 계약
 
@@ -23,9 +23,7 @@ Node.js 22와 npm lockfile을 기준으로 `npm ci`를 사용한다. LUT 생성�
 | 명령 | 역할 |
 | --- | --- |
 | `npm run dev` | Vite 개발 서버 (기본 5173) |
-| `npm test` | Vitest 단위 검사 (`tests/q04Perf.test.ts` 제외) |
-| `npm run test:perf` | Q04 성능 검사 직렬 실행 (`vitest.perf.config.ts`, 단일 워커) |
-| `npm run test:all` | `npm test` 후 `npm run test:perf` 순차 실행 |
+| `npm test` | Vitest 단위 검사 |
 | `npm run build` | TypeScript 검사와 Vite 정적 빌드 |
 | `npm run test:e2e` | Playwright 브라우저 검사; 설정이 개발 서버를 시작함 |
 | `npm run generate-luts` | Python 도구로 LUT 재생성; 생성 파일 차이를 검토해야 함 |
@@ -79,7 +77,7 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 
 - `beta`는 실험 기능 작업 브랜치다. `npm run dev:beta`, `npm run build:beta`, `npm run preview:beta`는 `/AGPilot0007/beta/`를 사용한다. 베타 산출물은 Git 제외 `dist-beta/`에 저장한다. CI의 `GITHUB_REF_NAME=beta`도 베타 경로를 선택한다.
 - 베타 PWA는 별도 이름·scope·start_url·캐시 ID를 사용한다. 운영 서비스 워커 설정에는 beta 경로의 navigation fallback 제외 규칙을 둔다. 운영에 해당 설정을 반영하기 전에는 기존 서비스 워커가 beta 탐색을 가로챌 수 있다.
-- `.github/workflows/beta.yml`은 beta push 시 LUT 생성·단위 검사·베타 빌드 후 마지막 성공 main 배포 산출물과 합쳐 Pages에 게시한다. 운영 소스 브랜치를 병합하지 않는다. `tools/deployment/fetch-production.mjs`는 main 배포 artifact를 우선 사용하고, 없으면 90일 보관 snapshot 중 main SHA가 일치하는 것을 쓴다. main이 문서만 바뀌어 SHA가 다르더라도 빌드 입력(`src`, `public`, `index.html`, `vite.config.ts`, `package.json`, `package-lock.json`, `tsconfig*.json`)이 동일한 snapshot은 같은 운영 빌드로 인정한다. 해당 snapshot이 없으면 배포를 중단한다.
+- `.github/workflows/beta.yml`은 beta push 시 LUT 생성·단위 검사·베타 빌드 후 마지막 성공 main 배포 산출물과 합쳐 Pages에 게시한다. 운영 소스 브랜치를 병합하지 않는다. `tools/deployment/fetch-production.mjs`는 main 배포 artifact 또는 같은 main SHA의 90일 보관 snapshot만 사용하며 없으면 배포를 중단한다.
 - `tools/deployment/assemble-pages.mjs`는 운영 루트와 beta 하위 폴더를 `.pages-site/`에 합친다. 운영 파일은 sw.js를 제외하고 바이트 일치를 검사한다. 운영 SW에는 beta navigation fallback 제외와 기존 캐시 방문자를 beta로 재탐색하는 activate handler를 추가하고, beta 캐시까지 매칭하는 구형 Workbox 전역 캐시 정리는 우회한다. 운영 precache의 revision 정리는 유지된다. beta를 단독 배포하지 않는다. 두 워크플로는 pages concurrency로 직렬화한다. main용 워크플로도 최신 성공 beta artifact를 포함하도록 준비되어 있으며 main 반영은 사용자 승인 후 수행한다.
 - 같은 origin의 IndexedDB는 경로로 격리되지 않는다. beta 레시피는 별도 `hd2lab_film_studio_beta_recipes_v1` 키를 사용하여 운영 레시피와 분리한다.
 
@@ -160,89 +158,37 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - UI 표면/글자/테두리는 CSS 변수로 테마를 바꾸며 사진·RGB 색상 칩·셰이더·LUT·출력에는 filter나 색상 변환을 적용하지 않는다. 히스토그램은 W/R/G/B 대비를 위해 중립 암부 배경을 유지한다. 초기 HTML과 앱 진입점에서 저장 테마를 적용해 재진입 시 깜박임을 줄인다. 테마는 레시피/Undo 이력에 포함하지 않는다.
 - 관련 검사: tests/uiStore.test.ts, tests/e2e/theme-sidebars.spec.ts와 전체 회귀. PC 홈/편집 Open 일치, 레일 복구·스크롤 보존, 하단 X 부재·복구, 라이트 홈/조정/Color Lab/커브, 사진 픽셀 불변·재로드 테마 보존, 모바일 넘침을 확인한다. 베타·main 배포와 각 공개 URL 및 이전 캐시 업데이트를 별개로 확인한다. 이번 사용자 지시는 beta 검증 후 main 병합·운영 배포까지 승인한 범위다.
 
-## Phase 1 공통 파이프라인 기반 (feature/phase1-pro-engine)
+## Guided Upright (WO-HF-03)
 
-- Preview와 Export는 `src/engine/pipeline/renderSettings.ts`의 `RenderSettings`(필름·조정·커브·Color Lab·샤프닝·카메라)를 공통 입력으로 사용한다. 새 보정 그룹은 반드시 `RenderSettings`에 추가하고 Viewport와 `prepareExportImage(image, lut, settings, options, onProgress?)` 양쪽에 같은 객체를 전달한다. Preview 전용 플래그(마스크·드래프트·reference·visualize·비교 모드)는 `RenderRequest`에만 둔다.
-- 레시피 기능 그룹은 `src/engine/pipeline/recipeFeatures.ts`의 `RECIPE_FEATURES`에 정규화·검증 함수를 등록한다. `recipeStore`는 레지스트리만 순회하며 기능별 하드코딩을 추가하지 않는다. 현재 스키마는 7이며 새 필드를 도입하는 체크포인트에서 8로 올리고 1~7 마이그레이션을 유지한다.
-- 셰이더 기능 청크는 `src/engine/pipeline/shaderChunks.ts`의 `FRAGMENT_FEATURE_CHUNKS` 순서로 단일 프래그먼트 프로그램에 합성한다. 새 GLSL 헬퍼는 이 배열에 등록하고 기존 LUT·색 수학은 변경하지 않는다.
-- FBO/텍스처는 `src/engine/renderer/renderTarget.ts`의 `RenderTarget`으로 할당·크기 재사용·명시적 `dispose`를 관리한다. 컨텍스트 복구·비활성화·destroy 시 즉시 해제한다.
-- Preview/Export 정합성 게이트: `npx playwright test tests/e2e/render-parity.spec.ts`. 중립 파이프라인은 PNG 픽셀 차이 0~1, JPEG는 8 이하를 허용한다. 색·커브·Color Lab·고급 샤프닝·날짜/광학을 모두 포함한 설정으로 확인한다.
-- 레시피 호환 게이트: `tests/recipeCompat.test.ts`가 스키마 1~7 정규화, 레거시 sharpness 매핑, 미래 버전 거부, 기능별 오류 메시지를 확인한다.
+- 진입점은 `PhaseTools`의 `Geometry` 하나이며 내부에는 Guided Upright만 있습니다(`FEATURE_VISIBILITY.guidedUpright`). legacy `geometry`·`localMasks`는 계속 `false`입니다.
+- 기준선은 `source` NIS로 저장하고, 교정 행렬은 기존 `OpticalTransform`(사영 3×3)으로, Crop은 `GeometryTransform.crop`으로 들어갑니다. 프리뷰·전체 Export·타일 Export가 같은 행렬을 읽습니다.
+- 마테·깊이 필드는 `src/engine/geometry/frameProjection.ts`로 교정 프레임에 투영해 씁니다. 이 투영을 빼면 Geometry 교정 시 블러 경계가 피사체에서 벗어납니다.
+- 레시피 스키마 11이 기준선(`guidedUpright`)을 저장합니다. 스키마 상한 검사를 고칠 때 `CURRENT_SCHEMA_VERSION`/`RECIPE_SCHEMA_MAX` 하드코딩 대신 두 상수를 비교하세요.
+- 검증: `npx vitest run tests/guided-upright.test.ts tests/guided-upright-store.test.tsx`, `HF03_OUT=docs/uat/hf-03/assets npx vitest run tools/qa/hf03-upright-gallery.test.ts`, UI 캡처 `node tools/qa/hf03-ui-capture.mjs --base http://localhost:5188 --out docs/uat/hf-03/assets/ui` (개발 서버를 먼저 띄우고 `LD_LIBRARY_PATH`에 `.pwlibs` 경로가 필요합니다).
+- 주의: 오버레이 SVG는 viewBox가 1×1이라 `strokeWidth`·`r`을 픽셀 단위로 주면 화면 전체를 덮습니다. `vectorEffect="non-scaling-stroke"` 또는 유저 단위(0.00x)를 쓰세요.
 
-## Phase 1 CP1 계약 (feature/phase1-pro-engine)
+## Guided Upright — WO-HF-03.1 교정 규칙
 
-- 공통 계약은 `src/engine/contracts/`에 있다. 단계 순서 `PIPELINE_STAGES`는 source → optical → geometry → tone → look → colorLab → local → detail → composite → output이며, 모듈은 `EditModuleRegistry`에 `{id, stage, requires, contractVersion:1, role?, isActive?, resourceUsage?, execute?}`으로 등록한다.
-- `ImageBuffer`/`DecodedSource` 작업 버퍼는 `linear-srgb` float(16/32-bit)만 허용한다. Q03이 디코딩을 소유하고 `assertDecodedSource` 계약을 만족해야 한다.
-- `RenderSettings.geometry`는 계약에만 추가되었고 아직 렌더러가 적용하지 않는다. 기하 구현 전 비항등 값을 호출부에서 전달하지 않는다. Preview/Export는 `resolveRenderPlan`의 지문이 같아야 하며 비교/분할/마스크 보기 플래그는 Export에 전달하지 않는다.
-- Recipe v8은 `geometry`만 추가한 계약이며 `CURRENT_SCHEMA_VERSION`은 기하 구현 체크포인트까지 7이다. `toRecipeV8`은 순수 변환이고 `validateRecipeV8Geometry`가 가져오기 geometry를 검증한다. v8 가져오기는 `geometry` 래퍼를 요구하며 flat `{rotation,...}`·`geometry: null/undefined`·배열은 거부한다. 마스크는 계약 타입만 있고 저장·렌더하지 않는다. 마스크 한도는 `validateMasks`가 17번째 마스크·65번째 스트로크·1025번째 포인트를 실제로 거부하는 테스트로 고정한다.
-- `ResourceScope`는 리소스를 역순으로 해제하고 해제 후 사용을 거부한다. AI는 `src/engine/contracts/ai.ts`의 Phase 2 설명자만 있으며 `CORE_AI_MODULES`는 비어 있어야 한다.
-- 설계 문서: `docs/phase1/ARCHITECTURE.md`, `ENGINE_CONTRACT.md`, `MODULE_OWNERSHIP.md`, `RECIPE_SCHEMA.md`. Q02~Q04 연동은 `docs/phase1/INTEGRATION_GUIDE.md`를 따른다.
-- 계약 검증: `npx vitest run tests/engineContracts.test.ts tests/engineContractCorrective.test.ts`, 전체 `npm test`, `npm run build`, `npm run build:beta`, `npx playwright test tests/e2e/render-parity.spec.ts`, `npx playwright test tests/e2e/geometry-contract.spec.ts --project=chromium`. 왜곡 계수는 범위 검사 후 Q02와 같은 가역성 게이트(방사 257샘플 r≤1.5 단조성, 접선 `[-1.2,1.2]²` 17×17 Jacobian 행렬식 > 1e-6)를 통과해야 하며 CORE-05 테스트가 이를 고정한다. 공통 파일 변경은 Q01 리뷰와 계약 테스트 갱신이 필요하다.
+- 해는 입력 순서에 의존하면 안 됩니다. `canonicalGuides()`가 각 선을 축 방향으로 정렬하고 두 선을 위치로 정렬하며, 목표점의 시작점은 사용자가 그린 시작점과 같은 쪽에 대응시킵니다(`along` 부호). 이 정규화를 건드릴 때는 `tests/guided-upright-direction.test.ts`의 8가지 순서 조합을 반드시 함께 돌리세요.
+- 4점 사영이 병적이면(가까운 평행선) 가드가 `excessive-warp`로 거부하지 않고 두 선이 합의하는 평균 기울기의 **회전**으로 대체합니다. 프레임을 가로지르는 수렴선(간판·건물)은 4점 사영이 그대로 쓰입니다.
+- 편집은 트랜잭션입니다: `beginGuidedUprightSession` → draft 변경(`setGuidedUpright`/`applyGuidedUpright`는 세션 중 이력을 쓰지 않음) → `commitGuidedUprightSession`(1개 엔트리) 또는 `cancelGuidedUprightSession`(이력 배열·인덱스까지 복원). 세션 중 `undo`/`redo`는 차단됩니다.
+- 모바일은 `guidedUpright.active`이면 `MobileControls`가 전용 편집 바(`mobile-upright-editor`)로 바뀌고 조정 시트를 닫습니다. 기준선 핸들은 viewBox 원이 아니라 픽셀 DOM이며 터치에서 히트 반경 30 px입니다. 상세 수치는 기본 접힘입니다.
+- 검증: `npx vitest run tests/guided-upright.test.ts tests/guided-upright-store.test.tsx tests/guided-upright-direction.test.ts`, 실사진 UAT `node tools/qa/hf03-1-uat-capture.mjs --photos <사진폴더> --out docs/uat/hf-03/assets/uat-real`, 모바일 측정 `node tools/qa/hf03-1-mobile-check.mjs --photo <사진>`.
+- 실사진 UAT에서 Lens Blur를 쓰려면 `public/models/birefnet-lite-512-fp16.onnx`(SHA-256 고정)와 `public/ort/1.31.1/` 런타임이 필요합니다. 둘 다 저장소에 커밋하지 않습니다. WebGPU 어댑터가 없는 환경에서는 브라우저 UA를 폰으로 두면 앱의 CPU(WASM) 마테 경로가 돕니다.
 
-## Phase 1 CP1.1 보완 (feature/phase1-pro-engine)
+## Hybrid Local Masking (WO-HF-04, Phase 1)
 
-- 모듈 등록 순서는 stage 우선순위 + 의존성 위상 정렬이며 역순 등록도 같은 순서다. 활성 모듈이 비활성 기능을 요구하면 계획 해석이 실패한다. 새 기능은 `renderPlan.ts`가 아니라 registry 등록으로만 활성화한다.
-- `src/engine/contracts/geometryMappings.ts`가 기하 순/역매핑의 CPU 기준이다. 적용 순서는 `GEOMETRY_TRANSFORM_ORDER`(flip → rotate → straighten → crop) 하나뿐이며, GLSL 일치는 `tests/e2e/geometry-contract.spec.ts`가 검증한다. 비항등 기하는 기하 렌더 체크포인트 전까지 호출부에서 전달하지 않는다.
-- `src/engine/contracts/optical.ts`는 Q02와 같은 NIS 호모그래피·Brown-Conrady 왜곡·원근 quad 계약이며, `validateOpticalTransform`이 Q02 §12.1.1 가역성 게이트(방사 단조성·접선 Jacobian)를 동일 임계값으로 적용한다. `src/engine/contracts/localAdjustments.ts`는 마스크 그룹 계약 전용이며 UI·저장·렌더에 연결하지 않는다.
-- `src/engine/contracts/resourceBudget.ts`의 `decideResourceAllocation`/`ResourceBroker`를 Batch Queue와 렌더러가 공유한다. `createRenderSession`의 `finish()`/`cancel()`은 멱등이며 grant를 한 번만 반환한다.
-- `src/engine/contracts/recipeValidation.ts`가 버전 판별·저장 키·저장 가드를 소유한다. 현재 상한은 7이며 Stable/Beta 키는 `RECIPE_STORAGE_KEYS`로 분리된다.
-- 회귀 게이트: `tests/engineContractCorrective.test.ts`(CORE-01~10), `tests/recipeCompat.test.ts`(v1~v7), `tests/e2e/render-parity.spec.ts`(실제 픽셀), `tests/e2e/geometry-contract.spec.ts`(CPU/GPU 매핑).
-- CP2-02 실행기: `src/engine/pipeline/renderPipeline.ts`가 `resolveRenderPlan` 순서대로 `EditModuleRegistry.execute`를 호출하고 RenderSession으로 리소스 수명을 소유한다. Preview는 동기(`runRenderPipelineSync`), Export는 비동기(`runRenderPipeline`) 경로이며 AbortSignal은 단계 경계마다 검사한다. `assertRenderPlanParity`가 Preview/Export 지문 불일치를 차단한다. 기존 WebGL 렌더러는 `src/engine/renderer/webglPipelineBackend.ts` 어댑터로 연결하며, geometry/optical 모듈이 없는 현재는 픽셀 경로가 이전과 같다. Recipe v8 상한은 7로 유지한다(ENGINE_CONTRACT §8.1).
-
-## E2E 실행 격리 (WO-CP2-00)
-
-- 에이전트별로 dev 서버 포트와 Playwright 출력 폴더를 분리한다. 다른 워크트리의 서버를 재사용하거나 전체 E2E를 동시에 실행하지 않는다.
-- `playwright.config.ts` 환경 변수:
-
-| 변수 | 기본값 | 역할 |
-| --- | --- | --- |
-| `E2E_PORT` | `5173` | `baseURL`과 `npm run dev -- --port <port> --strictPort`를 함께 결정 |
-| `PW_REUSE_SERVER` | 미설정(false) | `1`일 때만 기존 서버 재사용. 미설정 시 점유 포트면 즉시 실패 |
-| `PW_OUTPUT_DIR` | `.private/e2e-artifacts` | trace·스크린샷 출력 폴더 |
-| `PW_PROJECT` | 전체 | 쉼표 구분 프로젝트 선택(예: `chromium`) |
-
-| 에이전트 | 포트 | 권장 출력 폴더 |
-| --- | --- | --- |
-| Q01 | 5173 | `.private/e2e-artifacts/q01` |
-| Q02 | 5273 | `.private/e2e-artifacts/q02` |
-| Q03 | 5373 | `.private/e2e-artifacts/q03` |
-| Q04 | 5473 | `.private/e2e-artifacts/q04` |
-| Q05 | 5573 | `.private/e2e-artifacts/q05` |
-
-- 실행 예: `E2E_PORT=5173 PW_OUTPUT_DIR=.private/e2e-artifacts/q01 npx playwright test --project=chromium`.
-- 시작 전 `lsof -nP -iTCP:$E2E_PORT -sTCP:LISTEN`이 비어 있어야 한다. E2E가 만든 `docs/screenshots/*.png` 변경은 커밋하지 않고 원복한다.
-
-## SC-01 계약 중재와 문서 소유권
-
-- `docs/HARNESS_GUIDE.md`는 **Q01 단독 소유**다. Q02/Q03/Q04는 직접 추가·수정하지 않고 목적, 최소 diff, 계약 영향, 실행 검사, 되돌릴 방법을 Q01에 요청한다. 이 절은 Q03/Q04 브랜치의 PoC 안내를 Q01이 흡수한 것이다.
-- 버퍼 경계: 제품 경계는 Q01 `ImageBuffer`(linear-srgb, RGBA float)다. Q03 RGB 3ch `SceneLinearFrame`은 내부 전용이며 RGBA16F/32F 어댑터를 거쳐 `assertDecodedSource`를 통과해야 한다. SDR도 float 작업 버퍼를 쓰고 `rgba8` 작업 버퍼는 금지한다.
-- 광학 경계: Q02 통합 시 Q01 `OpticalTransform`만 사용한다. Q02 `OpticalGeometry`는 내부 타입이며 경계를 넘기지 않는다.
-- 마스크 한도: `MAX_MASKS=16`, `MAX_STROKES=64`, `MAX_STROKE_POINTS=1024`가 잠정 정본이다. Q02가 GLSL uniform 예산을 제출하면 Q01이 확정한다.
-- Export 취소: `prepareExportImage`의 선택적 6번째 인자 `ExportControl { signal?, onStage? }`를 사용한다. `AbortError`로 거부하고 renderer/canvas를 즉시 해제한다. IF-03 선택 상태와 IF-05 추천 레지스트리는 CP1.1 범위 밖으로 연기한다.
-- 계약 검증에 `tests/engineContractCorrective.test.ts`의 SC-01 arbitration 테스트를 포함한다.
-
-## Q03 Imaging PoC 안내 (Q03 브랜치 전용, 배포 제외)
-
-- `poc/q03-imaging/`는 Phase 1 Q03(RAW/Video) 기술 검증용 독립 정적 PoC다. 제품 `src/`·`public/`·`dist/`·GitHub Pages 배포 경로에 포함하지 않는다. 통합 전에는 Q03 브랜치에만 존재한다.
-- 실행: `cd poc/q03-imaging && npm ci`, 입력 fixture는 `bash scripts/fetch-raw-samples.sh`(RAW, canonical URL + `scripts/raw-samples.sha256` 검증, `Q03_TESTDATA`로 대상 경로 변경)와 `bash scripts/make-fixtures.sh`(ffmpeg 합성 비디오 5종 기본 + silent/portrait/rot90/VFR/45s). `testdata/`, `node_modules/`, `dist/`, 트랜스코드 출력 `results/video/out_*`는 Git 제외다.
-- 측정: `node scripts/run-raw.mjs`, `node scripts/run-video.mjs` 뒤 `build-summary.mjs`/`summarize-raw.mjs`/`summarize-video.mjs`로 표를 만든다. 드라이버 실행 중에는 파일을 수정하지 않는다(Vite 재시작으로 측정이 중단된다).
-- RAW 단계 스위치: `RAW_SKIP_MAIN`, `RAW_SKIP_CONTRACT`, `RAW_SKIP_ROBUSTNESS`, `RAW_SKIP_RELEASE`, `RAW_FILES=cr3_canon_r6m3`, `RAW_LIBRAW=0`. 단계별 실행은 기존 결과 JSON을 덮어쓰지 않는다.
-- Video 스위치: `VIDEO_FILES`, `VIDEO_SKIP_BENCH`, `VIDEO_SKIP_BUDGET`, `VIDEO_SKIP_CANCEL`, `VIDEO_SKIP_LONG`. 자동화에서는 `page.exposeFunction('__q03Sink')`로 Node fs 스트림을 제공해 Base64 메모리 버퍼 없이 출력 파일을 만든다. 취소 검증은 앱 내부 abort(`abortAfterMs`)와 외부 `cancelRun()` 두 경로를 모두 실행한다.
-- Assertion: `node scripts/check-raw.mjs`(RAW 114개), `node scripts/run-video.mjs` 자체 assertion. 실패 시 exit 1, 결과는 `results/raw/assertions.json`, `results/video/assertions.json`.
-- 회귀 게이트(측정 없이 실행 가능): `npm run verify` = `tsc --noEmit`(src/shared·tests) + `node --js-float16array --test tests/*.test.ts`(Q01 계약/어댑터 단위 테스트 12개) + `node scripts/check-q01-sync.mjs`(vendored Q01 계약 SHA 일치). 테스트는 Q01 `assertDecodedSource`를 그대로 import하므로 계약 위반 시 실패한다.
-- Q01 경계: PoC 내부 표현은 3채널 `SceneLinearFrame`이고, 제품 경계로 넘길 때만 `sceneLinearToQ01DecodedSource`가 RGBA float(rgba16f/rgba32f, alpha=1)로 확장한다. `DisplaySrgb8Frame`은 출력 전용이며 파이프라인 입력으로 쓰지 않는다. 계약 원본은 `src/shared/q01/imageBuffer.ts`에 바이트 동일 복사본으로 두고 `SOURCE.md`에 출처 SHA를 기록한다. (Q01 소유 절과 중복될 경우 위 계약 절이 우선하며, 이 두 줄은 PoC 실행 안내다.)
-- 원칙: 확인하지 않은 포맷·코덱·기기(iOS Safari 포함)를 지원으로 표시하지 않는다. 내장 JPEG 프리뷰를 RAW 현상 결과로 쓰지 않는다. 수치는 headless 소프트웨어 GL·WASM 1스레드 기준이다.
-- 문서: `docs/phase1/RAW_POC.md`, `VIDEO_POC.md`, `Q03_SUPPORT_MATRIX.md`, `Q03_LICENSE_REVIEW.md`. 측정 원시값은 `poc/q03-imaging/results/`에 JSON/표로 보존한다.
-
-## Q04 Application PoC 안내 (Q04 브랜치 전용)
-
-- `src/poc/q04/`는 Q01 공통 상태/Recipe 인터페이스 확정 전까지 기존 store·컴포넌트를 수정하지 않는 독립 PoC다. 통합 시점에만 기존 코드를 변경한다. 통합 전에는 Q04 브랜치에만 존재한다.
-- 신규 검사: `npx vitest run tests/q04Workspace.test.ts tests/q04Batch.test.ts tests/q04Metadata.test.ts tests/q04Analysis.test.ts` (성능 검사는 별도). `tests/q04Perf.test.ts`는 벽시계 측정이므로 기본 병렬 `npm test`에서 제외되고 `npm run test:perf`(vitest.perf.config.ts, 단일 워커)로 **직렬 실행**한다. 기본 config에서 perf 파일을 직접 지정하면 exclude되어 "No test files found"(exit 1)이므로 perf config를 명시해야 한다. 6라운드의 min/median/p95/max를 출력하고 median으로 판정하되 임계값은 완화하지 않는다(최소값 단독 판정 금지). 임계값 초과는 회귀 증거로 취급한다.
-- 측정 도구: `node tools/q04-bench/bench.mjs`(로컬 Vite dev 서버 + Playwright Chromium, `public/samples`로 실제 decode→WebGL export→encode 실행, 업로드 없음). `Q04_BENCH_GPU=1`은 headless ANGLE Metal 실GPU를 요청하며 미지정 시 SwiftShader 수치(느린 하한)다. `Q04_BENCH_PORT`, `Q04_BENCH_JSON=0` 지원. CI 대상이 아니며 로컬 참고 수치로만 보고한다.
-- 결과 문서: `docs/phase1/WORKSPACE_POC.md`, `BATCH_POC.md`, `RECOMMENDATION_POC.md`, `CP1_1_INTERFACE_REQUIREMENTS.md`. 추천 타깃 상수는 학습 데이터가 아닌 레지스트리 설명 기반 휴리스틱이므로 UI에 점수 근거를 항상 노출한다.
-- 배치 동시성은 기기 권장값(`resources.ts`, 최대 4·모바일 2)을 쓰고 Queue의 전역 안전 상한은 8(재시도 상한 10)이다. NaN/Infinity·소수 입력은 클램프되며, 풀해상도 이미지를 여러 장 동시에 메모리에 보관하지 않는다는 제품 원칙을 유지한다. 기밀 평가·원본 대응 자료는 기존대로 `.private/`에만 둔다.
-- CP1.1 계약 반영: Export 취소는 `ExportControl`(Q01 SC-01)을 `batchExport` 어댑터에서 전달하고, 편집 상태는 `EditState.geometry`를 어댑터로 분리 보존(v7 레시피 미저장), 배치 예산은 `ResourceBroker`를 사용한다. IF-01은 SC-01로 해소, IF-03/IF-05 통합은 PO 승인 전까지 연기한다.
-
+- 진입점은 `PhaseTools`의 `Local masks` 하나입니다(`FEATURE_VISIBILITY.localMasksV2`). legacy `localMasks`는 계속 `false`이고, 기존 CP3 로컬 스테이지(GLSL·uniform·텍스처 예산)는 그대로 재사용합니다.
+- 계약은 `src/engine/contracts/maskLayers.ts`(레이어 = 소스 묶음 + 보정값 + revision), 래스터는 `src/engine/local/maskLayerRaster.ts`(순수 함수), 플랜은 `maskLayerPlan.ts`, 사진 연결은 `maskLayerRuntime.ts`입니다. 알파는 저장하지 않고 소스에서 다시 계산합니다.
+- 마스크는 `source` NIS 기준이고 짧은 변 384 px 그리드에서 계산합니다. 화소 기반 마스크(Color/Luminance)는 **원본 화소**, Subject/Background는 `frameProjection`으로 투영한 자동 마테를 읽습니다. 이 좌표 규칙을 바꾸면 UAT-E(워프+블러 정합)가 깨집니다.
+- 상태는 `editorStore.maskLayers`가 소유하고 `begin/commit/cancelMaskLayerSession`으로 트랜잭션을 겁니다. 레시피 스키마 12(`maskLayers`)에 소스만 저장합니다. 스키마 상한 검사는 `RECIPE_SCHEMA_MAX`/`CURRENT_SCHEMA_VERSION` 상수를 비교하세요.
+- `RenderTarget.ensure`는 스크래치 유닛(최고 유닛)에서 텍스처를 만들고 호출자의 활성 유닛을 복원합니다. 이 규칙을 깨면 Lens Blur가 켜질 때 로컬 마스크가 사라집니다(`tests/render-target-binding.test.ts`).
+- 마스크가 활성이면 Export는 타일 경로를 쓰지 않습니다(프레임 전역 효과). 프레임이 GPU 한도를 넘어 타일이 필요하면 렌더 표면을 잡기 전에 이유와 함께 거부합니다. 기존 `localAdjustments`와 같은 규칙입니다.
+- **WO-HF-04.1 (FIX-01~05)**: 레이어 revision은 3종입니다 — `revision`(Alpha·선택 영역), `adjustmentRevision`(색·밝기·불투명도), projection revision(`frameProjection().key`에서 파생). 슬라이더는 `adjustmentRevision`만 올려 Alpha 컴파일·Canvas·텍스처 업로드를 일으키지 않습니다. 캔버스/텍스처 신원은 `layerAlphaKey`(내용 기반) + Photo ID + Projection Key + Matte Version이며, revision 카운터 재사용(Undo 후 다른 편집)으로 다른 커버리지를 공유하지 않습니다.
+- 마스크 텍스처는 384 px Grid Canvas를 **그대로** 업로드하고 프레임 UV + LINEAR로 샘플링합니다. 출력 해상도로 확대한 RGBA Canvas를 만들지 마세요(메모리 한도). 텍스처/Canvas는 레이어 삭제·사진 전환·렌더러 파괴 시 `textureReleases`로 해제됩니다.
+- Subject/Background Source가 있는데 마테가 없으면(추론 중·실패·다른 사진) 레이어는 `matteMissing`으로 알파 0이며 Invert도 적용하지 않습니다. `autoSubjectMatte`의 요청 세대와 `photoKey` 검사를 지우면 늦게 도착한 마테가 다른 사진에 칠해집니다.
+- 검증: `npx vitest run tests/mask-layers.test.ts tests/mask-layer-store.test.ts tests/mask-layer-hf041.test.ts tests/local-mask-raster.test.ts tests/render-target-binding.test.ts tests/workspace-mask-restore.test.ts`, 실사진 UAT `node tools/qa/hf04-uat.mjs --out docs/uat/hf-04/assets --only a,b` …, 04.1 대상 UAT `node tools/qa/hf041-uat.mjs --only 1` … `--only 7`(결과는 `docs/uat/hf-04/assets/hf041/measurements.json`에 병합). 개발 서버는 스크립트가 직접 띄우고, Chromium 실행에는 `LD_LIBRARY_PATH=/workspace/.libs`가 필요합니다.
+- 자동 마테가 필요한 케이스는 폰 프로파일(Pixel 7)로 돌립니다. 하드웨어 WebGPU가 없는 환경에서 데스크톱 UA로 512 그래프를 빌드하면 페이지가 죽습니다(P0.1 노트). 04.1 UAT는 폰 UA + 1440 px 뷰포트(`hybrid`)로 워크스페이스 스트립과 데스크톱 마스크 패널을 함께 사용합니다.
 
 
 ## WO-HF-01.1 Subject matte 클린업과 크롭 재추론 (2026-11-29)
@@ -270,3 +216,13 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - 검사: `npx vitest run tests/alpha-psf.test.ts tests/lens-photo-state.test.ts tests/lens-blur.test.ts tests/lens-tiled.test.ts`.
 - UAT 하네스: `npx vite build` → `node tools/qa/hf013-serve.mjs --root dist --port 4173` → `node tools/qa/hf013-uat.mjs --phase blur|inspect|mobile|ui ...`. 가중치는 `public/models/`(로컬 제외)에 둔다. 게이트웨이 호스트에서 BiRefNet WebGPU는 GPU 프로세스를 죽여 WebGL 프리뷰까지 잃으므로 하네스가 기본으로 그 가중치만 차단하고(`HF013_ALLOW_WEBGPU_MODEL=1`로 해제) 앱의 WASM 폴백으로 검증한다. 근거와 수치는 `docs/qa/hf01_3/README.md`.
 - 갤러리·지표: `python3 tools/qa/hf013-gallery.py --raw <raw> --out docs/qa/hf01_3`.
+
+## Release Stabilization (WO-HF-05, FIX-01~05)
+
+- **단일 상주 모델**: `src/engine/optical/modelResidency.ts`가 `matte`·`depth`·`semantic` 세 소유자를 한 곳에서 관리합니다. `claim(owner)`는 다른 소유자의 세션을 순차로 해제하고, **해제가 실패하면 `ok:false`로 claim을 거부**합니다. 호출자(matClient `prewarm`/`segment`, `autoSubjectMatte`, `DepthRunner.run`/`prewarm`, `semanticSolveClient` 스케줄러)는 `ok`가 아니면 모델을 로드하지 않고 타입 오류로 끝내야 합니다. 세션 해제 ack는 워커가 실제로 세션을 놓은 뒤에만 오고(`released.ok`), residency 해제에서는 워커 스레드까지 종료해 ORT 모듈/아레나를 반납합니다.
+- **세션 해제 경계**: matte/depth 워커는 추론·정련 중에 들어온 `release`를 큐에 두고, 작업이 세션을 떠난 뒤에만 `released`로 응답합니다. 이 ack를 받기 전에는 `ready`/`sessionAlive`가 false가 되지 않습니다(2GB 컨테이너에서 세 모델을 연속 로드할 때 필요한 규칙).
+- **Semantic 워커**: `queue` 체인으로 job을 직렬화하고(`session.run` 동시 호출 금지), 사진+격자 키당 하나만 in-flight, 대기 요청은 latest-wins 1슬롯입니다. 수락된 답이 있으면 대기 요청은 중복 추론 없이 버립니다. cancel/사진 전환은 epoch를 올려 이전 답을 폐기하되, **이미 완성된 class map은 사진별로 캐시에 남깁니다**(`discardSemanticInFlight`; 전체 삭제는 `invalidateAllSemanticCoverage`=명시적 폐기). 해제는 `released` ack 후 30초 내 응답이 없으면 워커를 terminate하고 그 종료를 해제로 보고합니다.
+- **Lens Blur 깊이 텍스처**: 렌더러의 depth 텍스처 업로드 키는 `lensDepthUploadKey`(`width×height|mode|alpha|field`)입니다. Depth 모드는 plan마다 CoC 필드를 업로드하고, Subject 모드는 같은 matte면 슬라이더 드래그에서 재업로드하지 않습니다. 이 키에서 mode를 빼면 Depth Focus 슬라이더가 화면에 반영되지 않습니다(WO-HF-05 A/B: 기준선 Δ0 vs 수정 Δ5.31).
+- **Export 준비 게이트**: `src/engine/local/maskExportGate.ts`가 활성 마스크의 `objectPending`/`semanticPending`/`matteMissing`(matte 로딩 중)을 기다리고, `objectFailed`/`semanticFailed`/matte 없음은 레이어 이름과 이유를 담아 명시적으로 차단합니다. Export 다이얼로그는 `waiting` 단계에서 최대 45초 대기 후 차단 메시지를 보여줍니다. 마스크가 pending/failed인 채로 조용히 빠진 PNG를 내보내지 않습니다.
+- **검증**: `npx vitest run tests/model-residency* tests/semantic-worker-reliability.test.ts tests/lens-depth-cache.test.ts tests/mask-export-gate.test.ts tests/depth-runner.test.ts`, `npx tsc --noEmit`, `npm run build`. 실사진 UAT: `LD_LIBRARY_PATH=/workspace/.libs node tools/qa/hf05-uat.mjs --out docs/uat/hf-05/assets --shots /workspace/downloads/agpilot0007-hf05` (`--only 1,3`). 결과는 `docs/uat/hf-05-release-stabilization.md`.
+- 이 컨테이너는 `RLIMIT_DATA` 2GB라 세 모델을 한 렌더러에서 연속 로드할 때 워커 종료 없이는 탭이 죽습니다. 위 “residency 해제 시 워커 종료”는 그 한도 안에서 시나리오 3을 통과시키는 조건이기도 합니다. 실기기(iOS/Android) GPU·메모리 수치는 `PO UAT`로 분리합니다.
