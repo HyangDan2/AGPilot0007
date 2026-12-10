@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { encodePng, decodePng, resizeNearest, crop, sheet, type RgbaImage } from '../hf061/png.ts';
+import { encodePng, crop, type RgbaImage } from '../hf061/png.ts';
 import type { Sample } from './product';
 
 const output = resolve('.private/hf-06-1-1/gallery');
@@ -170,17 +170,6 @@ try {
       comparisons, samplePixels, environment: result.environment });
   }
   writeFileSync(resolve(output, `manifest-${tag}.json`), JSON.stringify({ code, tag, records }, null, 2));
-  if (tag === 'corrected') {
-    const root = resolve('.private/hf-06-1-1/representative');
-    mkdirSync(root, { recursive: true });
-    for (const id of ['grid', 'subject-grid', 'depth-grid', 'red-green-subject', 'equal-scene', 'impulse-6']) {
-      const files = ['original', 'hf05', 'hf061', 'corrected', 'custom', 'diff-off']
-        .map(label => resolve(output, `${id}-${label}.png`));
-      if (!files.every(existsSync)) continue;
-      const cells = files.map(file => resizeNearest(decodePng(readFileSync(file)), 192, 144));
-      writeFileSync(resolve(root, `${id}.png`), encodePng(sheet(cells, 3)));
-    }
-  }
 } finally {
   await browser.close();
 }
