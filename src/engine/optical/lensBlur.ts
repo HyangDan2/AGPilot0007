@@ -804,10 +804,17 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     (u_q02_lens_alpha_composite == 1 || centerAlpha < 0.25);
   float lod = q02_lens_lod(coc, usePlate ? u_q02_lens_plate_prefilter : u_q02_lens_prefilter);
   bool checkBoundary = !usePlate && lod > 0.0 && u_q02_lens_boundary_scale > 0.0;
-  if (checkBoundary) {
-    float distance = textureLod(u_q02_lens_boundary, uv, 0.0).r * 255.0 - 1.5;
-    float required = coc * u_q02_lens_prefilter.z + 2.0 * exp2(ceil(lod));
-    checkBoundary = distance * u_q02_lens_boundary_scale <= required;
+  bool checkAlpha = u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_guard > 0.0;
+  if ((checkBoundary || checkAlpha) && u_q02_lens_boundary_scale > 0.0) {
+    float distance = textureLod(u_q02_lens_boundary, uv, 0.0).r * 255.0;
+    float radius = coc * u_q02_lens_prefilter.z;
+    float safeRadius = (distance - 1.5) * u_q02_lens_boundary_scale;
+    checkBoundary = checkBoundary && safeRadius <= radius + 2.0 * exp2(ceil(lod));
+    // The distance map marks every intermediate alpha (6..249), and both
+    // sides of any binary jump. Keep a further texel of margin for matte
+    // bilinear sampling. On either certified plateau the alpha weight is one.
+    bool plateau = centerAlpha <= 5.0 / 255.0 || centerAlpha >= 250.0 / 255.0;
+    checkAlpha = checkAlpha && (!plateau || safeRadius - u_q02_lens_boundary_scale <= radius);
   }
   vec3 sum = vec3(0.0);
   float total = 0.0;
@@ -827,7 +834,7 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     // side of the subject boundary contributes nothing, so the gather cannot
     // smear subject colour outward (halo, ghosting) or background colour
     // inward.
-    if (u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_guard > 0.0) {
+    if (checkAlpha) {
       float tapAlpha = q02_lens_alpha(suv);
       weight *= 1.0 - u_q02_lens_alpha_guard * smoothstep(0.2, 0.8, abs(tapAlpha - centerAlpha));
     }

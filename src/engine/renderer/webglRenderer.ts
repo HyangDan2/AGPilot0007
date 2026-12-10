@@ -162,6 +162,7 @@ export class WebGL2FilmRenderer {
     this.lensFailureMessage = message;
   }
   private lensDepthLinear = false;
+  private lensDepthUniform = false;
   private lensPlateTargets: [RenderTarget | null, RenderTarget | null] = [null, null];
   private lensAlphaTexture: WebGLTexture | null = null;
   private lensUploadedAlpha: unknown = null;
@@ -1056,6 +1057,18 @@ export class WebGL2FilmRenderer {
         for (let row = 0; row < height; row++) {
           flipped.set(plan.depth.subarray(row * width, (row + 1) * width), (height - 1 - row) * width);
         }
+        // Constant CoC/depth still binds its texture for the center sample.
+        // Its per-tap depth guard is identically one.
+        const first = flipped[0];
+        this.lensDepthUniform = plan.guardStrength > 0 && Number.isFinite(first);
+        if (this.lensDepthUniform) {
+          for (const value of flipped) {
+            if (value !== first) {
+              this.lensDepthUniform = false;
+              break;
+            }
+          }
+        }
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, width, height, 0, gl.RED, gl.FLOAT, flipped);
         this.lensDepthSource = depthSource;
         this.lensDepthKey = depthKey;
@@ -1084,7 +1097,7 @@ export class WebGL2FilmRenderer {
     gl.uniform1f(u.u_q02_lens_focus_range, plan.focusRange);
     gl.uniform1f(u.u_q02_lens_falloff, plan.falloff);
     gl.uniform1f(u.u_q02_lens_max_coc, plan.maxCocShortSide);
-    gl.uniform4f(u.u_q02_lens_guard, plan.guardBand, plan.depth ? plan.guardStrength : 0, 0, 0);
+    gl.uniform4f(u.u_q02_lens_guard, plan.guardBand, plan.depth && !this.lensDepthUniform ? plan.guardStrength : 0, 0, 0);
     gl.uniform1f(u.u_q02_lens_highlight_boost, plan.highlightBoost);
     // WO-HF-02 · WO-03: alpha tap rejection at the subject boundary (hybrid
     // depth mode only; the subject path keeps 0 so its output is unchanged).

@@ -101,6 +101,7 @@ export class LinearMipDownsample {
     // The immutable storage is complete, and only previous levels are read.
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     try {
+      let allowNativeTail = width % (2 ** levels) !== 0 || height % (2 ** levels) !== 0;
       for (let level = 1; level <= levels; level++) {
         const w = Math.max(1, width >> level);
         const h = Math.max(1, height >> level);
@@ -116,6 +117,20 @@ export class LinearMipDownsample {
           throw new Error(`Incomplete mip framebuffer at level ${level}`);
         }
         gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        // The area-filtered level is a valid base for native generation once
+        // every remaining reduction is exactly 2:1. Do not reuse this path
+        // when an even pyramid already failed native generation.
+        const tailDivisor = 2 ** (levels - level);
+        if (allowNativeTail && tailDivisor > 1 && w % tailDivisor === 0 && h % tailDivisor === 0) {
+          gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+          if (gl.getError() !== gl.NO_ERROR) throw new Error('RGBA16F mip downsample failed');
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, level);
+          gl.generateMipmap(gl.TEXTURE_2D);
+          const generated = gl.getError() === gl.NO_ERROR;
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+          if (generated) break;
+          allowNativeTail = false;
+        }
       }
       if (gl.getError() !== gl.NO_ERROR) throw new Error('RGBA16F mip downsample failed');
     } finally {
