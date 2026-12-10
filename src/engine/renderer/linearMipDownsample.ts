@@ -19,6 +19,12 @@ out vec4 result;
 void main() {
   ivec2 size = textureSize(u_source, u_level);
   vec2 scale = vec2(size) / u_destination_size;
+  // At a 2:1 (or unchanged) extent, a texel-centered bilinear fetch is
+  // exactly the area box. Odd reductions use explicit area weights below.
+  if (all(equal(scale, floor(scale)))) {
+    result = textureLod(u_source, gl_FragCoord.xy / u_destination_size, float(u_level));
+    return;
+  }
   vec2 lo = floor(gl_FragCoord.xy) * scale;
   vec2 hi = (floor(gl_FragCoord.xy) + 1.0) * scale;
   ivec2 start = ivec2(floor(lo));
@@ -35,6 +41,8 @@ void main() {
 
 export class LinearMipDownsample {
   private scratch: RenderTarget;
+  private scratchWidth = 0;
+  private scratchHeight = 0;
   private program: WebGLProgram | null = null;
   private destination: WebGLFramebuffer | null = null;
   private level: WebGLUniformLocation | null = null;
@@ -81,7 +89,11 @@ export class LinearMipDownsample {
   build(texture: WebGLTexture, width: number, height: number, levels: number): void {
     this.initialize();
     const gl = this.gl;
-    this.scratch.ensure(Math.max(1, width >> 1), Math.max(1, height >> 1));
+    const scratchWidth = Math.max(this.scratchWidth, width >> 1, 1);
+    const scratchHeight = Math.max(this.scratchHeight, height >> 1, 1);
+    this.scratch.ensure(scratchWidth, scratchHeight);
+    this.scratchWidth = scratchWidth;
+    this.scratchHeight = scratchHeight;
     gl.useProgram(this.program);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);

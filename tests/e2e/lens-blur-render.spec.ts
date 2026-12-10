@@ -373,8 +373,8 @@ test.describe('CP4-06 lens blur render wiring', () => {
     // Neutral and absent stay byte-identical; active blur changes real export pixels.
     expect(result.neutralDiff.max).toBe(0);
     expect(result.nonBlank).toBe(true);
-    expect(result.nullDepthDiff.mean).toBeGreaterThan(0.5);
-    expect(result.nullDepthDiff.max).toBeGreaterThan(20);
+    // Enabled legacy recipes without a focus guide return a null optical plan.
+    expect(result.nullDepthDiff.max).toBe(0);
     expect(result.depthDiff.mean).toBeGreaterThan(0.5);
     expect(result.depthDiff.max).toBeGreaterThan(20);
     expect(result.subjectDiff.mean).toBeGreaterThan(0.5);

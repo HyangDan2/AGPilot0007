@@ -1,7 +1,7 @@
 import { WebGL2FilmRenderer } from '../../src/engine/renderer/webglRenderer';
 import { RenderTarget } from '../../src/engine/renderer/renderTarget';
 import { LENS_BLUR_DEFAULTS, type LensBlurPlan } from '../../src/engine/contracts/lensBlur';
-import { planLensBlur } from '../../src/engine/optical/lensBlur';
+import { apertureFromState, apertureTapWeights, planLensBlur, psfTextureData, suggestTaps } from '../../src/engine/optical/lensBlur';
 import { loadCubeLut } from '../../src/engine/color/lutLoader';
 import { DEFAULT_ADJUSTMENTS } from '../../src/types/film';
 
@@ -106,9 +106,8 @@ export async function createProduct() {
     const lut = options.lut ? await loadCubeLut('/luts/FS-001_VAERN.cube') : null;
     const mode = options.mode ?? 'depth-no-matte';
     const quality = options.quality ?? 'export';
-    const base = planLensBlur({
-      ...LENS_BLUR_DEFAULTS, enabled: true, quality, aperture: 1.4, bladeCount: options.blades ?? 6,
-    }, { width, height }, { maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) }, { width, height, data: alpha });
+    const state = { ...LENS_BLUR_DEFAULTS, enabled: true, quality, aperture: 1.4, bladeCount: options.blades ?? 6 };
+    const base = planLensBlur(state, { width, height }, { maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE) }, { width, height, data: alpha });
     if (!base) throw new Error('Could not generate product tap plan');
     const gatherWidth = tile?.width ?? base.width;
     const gatherHeight = tile?.height ?? base.height;
@@ -121,8 +120,12 @@ export async function createProduct() {
       }
     }
     const radius = options.smallCoc ? 0 : options.radius ?? 26;
+    const fullRadius = options.radius ?? 26;
+    const tapBudget = suggestTaps(fullRadius / Math.min(width, height), Math.min(base.width, base.height), quality);
+    const taps = apertureTapWeights(apertureFromState(state), tapBudget);
     const plan: LensBlurPlan = {
       ...base, width: gatherWidth, height: gatherHeight,
+      taps: taps.length, tapCount: taps.length, psf: psfTextureData(taps),
       maxCocShortSide: radius / Math.min(canvas.width, canvas.height), maxCocPx: radius,
       focusPlane: 0, focusRange: 0, falloff: 1, depth,
       depthMode: mode === 'subject' ? 'subject' : 'depth',

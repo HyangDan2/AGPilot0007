@@ -51,7 +51,7 @@ export class RenderTarget {
       gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
       if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-        throw new Error('Color target framebuffer is incomplete');
+        throw new Error('Color target could not be allocated: incomplete framebuffer');
       }
     } catch (error) {
       gl.deleteTexture(texture);
