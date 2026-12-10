@@ -21,7 +21,7 @@ void main() {
   vec2 scale = vec2(size) / u_destination_size;
   // At a 2:1 (or unchanged) extent, a texel-centered bilinear fetch is
   // exactly the area box. Odd reductions use explicit area weights below.
-  if (all(equal(scale, floor(scale)))) {
+  if (all(lessThanEqual(scale, vec2(2.0))) && all(equal(scale, floor(scale)))) {
     result = textureLod(u_source, gl_FragCoord.xy / u_destination_size, float(u_level));
     return;
   }
@@ -45,6 +45,7 @@ export class LinearMipDownsample {
   private scratchHeight = 0;
   private program: WebGLProgram | null = null;
   private destination: WebGLFramebuffer | null = null;
+  private read: WebGLFramebuffer | null = null;
   private level: WebGLUniformLocation | null = null;
   private size: WebGLUniformLocation | null = null;
 
@@ -53,14 +54,15 @@ export class LinearMipDownsample {
   }
 
   private initialize(): void {
-    if (this.program && this.destination) return;
+    if (this.program && this.destination && this.read) return;
     const gl = this.gl;
     const vertex = gl.createShader(gl.VERTEX_SHADER);
     const fragment = gl.createShader(gl.FRAGMENT_SHADER);
     const program = gl.createProgram();
     const destination = gl.createFramebuffer();
+    const read = gl.createFramebuffer();
     try {
-      if (!vertex || !fragment || !program || !destination) throw new Error('Could not allocate mip downsample');
+      if (!vertex || !fragment || !program || !destination || !read) throw new Error('Could not allocate mip downsample');
       gl.shaderSource(vertex, VERTEX);
       gl.shaderSource(fragment, FRAGMENT);
       gl.compileShader(vertex);
@@ -75,9 +77,11 @@ export class LinearMipDownsample {
       this.size = gl.getUniformLocation(program, 'u_destination_size');
       this.program = program;
       this.destination = destination;
+      this.read = read;
     } catch (error) {
       gl.deleteProgram(program);
       gl.deleteFramebuffer(destination);
+      gl.deleteFramebuffer(read);
       throw error;
     } finally {
       gl.deleteShader(vertex);
@@ -105,6 +109,13 @@ export class LinearMipDownsample {
       for (let level = 1; level <= levels; level++) {
         const w = Math.max(1, width >> level);
         const h = Math.max(1, height >> level);
+        const srcWidth = Math.max(1, width >> (level - 1));
+        const srcHeight = Math.max(1, height >> (level - 1));
+        // A linear 2:1 blit averages the same four texels as the shader.
+        // Read and draw attach distinct mip images of the same float texture.
+        if ((srcWidth === w || srcWidth === 2 * w) && (srcHeight === h || srcHeight === 2 * h) &&
+            this.blitEvenLevel(texture, level, srcWidth, srcHeight, w, h)) continue;
+
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.scratch.handle);
         gl.viewport(0, 0, w, h);
         gl.uniform1i(this.level, level - 1);
@@ -134,6 +145,8 @@ export class LinearMipDownsample {
       }
       if (gl.getError() !== gl.NO_ERROR) throw new Error('RGBA16F mip downsample failed');
     } finally {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.read);
+      gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.destination);
       gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -141,9 +154,24 @@ export class LinearMipDownsample {
     }
   }
 
+  private blitEvenLevel(
+    texture: WebGLTexture, level: number, srcWidth: number, srcHeight: number, width: number, height: number,
+  ): boolean {
+    const gl = this.gl;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.read);
+    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, level - 1);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.destination);
+    gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, level);
+    if (gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE ||
+        gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return false;
+    gl.blitFramebuffer(0, 0, srcWidth, srcHeight, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+    return gl.getError() === gl.NO_ERROR;
+  }
+
   dispose(): void {
     this.scratch.dispose();
     this.gl.deleteProgram(this.program);
     this.gl.deleteFramebuffer(this.destination);
+    this.gl.deleteFramebuffer(this.read);
   }
 }

@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Sample } from './product';
 
-const out = resolve('.private/hf-06-1-1');
+const out = resolve(process.env.HF0611_OUT ?? '.private/hf-06-1-1');
 mkdirSync(out, { recursive: true });
 const url = process.env.HF0611_URL ?? 'http://127.0.0.1:5191';
 const code = process.env.HF0611_CODE_SHA;

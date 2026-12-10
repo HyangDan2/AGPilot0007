@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { encodePng, crop, type RgbaImage } from '../hf061/png.ts';
 import type { Sample } from './product';
 
-const output = resolve('.private/hf-06-1-1/gallery');
+const output = resolve(process.env.HF0611_OUT ?? '.private/hf-06-1-1', 'gallery');
 const tag = process.env.HF0611_GALLERY_TAG ?? 'corrected';
 const code = process.env.HF0611_CODE_SHA;
 if (!code) throw new Error('Supply HF0611_CODE_SHA');
