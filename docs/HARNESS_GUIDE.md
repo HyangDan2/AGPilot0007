@@ -225,3 +225,4 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - Scene mip에는 선형 RGB와 이미지 알파를, Plate mip에는 유효도로 가중한 선형 RGB와 유효도를 저장한다. 네이티브 생성 또는 면적 가중 Custom Pass를 사용한다. 둘 다 불가능한 경우 선형 Level 0으로 제한한다.
 - 제품 렌더러 검증은 `PW_PROJECT=chromium npx playwright test tests/e2e/hf0611-product.spec.ts`로 실행한다. 기존 Guided Upright 갤러리가 포함된 전체 단위 검사에는 `HF03_OUT=.private/hf-06-1-1/hf03 npm test`를 사용해 생성물을 격리한다.
 - Vite 개발 서버를 `npm run dev -- --host 127.0.0.1 --port 5191 --strictPort`로 실행한 뒤 `node --experimental-strip-types tools/hf0611/sweep.ts`로 선형광 스윕을 재현한다. 환경 및 비교 측정 명령은 [HF-06.1.1 작업 문서](hf-06/WO-HF-06.1.1-optical-contract-correction.md)를 참고한다.
+- 후속 광학 검증에서는 `HF0611_OUT=.private/hf-06-1-2/...`로 기존 측정과 출력을 분리한다. `HF0611_EXPERIMENTS=1`로 PSF 진단 후보를 평가하고 `HF0611_TRIALS=3`으로 시작 순서를 교대한 GPU 비교를 실행할 수 있다. 외곽 보간 지표는 독립 진단이며 인수 기준은 기존 지표를 유지한다. [후속 교정 보고서](hf-06/WO-HF-06.1.2-optical-quality-closure.md)
