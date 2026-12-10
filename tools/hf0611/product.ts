@@ -19,6 +19,7 @@ export interface Sample {
   grain?: number;
   exposure?: number;
   photo?: string;
+  mattePhoto?: string;
   smallCoc?: boolean;
   sameDepth?: boolean;
   tile?: { x: number; y: number; width: number; height: number };
@@ -55,7 +56,7 @@ function fixture(options: Sample, width: number, height: number) {
         case 'impulse': rgb.fill(x === (width >> 1) && y === (height >> 1) ? 255 : 0); break;
       }
       rgba.set([...rgb, 255], i * 4);
-      alpha[i] = foreground ? 255 : 0;
+      alpha[i] = options.pattern !== 'equal' && foreground ? 255 : 0;
     }
   }
   return { rgba, alpha };
@@ -91,6 +92,17 @@ export async function createProduct() {
       rgba.set(context.getImageData(0, 0, width, height).data);
       photo.close();
     }
+    if (options.mattePhoto) {
+      const response = await fetch(options.mattePhoto);
+      if (!response.ok) throw new Error(`Matte unavailable: ${response.status}`);
+      const matte = await createImageBitmap(await response.blob());
+      const matteCanvas = new OffscreenCanvas(width, height);
+      const context = matteCanvas.getContext('2d')!;
+      context.drawImage(matte, 0, 0, width, height);
+      const values = context.getImageData(0, 0, width, height).data;
+      for (let i = 0; i < alpha.length; i++) alpha[i] = values[i * 4];
+      matte.close();
+    }
     function upload() {
       if (tile) {
         const crop = new Uint8Array(tile.width * tile.height * 4);
@@ -117,6 +129,13 @@ export async function createProduct() {
       for (let y = 0; y < gatherHeight; y++) for (let x = 0; x < gatherWidth; x++) {
         const xx = tile ? tile.x + x : Math.floor((x + 0.5) * width / gatherWidth);
         if (xx < (width >> 1)) depth[y * gatherWidth + x] = 0.70;
+      }
+    }
+    if (mode === 'subject' && options.mattePhoto) {
+      for (let y = 0; y < gatherHeight; y++) for (let x = 0; x < gatherWidth; x++) {
+        const ax = Math.floor((x + 0.5) * width / gatherWidth);
+        const ay = Math.floor((y + 0.5) * height / gatherHeight);
+        depth[y * gatherWidth + x] = 1 - alpha[ay * width + ax] / 255;
       }
     }
     const radius = options.smallCoc ? 0 : options.radius ?? 26;

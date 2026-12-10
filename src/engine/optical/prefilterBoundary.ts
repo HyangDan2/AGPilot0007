@@ -9,7 +9,8 @@ export function prefilterBoundaryDistance(
   plan: LensBlurPlan,
   width: number,
   height: number,
-): Uint8Array {
+): Uint8Array | null {
+  let hasBoundary = false;
   const distance = new Uint8Array(width * height).fill(255);
   const { alpha, depth } = plan;
   const [left, bottom, right, top] = plan.alphaRect ?? [0, 0, 1, 1];
@@ -28,17 +29,24 @@ export function prefilterBoundaryDistance(
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       const mask = alpha ? matteAt(x, y) : 0;
-      if (mask > 5 && mask < 250) distance[i] = 0;
+      if (mask > 5 && mask < 250) {
+        distance[i] = 0;
+        hasBoundary = true;
+      }
       if (x > 0 && ((alpha && Math.abs(mask - matteAt(x - 1, y)) > 5) ||
           (compareDepth && Math.abs(depthAt(x, y) - depthAt(x - 1, y)) > cutoff))) {
         distance[i] = distance[i - 1] = 0;
+        hasBoundary = true;
       }
       if (y > 0 && ((alpha && Math.abs(mask - matteAt(x, y - 1)) > 5) ||
           (compareDepth && Math.abs(depthAt(x, y) - depthAt(x, y - 1)) > cutoff))) {
         distance[i] = distance[i - width] = 0;
+        hasBoundary = true;
       }
     }
   }
+
+  if (!hasBoundary) return null;
 
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {

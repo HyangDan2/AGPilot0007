@@ -117,6 +117,7 @@ export class WebGL2FilmRenderer {
   private boundaryTexture: WebGLTexture | null = null;
   private boundaryPlan: LensBlurPlan | null = null;
   private boundaryKey = '';
+  private boundaryHasEdges = false;
   private mipPaths: { scene: string; plate: string } = { scene: 'off', plate: 'off' };
 
   get lensMipPaths(): Readonly<{ scene: string; plate: string }> {
@@ -801,7 +802,7 @@ export class WebGL2FilmRenderer {
     const sourceShortSide = Math.min(this.canvas.width, this.canvas.height);
     const baseRadius = Math.max(1, plateRadiusPx(plan.maxCocShortSide * sourceShortSide)) * PLATE_SCALE;
     const key = `${width}x${height}:${plan.alphaRect?.join(',') ?? ''}:${baseRadius.toFixed(2)}`;
-    const passes = PLATE_REFINE_PASSES + 1;
+    const passes = PLATE_REFINE_PASSES + 2;
 
     const targets: [RenderTarget, RenderTarget] = [
       this.lensPlateTargets[0] ?? (this.lensPlateTargets[0] = new RenderTarget(gl, true)),
@@ -809,7 +810,7 @@ export class WebGL2FilmRenderer {
     ];
     const levels = this.requestedMips(plan, width, height);
     const finalTarget = targets[(passes - 1) % 2];
-    targets[0].ensure(width, height);
+    targets[1 - (passes - 1) % 2].ensure(width, height);
     const allocatedLevels = this.prepareLensTarget(finalTarget, width, height, levels, 'plate');
 
     gl.useProgram(program);
@@ -832,8 +833,8 @@ export class WebGL2FilmRenderer {
       gl.bindTexture(gl.TEXTURE_2D, null);
       gl.bindFramebuffer(gl.FRAMEBUFFER, target.handle);
       gl.bindTexture(gl.TEXTURE_2D, previous.colorTexture);
-      gl.uniform1i(u.u_q02_plate_seed, pass === 0 ? 1 : 0);
-      gl.uniform1f(u.u_q02_plate_radius, baseRadius * (pass === 0 ? 1 : pass));
+      gl.uniform1i(u.u_q02_plate_seed, pass < 2 ? 2 - pass : 0);
+      gl.uniform1f(u.u_q02_plate_radius, baseRadius * Math.max(1, pass - 1));
       gl.bindVertexArray(this.vao);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.bindVertexArray(null);
@@ -909,11 +910,15 @@ export class WebGL2FilmRenderer {
     const width = Math.min(maxSize, Math.max(plan.width, Math.ceil((plan.alpha?.width ?? 0) * (right - left))));
     const height = Math.min(maxSize, Math.max(plan.height, Math.ceil((plan.alpha?.height ?? 0) * (top - bottom))));
     const key = `${width}x${height}:${plan.alphaRect?.join(',') ?? ''}`;
-    if (!this.boundaryTexture) this.boundaryTexture = gl.createTexture();
-    if (!this.boundaryTexture) throw new Error('Boundary texture could not be allocated');
-    gl.bindTexture(gl.TEXTURE_2D, this.boundaryTexture);
     if (this.boundaryPlan !== plan || this.boundaryKey !== key) {
       const distance = prefilterBoundaryDistance(plan, width, height);
+      this.boundaryPlan = plan;
+      this.boundaryKey = key;
+      this.boundaryHasEdges = distance !== null;
+      if (!distance) return;
+      if (!this.boundaryTexture) this.boundaryTexture = gl.createTexture();
+      if (!this.boundaryTexture) throw new Error('Boundary texture could not be allocated');
+      gl.bindTexture(gl.TEXTURE_2D, this.boundaryTexture);
       const flipped = this.scratchBytes(distance.length);
       for (let y = 0; y < height; y++) {
         flipped.set(distance.subarray(y * width, (y + 1) * width), (height - 1 - y) * width);
@@ -924,9 +929,9 @@ export class WebGL2FilmRenderer {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, flipped);
-      this.boundaryPlan = plan;
-      this.boundaryKey = key;
     }
+    if (!this.boundaryHasEdges) return;
+    gl.bindTexture(gl.TEXTURE_2D, this.boundaryTexture);
     gl.uniform1f(u.u_q02_lens_boundary_scale, Math.min(this.canvas.width / width, this.canvas.height / height));
   }
 

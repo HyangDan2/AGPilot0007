@@ -803,6 +803,12 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
   bool usePlate = u_q02_lens_alpha_mode == 1 && u_q02_lens_plate_mode == 1 &&
     (u_q02_lens_alpha_composite == 1 || centerAlpha < 0.25);
   float lod = q02_lens_lod(coc, usePlate ? u_q02_lens_plate_prefilter : u_q02_lens_prefilter);
+  bool checkBoundary = !usePlate && lod > 0.0 && u_q02_lens_boundary_scale > 0.0;
+  if (checkBoundary) {
+    float distance = textureLod(u_q02_lens_boundary, uv, 0.0).r * 255.0 - 1.5;
+    float required = coc * u_q02_lens_prefilter.z + 2.0 * exp2(ceil(lod));
+    checkBoundary = distance * u_q02_lens_boundary_scale <= required;
+  }
   vec3 sum = vec3(0.0);
   float total = 0.0;
   for (int i = 0; i < 64; i++) {
@@ -811,7 +817,7 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     vec2 suv = uv + tap.xy * step_uv;
     vec3 sampled = usePlate
       ? q02_lens_source(color, suv, lod)
-      : textureLod(u_q02_lens_scene, suv, q02_lens_scene_lod(suv, lod)).rgb;
+      : textureLod(u_q02_lens_scene, suv, checkBoundary ? q02_lens_scene_lod(suv, lod) : lod).rgb;
     float weight = tap.z;
     if (u_q02_lens_guard.y > 0.0 && u_q02_lens_use_depth == 1) {
       float tapDepth = texture(u_q02_lens_depth, suv).r;
@@ -852,9 +858,9 @@ vec3 q02_lens_composite(vec3 scene, vec2 uv) {
  * GLSL ES 3.00 seed/refine pass for the background plate. The scene and alpha
  * textures are sampled in the gather's scene space (v flipped once by the
  * caller), and the output target keeps that same orientation so the gather can
- * sample it with the same uv. `u_q02_plate_seed = 1` builds normalized
- * convolution over background pixels only; `0` propagates existing plate
- * values inward so a subject-sized area without background evidence is filled
+ * sample it with the same uv. Mode 2 reduces validity-weighted scene texels
+ * to plate resolution. Mode 1 builds a background neighborhood, and mode 0
+ * propagates that estimate inward so regions without evidence are filled
  * from its surroundings instead of borrowing foreground colour.
  */
 export const LENS_PLATE_FRAGMENT = /* glsl */ `
@@ -871,20 +877,36 @@ float q02_plate_alpha(vec2 uv) {
   return texture(u_q02_plate_alpha, frame).r;
 }
 
-vec4 q02_plate_sample(vec2 uv) {
-  // Only clearly background pixels vote: a boundary pixel is a fg/bg blend and
-  // would otherwise reintroduce the very colour the plate exists to exclude.
-  // Sample matte and RGB at the same scene texel center. Linear filtering
-  // before the matte test could import a foreground neighbor into the seed.
+vec4 q02_plate_texel(ivec2 texel, ivec2 size) {
+  vec2 uv = (vec2(texel) + 0.5) / vec2(size);
+  // Weight each scene texel before interpolation can import foreground color.
+  float validity = clamp((0.25 - q02_plate_alpha(uv)) / 0.25, 0.0, 1.0);
+  if (validity <= 0.004) return vec4(0.0);
+  return vec4(texelFetch(u_q02_plate_scene, texel, 0).rgb * validity, validity);
+}
+
+vec4 q02_plate_downsample() {
   ivec2 size = textureSize(u_q02_plate_scene, 0);
-  ivec2 texel = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
-  uv = (vec2(texel) + 0.5) / vec2(size);
-  float background = clamp((0.25 - clamp(q02_plate_alpha(uv), 0.0, 1.0)) / 0.25, 0.0, 1.0);
-  if (background <= 0.004) return vec4(0.0);
-  return vec4(texelFetch(u_q02_plate_scene, texel, 0).rgb * background, background);
+  vec2 scale = vec2(size) * u_q02_plate_texel;
+  vec2 lo = floor(gl_FragCoord.xy) * scale;
+  vec2 hi = (floor(gl_FragCoord.xy) + 1.0) * scale;
+  ivec2 start = ivec2(floor(lo));
+  vec4 sum = vec4(0.0);
+  // Plate dimensions are ceil(scene / 2). A footprint spans at most three texels.
+  for (int y = 0; y < 3; y++) {
+    for (int x = 0; x < 3; x++) {
+      ivec2 texel = start + ivec2(x, y);
+      vec2 weight = max(vec2(0.0), min(hi, vec2(texel + 1)) - max(lo, vec2(texel)));
+      if (weight.x * weight.y > 0.0) {
+        sum += q02_plate_texel(min(texel, size - 1), size) * weight.x * weight.y;
+      }
+    }
+  }
+  return sum / (scale.x * scale.y);
 }
 
 vec4 q02_plate_build(vec2 uv) {
+  if (u_q02_plate_seed == 2) return q02_plate_downsample();
   if (u_q02_plate_seed == 1) {
     vec2 step_uv = u_q02_plate_radius * u_q02_plate_texel;
     vec3 sum = vec3(0.0);
@@ -893,7 +915,7 @@ vec4 q02_plate_build(vec2 uv) {
       float r = sqrt((float(i) + 0.5) / 16.0);
       float theta = float(i) * ${GOLDEN_ANGLE.toFixed(8)};
       vec2 offset = vec2(cos(theta), sin(theta)) * r * step_uv;
-      vec4 offsetSample = q02_plate_sample(clamp(uv + offset, vec2(0.0), vec2(1.0)));
+      vec4 offsetSample = textureLod(u_q02_plate_prev, uv + offset, 0.0);
       sum += offsetSample.rgb;
       total += offsetSample.a;
     }

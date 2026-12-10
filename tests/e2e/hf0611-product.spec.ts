@@ -20,6 +20,11 @@ test('native and forced custom mips preserve equal energy and refresh after sour
     const custom = { pixel: center(), path: p.renderer.lensMipPaths.scene };
     p.renderOffscreenFallback(() => equal.render(), true);
     const safe = { pixel: center(), path: p.renderer.lensMipPaths.scene, levels: p.renderer.lensPrefilterMipLevels };
+    const plate = await p.prepare({ pattern: 'equal', mode: 'subject', width, height });
+    plate.render();
+    const nativePlate = { pixel: center(), path: p.renderer.lensMipPaths.plate };
+    p.renderOffscreenFallback(() => plate.render());
+    const customPlate = { pixel: center(), path: p.renderer.lensMipPaths.plate };
     const changed = await p.prepare({ pattern: 'flat', width, height, exposure: 0.25 });
     changed.render();
     const changedOn = center();
@@ -39,14 +44,16 @@ test('native and forced custom mips preserve equal energy and refresh after sour
     const failures = p.renderer.lensFailures;
     const error = p.gl.getError();
     p.renderer.destroy();
-    return { native, custom, attempts, safe, changedOn, changedOff, repeat, resized, neutral, neutralOff, failures, error };
+    return { native, custom, attempts, safe, nativePlate, customPlate, changedOn, changedOff, repeat, resized, neutral, neutralOff, failures, error };
   });
   expect(result.native.path).toBe('native');
   expect(result.custom.path).toBe('custom');
+  expect(result.nativePlate.path).toBe('native');
+  expect(result.customPlate.path).toBe('custom');
   expect(result.attempts).toBeGreaterThan(0);
   expect(result.safe.path).toBe('level-0');
   expect(result.safe.levels).toBe(0);
-  for (const pixel of [result.native.pixel, result.custom.pixel, result.repeat, result.resized.pixel]) {
+  for (const pixel of [result.native.pixel, result.custom.pixel, result.nativePlate.pixel, result.customPlate.pixel, result.repeat, result.resized.pixel]) {
     expect(Math.abs(pixel[0] - 188)).toBeLessThanOrEqual(2);
     expect(pixel[3]).toBe(255);
   }
@@ -116,6 +123,7 @@ test('a lost context can rebuild the linear source and mip chain', async ({ page
     ext.loseContext();
     await lost;
     const wasReady = p.renderer.isReady();
+    await new Promise(resolve => setTimeout(resolve, 50));
     ext.restoreContext();
     await restored;
     const ready = p.renderer.isReady();

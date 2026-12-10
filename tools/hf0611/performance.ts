@@ -47,7 +47,9 @@ try {
         };
         gl.drawArrays = (kind, start, count) => {
           const callback = () => draw(kind, start, count);
-          const label = stageTimers && owners.get(gl.getParameter(gl.CURRENT_PROGRAM));
+          const program = stageTimers ? gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram : null;
+          if (program && !owners.has(program) && getLocation(program, 'u_film_strength')) owners.set(program, 'scene');
+          const label = program && owners.get(program);
           if (label) timed(label, callback);
           else callback();
         };

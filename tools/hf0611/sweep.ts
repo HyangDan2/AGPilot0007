@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { encodePng, sheet, type RgbaImage } from '../hf061/png.ts';
 import type { Sample } from './product';
 
 const out = resolve('.private/hf-06-1-1');
@@ -39,7 +40,7 @@ try {
         float tapLod = max(0.0, lod + log2(mix(1.0, u_q02_lens_guard.z,
           smoothstep(0.45, 0.98, length(tap.xy)))));`)
       .replace('q02_lens_source(color, suv, lod)', 'q02_lens_source(color, suv, tapLod)')
-      .replace('q02_lens_scene_lod(suv, lod)', 'q02_lens_scene_lod(suv, tapLod)'));
+      .replace('checkBoundary ? q02_lens_scene_lod(suv, lod) : lod', 'checkBoundary ? q02_lens_scene_lod(suv, tapLod) : tapLod'));
     gl.getUniformLocation = (program, name) => {
       const result = location(program, name);
       if (result) names.set(result, name);
@@ -106,6 +107,13 @@ try {
     const margin = 44;
     const roi = { x: margin, y: margin, width: size.width - 2 * margin, height: size.height - 2 * margin };
     const rows = [];
+    let linearGallery: Record<string, string> = {};
+    function pixelsBase64(pixels: Float32Array) {
+      const bytes = new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+      let text = '';
+      for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      return btoa(text);
+    }
     for (const quality of ['preview', 'export'] as const) for (const fixture of fixtures) {
       const s = await product.prepare({ ...size, ...fixture.sample, quality });
       target.ensure(size.width, size.height);
@@ -156,6 +164,10 @@ try {
         }
         dense = bokeh(image);
       }
+      if (fixture.id === 'grid' && quality === 'export') {
+        const selected = cropped(render(0.50, 0));
+        linearGallery = { gt: pixelsBase64(gt), off: pixelsBase64(cropped(baseline)), on: pixelsBase64(selected) };
+      }
       const candidates = variants.map(variant => {
         const rendered = render(variant.scale, variant.mipBias, 0, variant.rim);
         const candidateRmse = rmse(cropped(rendered), gt, roi.width, roi.height).rmse;
@@ -171,12 +183,49 @@ try {
       rows.push({ fixture: fixture.id, g08: !!fixture.g08, quality, taps: sourcePlan.tapCount,
         baselineRmse, refConvergence, bokehBaseline: bokeh(baseline), bokehHighSample: high, bokehReference: dense, candidates });
     }
+    const flat = await product.prepare({ ...size, pattern: 'flat' });
+    scale = 0.50;
+    mipBias = 0;
+    reference = null;
+    rim = 1;
+    flat.render();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.handle);
+    const dcPixel = new Float32Array(4);
+    gl.readPixels(size.width >> 1, size.height >> 1, 1, 1, gl.RGBA, gl.FLOAT, dcPixel);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const expectedDc = ((128 / 255 + 0.055) / 1.055) ** 2.4;
+    const dcGain = { expected: expectedDc, measured: dcPixel[0], percentError: 100 * (dcPixel[0] / expectedDc - 1) };
     target.dispose();
     product.renderer.destroy();
-    return { environment: product.environment, roi, size, referenceTaps: [128, 256], variants, rows };
+    return { environment: product.environment, roi, size, referenceTaps: [128, 256], variants, rows, dcGain, linearGallery };
   });
   const code = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-  writeFileSync(resolve(out, 'footprint-sweep.json'), JSON.stringify({ validatedCode: code, ...report }, null, 2));
+  const { linearGallery, ...metrics } = report;
+  writeFileSync(resolve(out, 'footprint-sweep.json'), JSON.stringify({ validatedCode: code, ...metrics }, null, 2));
+  const folder = resolve(out, 'gallery', 'linear');
+  mkdirSync(folder, { recursive: true });
+  const raw = Object.fromEntries(Object.entries(linearGallery).map(([name, encoded]) => {
+    const buffer = Buffer.from(encoded, 'base64');
+    writeFileSync(resolve(folder, `grid-${name}.rgba32f`), buffer);
+    const array = Uint8Array.from(buffer);
+    return [name, new Float32Array(array.buffer)];
+  }));
+  raw.difference = raw.on.map((value, i) => Math.abs(value - raw.gt[i]));
+  function image(name: string): RgbaImage {
+    const { width, height } = report.roi;
+    const source = raw[name];
+    const data = new Uint8Array(source.length).fill(255);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let c = 0; c < 3; c++) {
+      const v = source[((height - y - 1) * width + x) * 4 + c];
+      const encoded = name === 'difference' ? v * 4 : v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+      data[(y * width + x) * 4 + c] = Math.round(255 * Math.max(0, Math.min(1, encoded)));
+    }
+    return { width, height, data };
+  }
+  const labels = ['gt', 'off', 'on', 'difference'];
+  for (const label of labels) writeFileSync(resolve(folder, `grid-${label}.png`), encodePng(image(label)));
+  writeFileSync(resolve(folder, 'grid-sheet.png'), encodePng(sheet(labels.map(image), 2)));
+
   const csv = ['fixture,quality,taps,scale,bias,rim,baseline_rmse,candidate_rmse,improvement_percent,reference_128_vs_256,diameter,edge_width,diameter_error_percent,edge_error_percent'];
   for (const row of report.rows) for (const candidate of row.candidates) {
     csv.push([row.fixture, row.quality, row.taps, candidate.scale, candidate.mipBias, candidate.rim, row.baselineRmse,
