@@ -5,7 +5,8 @@ import { resolve } from 'node:path';
 import { encodePng, sheet, type RgbaImage } from '../hf061/png.ts';
 import type { Sample } from './product';
 
-const out = resolve('.private/hf-06-1-1');
+const out = resolve(process.env.HF0611_OUT ?? '.private/hf-06-1-1');
+const experiments = process.env.HF0611_EXPERIMENTS === '1';
 mkdirSync(out, { recursive: true });
 const url = process.env.HF0611_URL ?? 'http://127.0.0.1:5191';
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu'] });
@@ -13,8 +14,9 @@ const page = await browser.newPage();
 try {
   await page.goto(`${url}/tools/hf0611/product.html`);
   await page.waitForFunction(() => !!window.opticalProduct);
-  const report = await page.evaluate(async () => {
+  const report = await page.evaluate(async experiments => {
     const { rmse, bokehDiameter, bokehEdgeWidth } = await import('/tools/hf061/metrics.ts');
+    const { outerEdge } = await import('/tools/hf0611/bokehDiagnostics.ts');
     const { denseApertureKernel } = await import('/tools/hf061/reference.ts');
     const product = await window.opticalProduct.createProduct();
     const { gl } = product;
@@ -26,6 +28,16 @@ try {
     let mipBias = 0;
     let rim = 1;
     let reference: Float32Array | null = null;
+    const renderer = product.renderer as unknown as {
+      requestedMips(plan: { maxCocShortSide: number; tapCount: number }, width: number, height: number): number;
+    };
+    const requestedMips = renderer.requestedMips.bind(renderer);
+    if (experiments) renderer.requestedMips = (plan, width, height) => {
+      const levels = requestedMips(plan, width, height);
+      if (!scale || scale <= 0.50) return levels;
+      return Math.max(0, Math.min(4, Math.floor(Math.log2(Math.min(width, height))),
+        Math.ceil(Math.log2(plan.maxCocShortSide * Math.min(width, height) * Math.sqrt(Math.PI / plan.tapCount) * scale * 2 ** mipBias))));
+    };
     const source = gl.shaderSource.bind(gl);
     const location = gl.getUniformLocation.bind(gl);
     const uniform1i = gl.uniform1i.bind(gl);
@@ -87,6 +99,26 @@ try {
       throw new Error(`Unable to sample an aperture with ${taps} taps`);
     }
 
+    // Warp Golden Angle points into equal-area sectors of the polygon.
+    // The atan of a uniform tangent coordinate gives the angular CDF inverse.
+    function polygonPsf(taps: number, blades: number, inset: number, phase: number): Float32Array {
+      const goldenFraction = (3 - Math.sqrt(5)) / 2;
+      const halfSector = Math.PI / blades;
+      return Float32Array.from({ length: taps * 4 }, (_, channel) => {
+        const i = channel >> 2;
+        const u = ((i * goldenFraction + phase) % 1) * blades;
+        const local = Math.atan((2 * (u - Math.floor(u)) - 1) * Math.tan(halfSector));
+        const theta = Math.floor(u) * 2 * halfSector + halfSector + local;
+        const radius = Math.sqrt((i + 0.5) / taps) * inset * Math.cos(halfSector) / Math.cos(local);
+        switch (channel % 4) {
+          case 0: return radius * Math.cos(theta);
+          case 1: return -radius * Math.sin(theta);
+          case 2: return 1 / taps;
+          default: return 0;
+        }
+      });
+    }
+
     const fixtures: Array<{ id: string; sample: Sample; g08?: boolean }> = [
       { id: 'grid', sample: { pattern: 'grid' }, g08: true },
       { id: 'forest-synthetic', sample: { pattern: 'forest' }, g08: true },
@@ -96,14 +128,21 @@ try {
       ...[5, 6, 8, 9].map(blades => ({ id: `impulse-${blades}`, sample: { pattern: 'impulse' as const, blades } })),
       { id: 'impulse-small', sample: { pattern: 'impulse', blades: 6, radius: 14 } },
     ];
-    const variants = [
-      ...[0.25, 0.35, 0.40, 0.45, 0.50].map(scale => ({ scale, mipBias: 0, rim: 1 })),
-      { scale: 0.50, mipBias: -0.25, rim: 1 },
-      { scale: 0.50, mipBias: 0.25, rim: 1 },
-      { scale: 0.55, mipBias: 0, rim: 0.80 },
-      { scale: 0.60, mipBias: 0, rim: 0.70 },
-      { scale: 0.65, mipBias: 0, rim: 0.75 },
+    const defaultVariants = [
+      ...[0.25, 0.35, 0.40, 0.45, 0.50].map(scale => ({ scale, mipBias: 0, rim: 1, shape: 'current', inset: 1, phase: 0 })),
+      { scale: 0.50, mipBias: -0.25, rim: 1, shape: 'current', inset: 1, phase: 0 },
+      { scale: 0.50, mipBias: 0.25, rim: 1, shape: 'current', inset: 1, phase: 0 },
+      { scale: 0.55, mipBias: 0, rim: 0.80, shape: 'current', inset: 1, phase: 0 },
+      { scale: 0.60, mipBias: 0, rim: 0.70, shape: 'current', inset: 1, phase: 0 },
+      { scale: 0.65, mipBias: 0, rim: 0.75, shape: 'current', inset: 1, phase: 0 },
     ];
+    const variants = experiments ? [
+      defaultVariants[4],
+      ...[0.7, 0.9, 1.1, 1.3].map(scale => ({ scale, mipBias: 0, rim: 1, shape: 'current', inset: 1, phase: 0 })),
+      ...[0.5, 1.0, 1.15, 1.3].flatMap(scale => [0.72, 0.9, 1].map(rim => (
+        { scale, mipBias: 0, rim, shape: 'polygon', inset: 1, phase: 0.31 }
+      ))),
+    ] : defaultVariants;
     const margin = 44;
     const roi = { x: margin, y: margin, width: size.width - 2 * margin, height: size.height - 2 * margin };
     const rows = [];
@@ -118,11 +157,11 @@ try {
       const s = await product.prepare({ ...size, ...fixture.sample, quality });
       target.ensure(size.width, size.height);
       const sourcePlan = s.plan;
-      function render(footprint: number, bias: number, taps = 0, rimFactor = 1) {
+      function render(footprint: number, bias: number, taps = 0, rimFactor = 1, custom?: Float32Array) {
         scale = footprint;
         mipBias = bias;
         rim = rimFactor;
-        reference = taps ? psf(taps, fixture.sample.blades ?? 6) : null;
+        reference = custom ?? (taps ? psf(taps, fixture.sample.blades ?? 6) : null);
         s.render({ ...sourcePlan }); // Force a fresh PSF upload for each reference.
         const pixels = new Float32Array(size.width * size.height * 4);
         gl.bindFramebuffer(gl.FRAMEBUFFER, target.handle);
@@ -144,7 +183,8 @@ try {
         if (fixture.g08) return null;
         const x = size.width >> 1, y = (size.height >> 1) - 1;
         return { diameter: bokehDiameter(data, size.width, size.height, x, y),
-          edgeWidth: bokehEdgeWidth(data, size.width, size.height, x, y) };
+          edgeWidth: bokehEdgeWidth(data, size.width, size.height, x, y),
+          outer: outerEdge(data, size.width, size.height, x, y, fixture.sample.radius ?? 26) };
       }
       const half = render(0, 0, 128);
       const full = render(0, 0, 256);
@@ -169,7 +209,9 @@ try {
         linearGallery = { gt: pixelsBase64(gt), off: pixelsBase64(cropped(baseline)), on: pixelsBase64(selected) };
       }
       const candidates = variants.map(variant => {
-        const rendered = render(variant.scale, variant.mipBias, 0, variant.rim);
+        const custom = variant.shape === 'polygon'
+          ? polygonPsf(sourcePlan.tapCount, fixture.sample.blades ?? 6, variant.inset, variant.phase) : undefined;
+        const rendered = render(variant.scale, variant.mipBias, 0, variant.rim, custom);
         const candidateRmse = rmse(cropped(rendered), gt, roi.width, roi.height).rmse;
         const profile = bokeh(rendered);
         return {
@@ -198,7 +240,7 @@ try {
     target.dispose();
     product.renderer.destroy();
     return { environment: product.environment, roi, size, referenceTaps: [128, 256], variants, rows, dcGain, linearGallery };
-  });
+  }, experiments);
   const code = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   const { linearGallery, ...metrics } = report;
   writeFileSync(resolve(out, 'footprint-sweep.json'), JSON.stringify({ validatedCode: code, ...metrics }, null, 2));
@@ -238,7 +280,15 @@ try {
     const baseline = Math.sqrt(rows.reduce((sum, row) => sum + row.baselineRmse ** 2, 0) / rows.length);
     const candidate = Math.sqrt(rows.reduce((sum, row) => sum + row.candidates[index].candidateRmse ** 2, 0) / rows.length);
     const bokeh = report.rows.filter(row => !row.g08);
-    return { ...variant, baseline, candidate, improvement: 100 * (1 - candidate / baseline),
+    const validEdges = bokeh.flatMap(row => {
+      const ref = row.bokehReference?.outer;
+      const actual = row.candidates[index].bokeh?.outer;
+      return ref?.status === 'valid' && actual?.status === 'valid' && ref.width > 0
+        ? [(actual.width / ref.width - 1) * 100] : [];
+    });
+    return { ...variant, baseline, candidate, validEdges: validEdges.length,
+      maxDiagnosticEdgeError: validEdges.length ? Math.max(...validEdges) : null,
+      improvement: 100 * (1 - candidate / baseline),
       maxAbsDiameterError: Math.max(...bokeh.map(row => Math.abs(row.candidates[index].diameterError ?? 0))),
       maxEdgeError: Math.max(...bokeh.map(row => row.candidates[index].edgeError ?? 0)) };
   }), null, 2));

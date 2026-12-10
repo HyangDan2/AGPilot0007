@@ -1097,7 +1097,12 @@ export class WebGL2FilmRenderer {
     gl.uniform1f(u.u_q02_lens_focus_range, plan.focusRange);
     gl.uniform1f(u.u_q02_lens_falloff, plan.falloff);
     gl.uniform1f(u.u_q02_lens_max_coc, plan.maxCocShortSide);
-    gl.uniform4f(u.u_q02_lens_guard, plan.guardBand, plan.depth && !this.lensDepthUniform ? plan.guardStrength : 0, 0, 0);
+    const [left, bottom, right, top] = plan.alphaRect ?? [0, 0, 1, 1];
+    // The guide map samples inside a crop only. On tile edges the matte
+    // texture can interpolate with texels outside that crop.
+    const fullMatte = left === 0 && bottom === 0 && right === 1 && top === 1;
+    gl.uniform4f(u.u_q02_lens_guard, plan.guardBand,
+      plan.depth && !this.lensDepthUniform ? plan.guardStrength : 0, 0, fullMatte ? 1 : 0);
     gl.uniform1f(u.u_q02_lens_highlight_boost, plan.highlightBoost);
     // WO-HF-02 · WO-03: alpha tap rejection at the subject boundary (hybrid
     // depth mode only; the subject path keeps 0 so its output is unchanged).
@@ -1114,7 +1119,6 @@ export class WebGL2FilmRenderer {
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, this.lensPlateSource ?? scene);
     gl.uniform1i(u.u_q02_lens_plate, 3);
-    const [left, bottom, right, top] = plan.alphaRect ?? [0, 0, 1, 1];
     gl.uniform4f(u.u_q02_lens_alpha_rect, left, bottom, right, top);
     gl.uniform1i(u.u_q02_lens_alpha_mode, alphaTexture ? 1 : 0);
     gl.uniform1i(u.u_q02_lens_alpha_composite, plan.alphaComposite === false ? 0 : 1);

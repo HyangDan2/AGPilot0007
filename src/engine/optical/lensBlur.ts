@@ -813,7 +813,8 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     // The distance map marks every intermediate alpha (6..249), and both
     // sides of any binary jump. Keep a further texel of margin for matte
     // bilinear sampling. On either certified plateau the alpha weight is one.
-    bool plateau = centerAlpha <= 5.0 / 255.0 || centerAlpha >= 250.0 / 255.0;
+    bool plateau = u_q02_lens_guard.w > 0.0 &&
+      (centerAlpha <= 5.0 / 255.0 || centerAlpha >= 250.0 / 255.0);
     checkAlpha = checkAlpha && (!plateau || safeRadius - u_q02_lens_boundary_scale <= radius);
   }
   vec3 sum = vec3(0.0);

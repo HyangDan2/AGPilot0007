@@ -139,3 +139,29 @@ test('a lost context can rebuild the linear source and mip chain', async ({ page
   expect(Math.abs(result.pixel - 188)).toBeLessThanOrEqual(2);
   expect(result.path).toBe('native');
 });
+
+test('odd scene and plate enter the even native tail without changing the area result', async ({ page }) => {
+  const results = await page.evaluate(async () => {
+    const p = await window.opticalProduct.createProduct();
+    const results = [];
+    for (const mode of ['depth-no-matte', 'subject'] as const) {
+      const fixture = await p.prepare({ pattern: 'equal', width: 257, height: 193, radius: 48, mode });
+      fixture.render();
+      const before = p.renderer.readPixels(64, 48, 128, 96)!;
+      const attempts = p.renderOffscreenFallback(() => fixture.render());
+      const after = p.renderer.readPixels(64, 48, 128, 96)!;
+      let maxDiff = 0;
+      for (let i = 0; i < before.length; i++) maxDiff = Math.max(maxDiff, Math.abs(before[i] - after[i]));
+      results.push({ attempts, maxDiff, pixel: before[0], errors: p.gl.getError() });
+    }
+    p.renderer.destroy();
+    return results;
+  });
+  for (const result of results) {
+    expect(result.attempts).toBeGreaterThan(0);
+    expect(result.maxDiff).toBeLessThanOrEqual(1);
+    expect(result.pixel).toBeGreaterThanOrEqual(186);
+    expect(result.pixel).toBeLessThanOrEqual(189);
+    expect(result.errors).toBe(0);
+  }
+});
