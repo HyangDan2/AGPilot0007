@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { area, apertureRadius, apertureVertices, bounds, clipRectangle, rasterize, rectangle, sampledAperture,
   stripeSupports, voronoi, type Aperture, type Support } from './aperture';
-import { compareEdges, diagnose, DIAGNOSTIC } from './geometryDiagnostics';
+import { compareEdges, diagnose, directionalProfiles, DIAGNOSTIC } from './geometryDiagnostics';
 import { bokehDiameter, bokehEdgeWidth } from '../hf061/metrics';
 import { convolveFft, denseApertureKernel } from '../hf061/reference';
 import { encodePng, sheet, type RgbaImage } from '../hf061/png';
@@ -161,6 +161,24 @@ for (const fixture of fixtures) {
     }
     const images = [exact, sample32, r256, ...rendered.values()].map(values => heatmap(values, size, reference.peak));
     writeFileSync(resolve(output, 'psf-compare.png'), encodePng(sheet(images, images.length)));
+    const measured = [['R1', exact], ['R3', sample32], ['R2_256', r256], ...rendered] as [string, Float64Array][];
+    writeFileSync(resolve(output, 'directional-profile.json'), JSON.stringify({
+      radialStep: DIAGNOSTIC.radialStep, aperture: a,
+      profiles: Object.fromEntries(measured.map(([name, pixels]) => [name, directionalProfiles(pixels, size, a)])),
+    }));
+    const geometry = heatmap(exact, size, reference.peak);
+    const contours = [exact, ...rendered.values()].map(values => {
+      const display = heatmap(values, size, reference.peak);
+      const iso = reference.peak / 2;
+      for (let y = 1; y < size - 1; y++) for (let x = 1; x < size - 1; x++) {
+        const at = y * size + x;
+        if (values[at] >= iso && [at - 1, at + 1, at - size, at + size].some(k => values[k] < iso)) {
+          display.data.set([58, 232, 228, 255], at * 4);
+        }
+      }
+      return display;
+    });
+    writeFileSync(resolve(output, 'half-peak-contours.png'), encodePng(sheet([geometry, ...contours], contours.length + 1)));
     // Exact absolute difference and full per-ray 10–90% widths accompany this display.
     for (const [id, pixels] of rendered) {
       const difference = pixels.map((value, index) => Math.abs(value - exact[index]));

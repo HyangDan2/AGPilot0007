@@ -42,7 +42,9 @@ test('float mip levels preserve validity and high-frequency color through each r
       gl.bindTexture(gl.TEXTURE_2D, texture);
       const base = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL);
       const max = gl.getTexParameter(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL);
-      let previous = source, prevWidth = width, prevHeight = height;
+      let previous = source;
+      let prevWidth: number = width;
+      let prevHeight: number = height;
       const errors = [];
       for (let level = 1; level <= levels; level++) {
         const w = width >> level, h = height >> level;

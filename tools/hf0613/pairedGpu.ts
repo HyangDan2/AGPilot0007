@@ -5,7 +5,7 @@ import type { Sample, Mode } from '../hf0611/product';
 
 const output = resolve(process.env.HF0613_OUT ?? '.private/hf-06-1-3/gpu');
 const endpoints = [
-  { label: 'B0', sha: 'db6ee33804e05b6b37dcc69a263dcf553b0ca0f6', url: process.env.HF0613_BASE_URL ?? 'http://127.0.0.1:5192' },
+  { label: process.env.HF0613_BASE_LABEL ?? 'B0', sha: process.env.HF0613_BASE_SHA ?? 'db6ee33804e05b6b37dcc69a263dcf553b0ca0f6', url: process.env.HF0613_BASE_URL ?? 'http://127.0.0.1:5192' },
   { label: process.env.HF0613_LABEL ?? 'B1', sha: process.env.HF0613_CODE_SHA ?? 'f9382bb005ab4b3fbe782a7ed7323e065d2f6081',
     url: process.env.HF0613_URL ?? 'http://127.0.0.1:5191' },
 ];
@@ -134,7 +134,7 @@ try {
   for (const [index, scenario] of scenarios.entries()) {
     const captures = [];
     for (const i of indices) {
-      const metadata = await prepare(pages[i], scenario.sample, i !== 0 && scenario.path === 'custom');
+      const metadata = await prepare(pages[i], scenario.sample, endpoints[i].label !== 'B0' && scenario.path === 'custom');
       const cold = await pages[i].evaluate(() => (window as any).hf0613Perf.batch(1));
       await pages[i].evaluate(() => (window as any).hf0613Perf.warm());
       const cacheMiss = await pages[i].evaluate(() => (window as any).hf0613Perf.coldPlan());
