@@ -31,7 +31,7 @@ G08은 256×192 제품 렌더러에서 고정 ROI `x=44, y=44, 168×104`의 인�
 
 ## 검증 리비전
 
-CP‑02는 `f0cbdb0418bd18cc45c8058aaa8ae296886b23b8`, 검증 대상 코드는 `219fc1bdbfc23a0672310667fff44d99c261f81c`다. CP‑03는 이 보고서와 경량 갤러리를 담은 커밋이다. `git log -1 --format=%H -- docs/hf-06/WO-HF-06.1.1-optical-contract-correction.md`로 확인한다.
+CP‑02는 `f0cbdb0418bd18cc45c8058aaa8ae296886b23b8`, 검증 대상 코드는 `219fc1bdbfc23a0672310667fff44d99c261f81c`다. CP‑03는 `b5386181493c9dbd69153ad01e74bfe6a4625ff4`다.
 
 CP‑02 이후 제품의 Plate Equal-energy Fixture에서 초기 half-resolution seed가 흑백 줄무늬에 편향되어 165로 출력되는 것을 확인했다. 현재 Plate는 Scene 텍셀을 먼저 면적·유효도로 축소한 뒤 기존 배경 추정·전파를 수행한다. 경계가 모든 tap의 최대 지원 범위 밖에 있는 경우 Scene의 tap별 경계 텍스처 조회를 생략한다. 해당 변경 이후 제품 수치, 테스트, 빌드 및 통합을 재검증했다.
 
@@ -49,7 +49,7 @@ CP‑02 이후 제품의 Plate Equal-energy Fixture에서 초기 half-resolution
 | G10 | FAIL | 최대 GPU 중앙값 증가율 +37.79%, 최악 P95 증가율 +27.55%. 한도 +15%. |
 | G11 | PASS | Beta 통합 빌드, 단위 998 pass, 브라우저 8 pass, Matte 모델 선택/플로팅 패널 및 모의 SW 갱신 배너를 확인했다. |
 | G12 | PASS | 작업 브랜치 Production 빌드, Beta 통합 Production 및 Beta 빌드가 성공했다. |
-| G13 | UNVERIFIED | 원본 크기 ZIP과 무결성 확인 완료. PO가 접근할 전달 경로의 승인 대기. |
+| G13 | PASS | Engineering 프리릴리스의 ZIP을 인증 없이 내려받아 크기, SHA-256, 원본과의 바이트 일치를 확인했다. |
 
 ### G08 고정 ROI 세부 결과
 
@@ -121,7 +121,9 @@ HF‑05 및 HF‑06.1의 (동일 입력) 이력 캡처를 만들려면 5192 포�
 
 - 원본 크기 ZIP `AGPilot0007_WO-HF-06.1.1_Optical-Gallery_219fc1b.zip` (37,295,005 bytes, 297 항목).
 - SHA-256 `a8810b5cbb5ae24a509d0b234a204fa5ed77aae2ef8eb665bb24e8fd5408d001`. PNG 디코딩 확인, ZIP CRC 검사 및 파일별 체크섬을 제공한다.
-- ZIP은 검증 코드 `219fc1bdbfc23a0672310667fff44d99c261f81c`를 가리킨다. 원본 크기 Original/Before/After, 제품 캔버스 스크린샷, Preview/Export 및 타일 차이 PNG, G08 ROI의 Float32 샘플, GPU/경계/스윕 및 QA 원본을 포함한다. 상태는 외부 저장소 승인 대기다.
+- ZIP은 검증 코드 `219fc1bdbfc23a0672310667fff44d99c261f81c`를 가리킨다. 원본 크기 Original/Before/After, 제품 캔버스 스크린샷, Preview/Export 및 타일 차이 PNG, G08 ROI의 Float32 샘플, GPU/경계/스윕 및 QA 원본을 포함한다.
+
+- 인증 없이 공개 다운로드 URL을 열어 ZIP을 내려받았다. 다운로드한 파일은 로컬 원본 및 GitHub가 기록한 SHA-256과 일치했다. ZIP 안의 QA 문서는 게시 전 검증 기록이며 현재 G13 판정은 이 보고서에 있다. [ZIP 다운로드](https://github.com/HyangDan2/AGPilot0007/releases/download/engineering-wo-hf-06.1.1/AGPilot0007_WO-HF-06.1.1_Optical-Gallery_219fc1b.zip) · [Engineering 프리릴리스](https://github.com/HyangDan2/AGPilot0007/releases/tag/engineering-wo-hf-06.1.1)
 
 ### 남은 확인
 
