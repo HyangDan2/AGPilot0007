@@ -23,15 +23,35 @@ const profiles = [
     photo: '/docs/qa/hf01_3/img/uat01-original.jpg', mattePhoto: '/docs/qa/hf01_3/img/uat01-alpha.png',
     width: 768, height: 512, radius: 26, quality: 'export', lut: true } satisfies Sample },
 ];
-const scenarios = [...official, ...profiles];
+const realDepthPath = '/docs/hf-02/assets/case3-portrait-foreground';
+const realDepth = { id: 'export:inferred-depth', official: false, path: 'odd',
+  depthPhoto: `${realDepthPath}/03-depth-map.png`, sample: {
+    pattern: 'flat', photo: `${realDepthPath}/01-original.png`, mattePhoto: `${realDepthPath}/02-subject-matte.png`,
+    mode: 'depth-plate', width: 427, height: 640, radius: 19, quality: 'export', lut: true,
+  } satisfies Sample };
+const scenarios = process.env.HF0613_REAL_DEPTH_ONLY === '1' ? [realDepth] : [...official, ...profiles];
 const blocks = 6;
 const perBlock = 12;
 mkdirSync(output, { recursive: true });
 
-async function prepare(page: Page, sample: Sample, force: boolean) {
-  return page.evaluate(async ({ sample, force }) => {
+async function prepare(page: Page, sample: Sample, force: boolean, depthPhoto?: string) {
+  return page.evaluate(async ({ sample, force, depthPhoto }) => {
     const p = await window.opticalProduct.createProduct();
     const fixture = await p.prepare(sample);
+    if (depthPhoto) {
+      const response = await fetch(depthPhoto);
+      if (!response.ok) throw new Error(`Unavailable depth fixture: ${response.status}`);
+      const bitmap = await createImageBitmap(await response.blob());
+      const { width, height } = fixture.plan;
+      const canvas = new OffscreenCanvas(width, height);
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(bitmap, 0, 0, width, height);
+      bitmap.close();
+      const pixels = ctx.getImageData(0, 0, width, height).data;
+      fixture.plan.depth = Float32Array.from({ length: width * height }, (_, i) => 1 - pixels[i * 4] / 255);
+      fixture.plan.focusPlane = 0.818;
+      fixture.plan.focusRange = 0.17;
+    }
     const { gl } = p;
     const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
     if (!ext) throw new Error('GPU timer query is unavailable');
@@ -118,7 +138,7 @@ async function prepare(page: Page, sample: Sample, force: boolean) {
       dispose() { p.renderer.destroy(); p.canvas.remove(); },
     } });
     return { environment: p.environment, opticalTaps: fixture.plan.tapCount };
-  }, { sample, force });
+  }, { sample, force, depthPhoto });
 }
 
 const browser = await chromium.launch({ channel: 'chrome', args: ['--enable-gpu'] });
@@ -134,7 +154,8 @@ try {
   for (const [index, scenario] of scenarios.entries()) {
     const captures = [];
     for (const i of indices) {
-      const metadata = await prepare(pages[i], scenario.sample, endpoints[i].label !== 'B0' && scenario.path === 'custom');
+      const metadata = await prepare(pages[i], scenario.sample,
+        endpoints[i].label !== 'B0' && scenario.path === 'custom', 'depthPhoto' in scenario ? scenario.depthPhoto : undefined);
       const cold = await pages[i].evaluate(() => (window as any).hf0613Perf.batch(1));
       await pages[i].evaluate(() => (window as any).hf0613Perf.warm());
       const cacheMiss = await pages[i].evaluate(() => (window as any).hf0613Perf.coldPlan());
