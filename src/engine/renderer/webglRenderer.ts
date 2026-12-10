@@ -897,14 +897,14 @@ export class WebGL2FilmRenderer {
     }
   }
 
-  private bindLensBoundary(gl: WebGL2RenderingContext, plan: LensBlurPlan, fallback: WebGLTexture): void {
+  private bindLensBoundary(gl: WebGL2RenderingContext, plan: LensBlurPlan, fallback: WebGLTexture): boolean {
     const u = this.lensUniforms;
     gl.activeTexture(gl.TEXTURE5);
     gl.bindTexture(gl.TEXTURE_2D, fallback);
     gl.uniform1i(u.u_q02_lens_boundary, 5);
     gl.uniform1f(u.u_q02_lens_boundary_scale, 0);
     if (!this.sceneMipLevels || !(plan.alpha || plan.depth &&
-        (plan.depthMode === 'depth' || plan.guardStrength > 0))) return;
+        (plan.depthMode === 'depth' || plan.guardStrength > 0))) return false;
 
     const [left, bottom, right, top] = plan.alphaRect ?? [0, 0, 1, 1];
     const maxSize = this.getMaxTextureSize();
@@ -916,7 +916,7 @@ export class WebGL2FilmRenderer {
       this.boundaryPlan = plan;
       this.boundaryKey = key;
       this.boundaryHasEdges = distance !== null;
-      if (!distance) return;
+      if (!distance) return false;
       if (!this.boundaryTexture) this.boundaryTexture = gl.createTexture();
       if (!this.boundaryTexture) throw new Error('Boundary texture could not be allocated');
       gl.bindTexture(gl.TEXTURE_2D, this.boundaryTexture);
@@ -931,9 +931,11 @@ export class WebGL2FilmRenderer {
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, flipped);
     }
-    if (!this.boundaryHasEdges) return;
+    if (!this.boundaryHasEdges) return false;
     gl.bindTexture(gl.TEXTURE_2D, this.boundaryTexture);
     gl.uniform1f(u.u_q02_lens_boundary_scale, Math.min(this.canvas.width / width, this.canvas.height / height));
+    // A subsampled guide can miss thin or fractional matte coverage.
+    return !!plan.alpha && width >= plan.alpha.width && height >= plan.alpha.height;
   }
 
   /**
@@ -1101,8 +1103,6 @@ export class WebGL2FilmRenderer {
     // The guide map samples inside a crop only. On tile edges the matte
     // texture can interpolate with texels outside that crop.
     const fullMatte = left === 0 && bottom === 0 && right === 1 && top === 1;
-    gl.uniform4f(u.u_q02_lens_guard, plan.guardBand,
-      plan.depth && !this.lensDepthUniform ? plan.guardStrength : 0, 0, fullMatte ? 1 : 0);
     gl.uniform1f(u.u_q02_lens_highlight_boost, plan.highlightBoost);
     // WO-HF-02 · WO-03: alpha tap rejection at the subject boundary (hybrid
     // depth mode only; the subject path keeps 0 so its output is unchanged).
@@ -1123,7 +1123,9 @@ export class WebGL2FilmRenderer {
     gl.uniform1i(u.u_q02_lens_alpha_mode, alphaTexture ? 1 : 0);
     gl.uniform1i(u.u_q02_lens_alpha_composite, plan.alphaComposite === false ? 0 : 1);
     gl.uniform1i(u.u_q02_lens_plate_mode, this.lensPlateSource ? 1 : 0);
-    this.bindLensBoundary(gl, plan, scene);
+    const coversMatte = this.bindLensBoundary(gl, plan, scene);
+    gl.uniform4f(u.u_q02_lens_guard, plan.guardBand,
+      plan.depth && !this.lensDepthUniform ? plan.guardStrength : 0, 0, fullMatte && coversMatte ? 1 : 0);
 
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);

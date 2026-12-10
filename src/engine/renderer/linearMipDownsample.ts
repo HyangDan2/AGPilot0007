@@ -53,16 +53,14 @@ export class LinearMipDownsample {
     this.scratch = new RenderTarget(gl, true);
   }
 
-  private initialize(): void {
-    if (this.program && this.destination && this.read) return;
+  private ensureAreaProgram(): void {
+    if (this.program) return;
     const gl = this.gl;
     const vertex = gl.createShader(gl.VERTEX_SHADER);
     const fragment = gl.createShader(gl.FRAGMENT_SHADER);
     const program = gl.createProgram();
-    const destination = gl.createFramebuffer();
-    const read = gl.createFramebuffer();
     try {
-      if (!vertex || !fragment || !program || !destination || !read) throw new Error('Could not allocate mip downsample');
+      if (!vertex || !fragment || !program) throw new Error('Could not allocate mip downsample');
       gl.shaderSource(vertex, VERTEX);
       gl.shaderSource(fragment, FRAGMENT);
       gl.compileShader(vertex);
@@ -76,12 +74,8 @@ export class LinearMipDownsample {
       this.level = gl.getUniformLocation(program, 'u_level');
       this.size = gl.getUniformLocation(program, 'u_destination_size');
       this.program = program;
-      this.destination = destination;
-      this.read = read;
     } catch (error) {
       gl.deleteProgram(program);
-      gl.deleteFramebuffer(destination);
-      gl.deleteFramebuffer(read);
       throw error;
     } finally {
       gl.deleteShader(vertex);
@@ -89,16 +83,22 @@ export class LinearMipDownsample {
     }
   }
 
-  /** Generates into scratch then blits into each destination level without feedback. */
-  build(texture: WebGLTexture, width: number, height: number, levels: number): void {
-    this.initialize();
-    const gl = this.gl;
-    const scratchWidth = Math.max(this.scratchWidth, width >> 1, 1);
-    const scratchHeight = Math.max(this.scratchHeight, height >> 1, 1);
+  private bindAreaScratch(width: number, height: number): void {
+    this.ensureAreaProgram();
+    const scratchWidth = Math.max(this.scratchWidth, width, 1);
+    const scratchHeight = Math.max(this.scratchHeight, height, 1);
     this.scratch.ensure(scratchWidth, scratchHeight);
     this.scratchWidth = scratchWidth;
     this.scratchHeight = scratchHeight;
-    gl.useProgram(this.program);
+    this.gl.useProgram(this.program);
+  }
+
+  /** Uniform reductions need only a blit; allocate the shader and scratch on demand. */
+  build(texture: WebGLTexture, width: number, height: number, levels: number): void {
+    const gl = this.gl;
+    this.destination ??= gl.createFramebuffer();
+    this.read ??= gl.createFramebuffer();
+    if (!this.destination || !this.read) throw new Error('Could not allocate mip transfer framebuffers');
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, texture);
     // Explicit nonzero texelFetch levels require mipmap filtering on WebGL.
@@ -116,6 +116,7 @@ export class LinearMipDownsample {
         if ((srcWidth === w || srcWidth === 2 * w) && (srcHeight === h || srcHeight === 2 * h) &&
             this.blitEvenLevel(texture, level, srcWidth, srcHeight, w, h)) continue;
 
+        this.bindAreaScratch(w, h);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.scratch.handle);
         gl.viewport(0, 0, w, h);
         gl.uniform1i(this.level, level - 1);
@@ -136,9 +137,13 @@ export class LinearMipDownsample {
           gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
           if (gl.getError() !== gl.NO_ERROR) throw new Error('RGBA16F mip downsample failed');
           gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, level);
-          gl.generateMipmap(gl.TEXTURE_2D);
-          const generated = gl.getError() === gl.NO_ERROR;
-          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+          let generated;
+          try {
+            gl.generateMipmap(gl.TEXTURE_2D);
+            generated = gl.getError() === gl.NO_ERROR;
+          } finally {
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+          }
           if (generated) break;
           allowNativeTail = false;
         }
