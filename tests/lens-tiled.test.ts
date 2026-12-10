@@ -142,7 +142,7 @@ describe('createLensTileTemplate', () => {
     expect(template.state.quality).toBe('export');
     let maxTapRadius = 0;
     for (const tap of template.taps) maxTapRadius = Math.max(maxTapRadius, Math.hypot(tap.offset.x, tap.offset.y));
-    expect(template.halo).toBe(Math.ceil(template.maxCocPx * maxTapRadius) + 2);
+    expect(template.halo).toBeGreaterThan(Math.ceil(template.maxCocPx * maxTapRadius) + 2);
     expect(template.halo).toBeGreaterThanOrEqual(Math.ceil(template.maxCocPx * maxTapRadius));
   });
 

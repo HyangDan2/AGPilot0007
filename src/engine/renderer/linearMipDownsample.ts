@@ -1,0 +1,122 @@
+import { RenderTarget } from './renderTarget';
+
+const VERTEX = `#version 300 es
+void main() {
+  vec2 point = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+  gl_Position = vec4(point * 2.0 - 1.0, 0.0, 1.0);
+}`;
+
+// Exact area box on NPOT levels. A scene carries linear RGB and image alpha.
+// A plate carries linear RGB times validity and validity. These four channels
+// can be averaged directly, and only the plate consumer divides by validity.
+const FRAGMENT = `#version 300 es
+precision highp float;
+precision highp sampler2D;
+uniform sampler2D u_source;
+uniform int u_level;
+uniform vec2 u_destination_size;
+out vec4 result;
+void main() {
+  ivec2 size = textureSize(u_source, u_level);
+  vec2 scale = vec2(size) / u_destination_size;
+  vec2 lo = floor(gl_FragCoord.xy) * scale;
+  vec2 hi = (floor(gl_FragCoord.xy) + 1.0) * scale;
+  ivec2 start = ivec2(floor(lo));
+  vec4 sum = vec4(0.0);
+  for (int y = 0; y < 3; y++) {
+    for (int x = 0; x < 3; x++) {
+      ivec2 p = start + ivec2(x, y);
+      vec2 weight = max(vec2(0.0), min(hi, vec2(p + 1)) - max(lo, vec2(p)));
+      sum += weight.x * weight.y * texelFetch(u_source, min(p, size - 1), u_level);
+    }
+  }
+  result = sum / (scale.x * scale.y);
+}`;
+
+export class LinearMipDownsample {
+  private scratch: RenderTarget;
+  private program: WebGLProgram | null = null;
+  private destination: WebGLFramebuffer | null = null;
+  private level: WebGLUniformLocation | null = null;
+  private size: WebGLUniformLocation | null = null;
+
+  constructor(private gl: WebGL2RenderingContext) {
+    this.scratch = new RenderTarget(gl, true);
+  }
+
+  private initialize(): void {
+    if (this.program && this.destination) return;
+    const gl = this.gl;
+    const vertex = gl.createShader(gl.VERTEX_SHADER);
+    const fragment = gl.createShader(gl.FRAGMENT_SHADER);
+    const program = gl.createProgram();
+    const destination = gl.createFramebuffer();
+    try {
+      if (!vertex || !fragment || !program || !destination) throw new Error('Could not allocate mip downsample');
+      gl.shaderSource(vertex, VERTEX);
+      gl.shaderSource(fragment, FRAGMENT);
+      gl.compileShader(vertex);
+      gl.compileShader(fragment);
+      gl.attachShader(program, vertex);
+      gl.attachShader(program, fragment);
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(program) ?? 'Mip downsample shader failed');
+      }
+      this.level = gl.getUniformLocation(program, 'u_level');
+      this.size = gl.getUniformLocation(program, 'u_destination_size');
+      this.program = program;
+      this.destination = destination;
+    } catch (error) {
+      gl.deleteProgram(program);
+      gl.deleteFramebuffer(destination);
+      throw error;
+    } finally {
+      gl.deleteShader(vertex);
+      gl.deleteShader(fragment);
+    }
+  }
+
+  /** Generates into scratch then blits into each destination level without feedback. */
+  build(texture: WebGLTexture, width: number, height: number, levels: number): void {
+    this.initialize();
+    const gl = this.gl;
+    this.scratch.ensure(Math.max(1, width >> 1), Math.max(1, height >> 1));
+    gl.useProgram(this.program);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    // Explicit nonzero texelFetch levels require mipmap filtering on WebGL.
+    // The immutable storage is complete, and only previous levels are read.
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    try {
+      for (let level = 1; level <= levels; level++) {
+        const w = Math.max(1, width >> level);
+        const h = Math.max(1, height >> level);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.scratch.handle);
+        gl.viewport(0, 0, w, h);
+        gl.uniform1i(this.level, level - 1);
+        gl.uniform2f(this.size, w, h);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.scratch.handle);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.destination);
+        gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, level);
+        if (gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          throw new Error(`Incomplete mip framebuffer at level ${level}`);
+        }
+        gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      }
+      if (gl.getError() !== gl.NO_ERROR) throw new Error('RGBA16F mip downsample failed');
+    } finally {
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.destination);
+      gl.framebufferTexture2D(gl.DRAW_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, null, 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+  }
+
+  dispose(): void {
+    this.scratch.dispose();
+    this.gl.deleteProgram(this.program);
+    this.gl.deleteFramebuffer(this.destination);
+  }
+}

@@ -4,19 +4,20 @@ import { MIXER_COLORS, normalizeColorMixer, hasColorMixerEdits } from '../../typ
 import { buildCurveTexture, CURVE_SAMPLES } from '../color/userCurves';
 import { getEffectiveCamera } from '../../films/cameraEffects';
 import { createDateStamp } from '../overlay/dateStamp';
-import { VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE } from './shaderManager';
+import { VERTEX_SHADER_SOURCE, FRAGMENT_SHADER_SOURCE, SRGB_TRANSFER_FRAGMENT } from './shaderManager';
 import {
   LENS_BLUR_FRAGMENT,
   LENS_PLATE_FRAGMENT,
   PSF_PREFILTER_FOOTPRINT,
-  PSF_PREFILTER_MAX_LEVEL,
-  psfPrefilterLevel,
+  planPrefilterLevel,
 } from '../optical/lensBlur';
 import { plateRadiusPx } from '../optical/alphaMatte';
 import type { LensBlurPlan } from '../contracts/lensBlur';
 import { lensDepthUploadKey, shouldUploadLensDepth } from '../../components/optical/lensStageCache';
 import { ParsedLut3D } from '../color/lutLoader';
 import { RenderTarget } from './renderTarget';
+import { LinearMipDownsample } from './linearMipDownsample';
+import { prefilterBoundaryDistance } from '../optical/prefilterBoundary';
 import type { RenderRequest } from '../pipeline/renderSettings';
 import { recordTextureReleases, recordTextureUpload } from '../local/maskStageMetrics';
 import {
@@ -48,10 +49,11 @@ precision highp sampler2D;
 in vec2 v_uv;
 out vec4 fragColor;
 ${LENS_BLUR_FRAGMENT}
+${SRGB_TRANSFER_FRAGMENT}
 void main() {
     vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
-    vec4 scene = texture(u_q02_lens_scene, uv);
-    fragColor = vec4(q02_lens_blur(scene.rgb, uv), scene.a);
+    vec4 scene = textureLod(u_q02_lens_scene, uv, 0.0);
+    fragColor = vec4(linearToSrgb(q02_lens_composite(scene.rgb, uv)), scene.a);
 }
 `;
 
@@ -62,6 +64,7 @@ const LENS_UNIFORM_NAMES = [
   'u_q02_lens_guard', 'u_q02_lens_highlight_boost', 'u_q02_lens_alpha_guard',
   'u_q02_lens_plate', 'u_q02_lens_alpha', 'u_q02_lens_alpha_rect', 'u_q02_lens_alpha_mode',
   'u_q02_lens_alpha_composite', 'u_q02_lens_plate_mode', 'u_q02_lens_prefilter',
+  'u_q02_lens_plate_prefilter', 'u_q02_lens_boundary', 'u_q02_lens_boundary_scale',
 ];
 
 const PLATE_UNIFORM_NAMES = [
@@ -108,8 +111,17 @@ export class WebGL2FilmRenderer {
   private localGroupCount = 0;
   private warnedLocalBudget = false;
   private lensSourceTarget: RenderTarget | null = null;
-  /** WO-HF-06.1 — whether this frame's lens scene target carries a mip chain. */
-  private lensPrefilterWanted = false;
+  private sceneMipLevels = 0;
+  private plateMipLevels = 0;
+  private mipDownsample: LinearMipDownsample | null = null;
+  private boundaryTexture: WebGLTexture | null = null;
+  private boundaryPlan: LensBlurPlan | null = null;
+  private boundaryKey = '';
+  private mipPaths: { scene: string; plate: string } = { scene: 'off', plate: 'off' };
+
+  get lensMipPaths(): Readonly<{ scene: string; plate: string }> {
+    return this.mipPaths;
+  }
   private lensPrefilterLevels = 0;
   private lensProgram: WebGLProgram | null = null;
   private lensUniforms: Record<string, WebGLUniformLocation | null> = {};
@@ -236,6 +248,10 @@ export class WebGL2FilmRenderer {
       this.curveTexture = null; this.curveKey = '';
       this.localMaskTextures = []; this.localMaskKeys = []; this.localPlanMasks = []; this.localGroupCount = 0;
       this.lensSourceTarget?.dispose(); this.lensSourceTarget = null;
+      this.mipDownsample = null;
+      this.boundaryTexture = null; this.boundaryPlan = null; this.boundaryKey = '';
+      this.sceneMipLevels = 0; this.plateMipLevels = 0; this.lensPrefilterLevels = 0;
+      this.mipPaths = { scene: 'off', plate: 'off' };
       this.lensProgram = null; this.lensUniforms = {};
       this.lensPsfTexture = null; this.lensDepthTexture = null; this.lensFallbackDepth = null;
       this.lensUploadedPlan = null; this.lensDepthSource = null; this.lensDepthKey = ''; this.lensDepthPlan = null;
@@ -314,7 +330,7 @@ export class WebGL2FilmRenderer {
       'u_lut',
       'u_lut_size',
       'u_resolution',
-      'u_tile_mode','u_tile_origin','u_tile_size','u_frame_size',
+      'u_tile_mode','u_tile_origin','u_tile_size','u_frame_size','u_lens_linear_output',
       'u_exposure',
       'u_temperature',
       'u_tint',
@@ -610,34 +626,36 @@ export class WebGL2FilmRenderer {
         gl.activeTexture(gl.TEXTURE4);gl.bindTexture(gl.TEXTURE_2D,null);
       }
     }else if(this.detailTarget&&!options.mixerReference&&!options.mixerVisualize&&sharpening.amount===0&&!options.sharpeningMask){this.detailTarget.dispose();this.detailTarget=null;}
-    const lens = options.lensStage && options.lensStage.tapCount >= 2 ? options.lensStage : null;
-    if (lens) {
+    let activeLens = options.compareMode !== 'original' && !options.sharpeningMask &&
+      !options.mixerReference && !options.mixerVisualize &&
+      options.lensStage && options.lensStage.tapCount >= 2 ? options.lensStage : null;
+    this.sceneMipLevels = 0;
+    this.plateMipLevels = 0;
+    this.lensPrefilterLevels = 0;
+    this.lensPlateSource = null;
+    this.mipPaths = { scene: 'off', plate: 'off' };
+    if (activeLens) {
       try {
-        this.lensSourceTarget ??= new RenderTarget(gl);
-        // WO-HF-06.1: the CoC-aware prefilter reads a mip chain of this same
-        // texture. It is allocated only when this plan's tap lattice is coarser
-        // than a texel, so a small-CoC or low-blur frame keeps the plain target.
-        this.lensPrefilterWanted = psfPrefilterLevel(lens.maxCocPx, lens.tapCount, PSF_PREFILTER_MAX_LEVEL) > 0;
-        this.lensSourceTarget.ensure(this.canvas.width, this.canvas.height, this.lensPrefilterWanted);
+        this.lensSourceTarget ??= new RenderTarget(gl, true);
+        const { width, height } = this.canvas;
+        // Subject gathers exclusively from the plate. Depth can still need its
+        // scene for foreground taps even when a background plate is present.
+        const onlyPlate = !!activeLens.alphaMode && !!activeLens.alpha &&
+          activeLens.plateMode !== false && activeLens.alphaComposite !== false;
+        const levels = onlyPlate ? 0 : this.requestedMips(activeLens, width, height);
+        this.sceneMipLevels = this.prepareLensTarget(this.lensSourceTarget, width, height, levels, 'scene');
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.lensSourceTarget.handle);
       } catch (error) {
-        // No room for the intermediate scene target: draw the graded frame
-        // straight to the canvas instead of failing the whole frame.
         console.warn('Lens blur intermediate target unavailable:', error);
-        this.noteLensFailure('Lens blur needs more GPU memory than this device allows; showing the unblurred preview.');
-        this.lensSourceTarget?.dispose();
-        this.lensSourceTarget = null;
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        options = { ...options, lensStage: null };
+        this.noteLensFailure('Lens blur needs RGBA16F GPU rendering; showing the unblurred preview.');
+        this.releaseLensResources(gl);
+        activeLens = null;
       }
     } else {
-      // Lens stage is inert: give its GPU memory back (plate targets, depth/PSF
-      // textures, intermediate scene target) instead of holding it for the
-      // session. Re-enabling reallocates once.
       this.releaseLensResources(gl);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
-    const activeLens = options.lensStage && options.lensStage.tapCount >= 2 ? options.lensStage : null;
+    if (!activeLens) gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.uniform1i(this.uniforms.u_lens_linear_output, activeLens ? 1 : 0);
     // Any target allocated above may have created a texture on the active unit;
     // bind the mask textures again immediately before the draw that samples them.
     this.applyLocalStage(gl, options.localStage ?? null);
@@ -649,6 +667,8 @@ export class WebGL2FilmRenderer {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       try {
         if (activeLens.alphaMode && activeLens.plateMode !== false) this.applyBackgroundPlate(gl, activeLens);
+        this.sceneMipLevels = this.buildLensMips(this.lensSourceTarget!, this.canvas.width, this.canvas.height,
+          this.sceneMipLevels, 'scene');
         this.applyLensPass(gl, activeLens);
       } catch (error) {
         // Any lens failure (shader, float texture, OOM): drop the stage and
@@ -656,14 +676,7 @@ export class WebGL2FilmRenderer {
         console.warn('Lens blur pass failed; falling back to the graded preview:', error);
         this.noteLensFailure('Lens blur could not run on this device; showing the unblurred preview.');
         this.releaseLensResources(gl);
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-        gl.useProgram(this.program);
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, this.imageTexture);
-        gl.bindVertexArray(this.vao);
-        gl.drawArrays(gl.TRIANGLES, 0, 6);
-        gl.bindVertexArray(null);
+        this.render({ ...options, lensStage: null });
       }
     }
   }
@@ -785,15 +798,19 @@ export class WebGL2FilmRenderer {
     const width = Math.max(1, Math.round(this.canvas.width * PLATE_SCALE));
     const height = Math.max(1, Math.round(this.canvas.height * PLATE_SCALE));
     const alphaRect = plan.alphaRect ?? [0, 0, 1, 1];
-    const baseRadius = Math.max(1, plateRadiusPx(plan.maxCocPx)) * PLATE_SCALE;
+    const sourceShortSide = Math.min(this.canvas.width, this.canvas.height);
+    const baseRadius = Math.max(1, plateRadiusPx(plan.maxCocShortSide * sourceShortSide)) * PLATE_SCALE;
     const key = `${width}x${height}:${plan.alphaRect?.join(',') ?? ''}:${baseRadius.toFixed(2)}`;
     const passes = PLATE_REFINE_PASSES + 1;
 
     const targets: [RenderTarget, RenderTarget] = [
-      this.lensPlateTargets[0] ?? (this.lensPlateTargets[0] = new RenderTarget(gl)),
-      this.lensPlateTargets[1] ?? (this.lensPlateTargets[1] = new RenderTarget(gl)),
+      this.lensPlateTargets[0] ?? (this.lensPlateTargets[0] = new RenderTarget(gl, true)),
+      this.lensPlateTargets[1] ?? (this.lensPlateTargets[1] = new RenderTarget(gl, true)),
     ];
-    for (const target of targets) target.ensure(width, height);
+    const levels = this.requestedMips(plan, width, height);
+    const finalTarget = targets[(passes - 1) % 2];
+    targets[0].ensure(width, height);
+    const allocatedLevels = this.prepareLensTarget(finalTarget, width, height, levels, 'plate');
 
     gl.useProgram(program);
     gl.viewport(0, 0, width, height);
@@ -807,7 +824,6 @@ export class WebGL2FilmRenderer {
     gl.uniform2f(u.u_q02_plate_texel, 1 / width, 1 / height);
     gl.uniform1i(u.u_q02_plate_prev, 2);
 
-    let source = 0;
     for (let pass = 0; pass < passes; pass++) {
       const target = targets[pass % 2];
       const previous = targets[(pass + 1) % 2];
@@ -821,12 +837,97 @@ export class WebGL2FilmRenderer {
       gl.bindVertexArray(this.vao);
       gl.drawArrays(gl.TRIANGLES, 0, 6);
       gl.bindVertexArray(null);
-      source = pass % 2;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.activeTexture(gl.TEXTURE0);
     this.lensPlateKey = key;
-    this.lensPlateSource = targets[source].colorTexture;
+    this.lensPlateSource = finalTarget.colorTexture;
+    this.plateMipLevels = this.buildLensMips(finalTarget, width, height, allocatedLevels, 'plate');
+  }
+
+  private requestedMips(plan: LensBlurPlan, width: number, height: number): number {
+    return Math.ceil(planPrefilterLevel({ width, height }, plan.maxCocShortSide, this.effectiveTaps(plan)));
+  }
+
+  private effectiveTaps(plan: LensBlurPlan): number {
+    return Math.min(plan.tapCount, plan.quality === 'preview' ? 32 : 64);
+  }
+
+  private prepareLensTarget(
+    target: RenderTarget, width: number, height: number, levels: number, source: 'scene' | 'plate',
+  ): number {
+    try {
+      target.ensure(width, height, levels);
+      target.invalidateMips();
+      return levels;
+    } catch (error) {
+      if (levels === 0) throw error;
+      target.ensure(width, height);
+      this.mipPaths[source] = 'level-0';
+      console.warn(`Lens ${source} mip allocation failed, using linear level 0:`, error);
+      return 0;
+    }
+  }
+
+  private buildLensMips(
+    target: RenderTarget, width: number, height: number, levels: number, source: 'scene' | 'plate',
+  ): number {
+    if (levels === 0) return 0;
+    // Native reduction of odd extents is implementation-dependent. On Metal
+    // it aliased alternating black/white columns instead of averaging them.
+    // Use the area box whenever a reduction has unequal source footprints.
+    const divisor = 2 ** levels;
+    if (width % divisor === 0 && height % divisor === 0 && target.generateMips()) {
+      target.setMipFilter(true);
+      this.mipPaths[source] = 'native';
+      return levels;
+    }
+    try {
+      this.mipDownsample ??= new LinearMipDownsample(this.gl!);
+      this.mipDownsample.build(target.colorTexture!, width, height, levels);
+      this.mipPaths[source] = 'custom';
+      return levels;
+    } catch (error) {
+      target.invalidateMips();
+      this.mipPaths[source] = 'level-0';
+      console.warn(`Lens ${source} mip levels unavailable, using linear level 0:`, error);
+      return 0;
+    }
+  }
+
+  private bindLensBoundary(gl: WebGL2RenderingContext, plan: LensBlurPlan, fallback: WebGLTexture): void {
+    const u = this.lensUniforms;
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, fallback);
+    gl.uniform1i(u.u_q02_lens_boundary, 5);
+    gl.uniform1f(u.u_q02_lens_boundary_scale, 0);
+    if (!this.sceneMipLevels || !(plan.alpha || plan.depth &&
+        (plan.depthMode === 'depth' || plan.guardStrength > 0))) return;
+
+    const [left, bottom, right, top] = plan.alphaRect ?? [0, 0, 1, 1];
+    const maxSize = this.getMaxTextureSize();
+    const width = Math.min(maxSize, Math.max(plan.width, Math.ceil((plan.alpha?.width ?? 0) * (right - left))));
+    const height = Math.min(maxSize, Math.max(plan.height, Math.ceil((plan.alpha?.height ?? 0) * (top - bottom))));
+    const key = `${width}x${height}:${plan.alphaRect?.join(',') ?? ''}`;
+    if (!this.boundaryTexture) this.boundaryTexture = gl.createTexture();
+    if (!this.boundaryTexture) throw new Error('Boundary texture could not be allocated');
+    gl.bindTexture(gl.TEXTURE_2D, this.boundaryTexture);
+    if (this.boundaryPlan !== plan || this.boundaryKey !== key) {
+      const distance = prefilterBoundaryDistance(plan, width, height);
+      const flipped = this.scratchBytes(distance.length);
+      for (let y = 0; y < height; y++) {
+        flipped.set(distance.subarray(y * width, (y + 1) * width), (height - 1 - y) * width);
+      }
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, flipped);
+      this.boundaryPlan = plan;
+      this.boundaryKey = key;
+    }
+    gl.uniform1f(u.u_q02_lens_boundary_scale, Math.min(this.canvas.width / width, this.canvas.height / height));
   }
 
   /**
@@ -839,6 +940,13 @@ export class WebGL2FilmRenderer {
     if (this.lensSourceTarget) { this.lensSourceTarget.dispose(); this.lensSourceTarget = null; }
     for (const target of this.lensPlateTargets) target?.dispose();
     this.lensPlateTargets = [null, null];
+    this.mipDownsample?.dispose();
+    this.mipDownsample = null;
+    if (this.boundaryTexture) gl.deleteTexture(this.boundaryTexture);
+    this.boundaryTexture = null;
+    this.boundaryPlan = null;
+    this.boundaryKey = '';
+
     if (this.lensPsfTexture) { gl.deleteTexture(this.lensPsfTexture); this.lensPsfTexture = null; }
     if (this.lensDepthTexture) { gl.deleteTexture(this.lensDepthTexture); this.lensDepthTexture = null; }
     if (this.lensAlphaTexture) { gl.deleteTexture(this.lensAlphaTexture); this.lensAlphaTexture = null; }
@@ -880,33 +988,15 @@ export class WebGL2FilmRenderer {
     gl.useProgram(program);
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
 
-    // WO-HF-06.1 — refresh the prefilter chain from the scene just drawn. A
-    // driver that refuses float mip generation reports 0, and the gather then
-    // samples level 0 with the plain filter: baseline behaviour, never black.
-    let levels = 0;
-    if (this.lensPrefilterWanted && this.lensSourceTarget) {
-      levels = this.lensSourceTarget.generateMips(this.canvas.width, this.canvas.height);
-      if (levels === 0) {
-        gl.bindTexture(gl.TEXTURE_2D, scene);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      }
-    }
-    this.lensPrefilterLevels = levels;
-
+    this.lensPrefilterLevels = Math.max(this.sceneMipLevels, this.plateMipLevels);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, scene);
     gl.uniform1i(u.u_q02_lens_scene, 0);
-    // Tap cell radius == maxCocPx * sqrt(pi / taps); the prefilter footprint is a
-    // fixed fraction of it, expressed in CoC units and px on the output short
-    // side (not the canvas or a tile crop, so preview/export/tiles agree).
-    const shortSide = Math.max(1, Math.min(plan.outputWidth, plan.outputHeight));
-    const usableLevels = Math.max(0, Math.min(levels, PSF_PREFILTER_MAX_LEVEL));
-    gl.uniform3f(
-      u.u_q02_lens_prefilter,
-      Math.sqrt(Math.PI / Math.max(1, plan.tapCount)) * PSF_PREFILTER_FOOTPRINT,
-      usableLevels,
-      shortSide,
-    );
+    const { width, height } = this.canvas;
+    const cellScale = Math.sqrt(Math.PI / this.effectiveTaps(plan)) * PSF_PREFILTER_FOOTPRINT;
+    gl.uniform3f(u.u_q02_lens_prefilter, cellScale, this.sceneMipLevels, Math.min(width, height));
+    gl.uniform3f(u.u_q02_lens_plate_prefilter, cellScale, this.plateMipLevels,
+      Math.min(Math.round(width * PLATE_SCALE), Math.round(height * PLATE_SCALE)));
 
     if (!this.lensPsfTexture) {
       this.lensPsfTexture = gl.createTexture();
@@ -983,8 +1073,8 @@ export class WebGL2FilmRenderer {
     }
     gl.uniform1i(u.u_q02_lens_depth, 2);
 
-    gl.uniform1i(u.u_q02_lens_taps, Math.min(plan.tapCount, 64));
-    gl.uniform1f(u.u_q02_lens_aspect, plan.width / plan.height);
+    gl.uniform1i(u.u_q02_lens_taps, this.effectiveTaps(plan));
+    gl.uniform1f(u.u_q02_lens_aspect, width / height);
     gl.uniform1f(u.u_q02_lens_focus_plane, plan.focusPlane);
     gl.uniform1f(u.u_q02_lens_focus_range, plan.focusRange);
     gl.uniform1f(u.u_q02_lens_falloff, plan.falloff);
@@ -1001,35 +1091,17 @@ export class WebGL2FilmRenderer {
     // first — otherwise it would overwrite the depth texture on unit 2.
     gl.activeTexture(gl.TEXTURE4);
     const alphaTexture = plan.alphaMode ? this.ensureAlphaTexture(gl, plan) : null;
-    if (alphaTexture && this.lensPlateSource) {
-      gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D, this.lensPlateSource);
-      gl.uniform1i(u.u_q02_lens_plate, 3);
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, alphaTexture);
-      gl.uniform1i(u.u_q02_lens_alpha, 4);
-      const alphaRect = plan.alphaRect ?? [0, 0, 1, 1];
-      gl.uniform4f(u.u_q02_lens_alpha_rect, alphaRect[0], alphaRect[1], alphaRect[2], alphaRect[3]);
-      gl.uniform1i(u.u_q02_lens_alpha_mode, 1);
-      // Depth mode: matte separates colour from the bokeh, CoC sets sharpness.
-      if (u.u_q02_lens_alpha_composite) {
-        gl.uniform1i(u.u_q02_lens_alpha_composite, plan.alphaComposite === false ? 0 : 1);
-      }
-      if (u.u_q02_lens_plate_mode) {
-        gl.uniform1i(u.u_q02_lens_plate_mode, plan.plateMode === false ? 0 : 1);
-      }
-    } else {
-      gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D, this.lensFallbackDepth);
-      gl.uniform1i(u.u_q02_lens_plate, 3);
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, this.lensFallbackDepth);
-      gl.uniform1i(u.u_q02_lens_alpha, 4);
-      gl.uniform4f(u.u_q02_lens_alpha_rect, 0, 0, 1, 1);
-      gl.uniform1i(u.u_q02_lens_alpha_mode, 0);
-      if (u.u_q02_lens_alpha_composite) gl.uniform1i(u.u_q02_lens_alpha_composite, 1);
-      if (u.u_q02_lens_plate_mode) gl.uniform1i(u.u_q02_lens_plate_mode, 1);
-    }
+    gl.bindTexture(gl.TEXTURE_2D, alphaTexture ?? scene);
+    gl.uniform1i(u.u_q02_lens_alpha, 4);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.lensPlateSource ?? scene);
+    gl.uniform1i(u.u_q02_lens_plate, 3);
+    const [left, bottom, right, top] = plan.alphaRect ?? [0, 0, 1, 1];
+    gl.uniform4f(u.u_q02_lens_alpha_rect, left, bottom, right, top);
+    gl.uniform1i(u.u_q02_lens_alpha_mode, alphaTexture ? 1 : 0);
+    gl.uniform1i(u.u_q02_lens_alpha_composite, plan.alphaComposite === false ? 0 : 1);
+    gl.uniform1i(u.u_q02_lens_plate_mode, this.lensPlateSource ? 1 : 0);
+    this.bindLensBoundary(gl, plan, scene);
 
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -1224,16 +1296,14 @@ export class WebGL2FilmRenderer {
     if (this.curveTexture) { gl.deleteTexture(this.curveTexture); this.curveTexture = null; }
     for (const texture of this.localMaskTextures) { if (texture) gl.deleteTexture(texture); }
     this.localMaskTextures = []; this.localMaskKeys = []; this.localPlanMasks = []; this.localGroupCount = 0;
-    if (this.lensSourceTarget) { this.lensSourceTarget.dispose(); this.lensSourceTarget = null; }
-    if (this.lensPsfTexture) { gl.deleteTexture(this.lensPsfTexture); this.lensPsfTexture = null; }
-    if (this.lensDepthTexture) { gl.deleteTexture(this.lensDepthTexture); this.lensDepthTexture = null; }
-    if (this.lensFallbackDepth) { gl.deleteTexture(this.lensFallbackDepth); this.lensFallbackDepth = null; }
-    if (this.lensProgram) { gl.deleteProgram(this.lensProgram); this.lensProgram = null; }
-    for (const target of this.lensPlateTargets) target?.dispose();
-    this.lensPlateTargets = [null, null];
-    if (this.lensAlphaTexture) { gl.deleteTexture(this.lensAlphaTexture); this.lensAlphaTexture = null; }
-    if (this.lensPlateProgram) { gl.deleteProgram(this.lensPlateProgram); this.lensPlateProgram = null; }
-    this.lensPlateUniforms = {}; this.lensPlateSource = null; this.lensUploadedAlpha = null;
+    this.releaseLensResources(gl);
+    gl.deleteTexture(this.lensFallbackDepth);
+    this.lensFallbackDepth = null;
+    gl.deleteProgram(this.lensProgram);
+    this.lensProgram = null;
+    gl.deleteProgram(this.lensPlateProgram);
+    this.lensPlateProgram = null;
+    this.lensPlateUniforms = {};
     this.lensUniforms = {}; this.lensUploadedPlan = null;
     this.lensDepthSource = null; this.lensDepthKey = ''; this.lensDepthPlan = null; this.lensPlateKey = '';
     this.flipFloatScratch = null; this.flipByteScratch = null;

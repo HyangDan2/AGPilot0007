@@ -22,12 +22,16 @@ test('Q02 lens blur chunk matches the CPU gather', async ({ page, browserName })
         rotationDeg: 0,
         quality: 'export',
         highlightBoost: 0,
-        depthMask: null,
+        depthMask: [{
+          id: 'chunk-guide', name: 'Guide', enabled: true, blend: 'add', opacity: 1, inverted: false,
+          kind: 'radial', center: { x: 0.5, y: 0.5 }, radiusX: 0.4, radiusY: 0.4, rotation: 0, feather: 0.5,
+        }],
       }),
       { width: W, height: H },
       { maxTextureSize: 4096 },
     );
     if (!plan) return { error: 'plan unexpectedly null' };
+    plan.depth = null;
 
     const bytes = new Uint8Array(W * H * 4);
     const src = new Float32Array(W * H * 4);

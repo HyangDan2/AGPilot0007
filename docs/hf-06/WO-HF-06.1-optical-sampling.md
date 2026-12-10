@@ -202,3 +202,7 @@ warm-up 2프레임 후 median·P95, `performance.now()` + `gl.finish()`. GPU 타
 3. 모바일에서 `EXT_color_buffer_float`가 없는 경우 RGBA8 target에는 `generateMipmap`이 항상 성공하지만,
    RGBA16F에서 mip 생성이 실패하면 코드가 level 0으로 폴백해 baseline과 동일하게 동작한다(검증: 폴백 경로
    유닛 테스트, 실기기 미확인).
+
+### HF-06.1.1 교정 이력
+
+위 내용은 HF-06.1 시점의 기록이다. 교정된 LOD 0의 조건은 `footprint_px <= 1`이며, 이 문서에서 사용한 스케일 0.5에서는 `cell_px <= 2`와 같다. 후속 구현은 실제 Scene 또는 Plate 텍셀을 기준으로 하며, 필름 처리 후 sRGB를 선형광으로 바꾼 뒤 광학 처리를 수행한다.

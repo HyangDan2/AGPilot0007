@@ -218,3 +218,9 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
   - `gpu-run.ts` — 실제 GLSL chunk를 WebGL2(SwiftShader)로 렌더해 GPU/CPU parity·프레임 타임 측정
     (`LD_LIBRARY_PATH=/workspace/work/hf061/chromelibs/usr/lib/x86_64-linux-gnu`)
   - 결과: `downloads/agpilot0007_hf061/`, 해설: `docs/hf-06/WO-HF-06.1-optical-sampling.md`
+
+## HF-06.1.1 렌즈 블러 검증
+
+- 렌즈 블러가 활성화되면 최종 필름 색상을 선형광 RGBA16F로 기록한다. Subject는 선형광 Plate에서 모으고 Matte로 선명한 장면을 합성한다. Depth는 CoC가 선명도를 결정하며 Matte와 Depth 경계 보호를 유지한다.
+- Scene mip에는 선형 RGB와 이미지 알파를, Plate mip에는 유효도로 가중한 선형 RGB와 유효도를 저장한다. 네이티브 생성 또는 면적 가중 Custom Pass를 사용한다. 둘 다 불가능한 경우 선형 Level 0으로 제한한다.
+- 제품 렌더러 검증은 `PW_PROJECT=chromium npx playwright test tests/e2e/hf0611-product.spec.ts`로 실행한다. 기존 Guided Upright 갤러리가 포함된 전체 단위 검사에는 `HF03_OUT=.private/hf-06-1-1/hf03 npm test`를 사용해 생성물을 격리한다.

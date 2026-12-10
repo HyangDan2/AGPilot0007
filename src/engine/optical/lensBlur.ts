@@ -115,7 +115,7 @@ export function psfCellPx(cocPx: number, taps: number): number {
 /**
  * Mip level for the CoC-aware source prefilter (fractional: GPUs sample two
  * levels trilinearly). 0 means "no prefilter" and is returned for every CoC
- * whose tap cell is smaller than one texel, so small-CoC frames keep the
+ * whose scaled footprint is at most one texel, so small-CoC frames keep the
  * baseline gather exactly.
  */
 export function psfPrefilterLevel(
@@ -128,18 +128,14 @@ export function psfPrefilterLevel(
   return Math.min(Math.max(0, maxLevel), Math.log2(cell));
 }
 
-/**
- * Prefilter level for one plan at a given (normalized) CoC. Defined on the
- * output short side so a half-res preview and a full-res export choose the same
- * level for the same recipe — the WO's "same optical model" requirement.
- */
+/** LOD in the actual source texel grid (scene, plate or tile crop). */
 export function planPrefilterLevel(
-  plan: Pick<LensBlurPlan, 'outputWidth' | 'outputHeight'>,
+  source: { width: number; height: number },
   cocShortSide: number,
   tapCount: number,
   maxLevel = PSF_PREFILTER_MAX_LEVEL,
 ): number {
-  const shortSide = Math.min(plan.outputWidth, plan.outputHeight);
+  const shortSide = Math.min(source.width, source.height);
   const usable = Math.max(0, Math.min(maxLevel, Math.floor(Math.log2(Math.max(1, shortSide)))));
   return psfPrefilterLevel(cocShortSide * shortSide, tapCount, usable);
 }
@@ -633,11 +629,8 @@ export function blurRgbaReference(
   const taps = tapsFromPsf(plan);
   const out = new Float32Array(src.length);
   const sample = [0, 0, 0, 0];
-  // WO-HF-06.1 — CoC-aware prefilter. Built once per call and only when the tap
-  // lattice is coarser than a texel, so small-CoC renders keep the baseline
-  // gather bit-for-bit. Footprint is defined in output-resolution pixels so a
-  // half-res preview and a full-res export agree on the level.
-  const shortSide = Math.min(plan.outputWidth, plan.outputHeight);
+  // The reference consumes linear-light RGB. Prefilter uses this array's grid.
+  const shortSide = Math.min(width, height);
   const maxLevel = Math.max(
     0,
     Math.min(PSF_PREFILTER_MAX_LEVEL, Math.floor(Math.log2(Math.max(1, shortSide)))),
@@ -667,7 +660,7 @@ export function blurRgbaReference(
       }
       const du = coc / scaleU;
       const dv = coc / scaleV;
-      const prefilterLevel = mips ? planPrefilterLevel(plan, coc, plan.tapCount, maxLevel) : 0;
+      const prefilterLevel = mips ? planPrefilterLevel({ width, height }, coc, plan.tapCount, maxLevel) : 0;
       const centerAlpha = alphaGuard > 0 && plan.alpha ? sampleAlpha(plan.alpha, u, v) : 0;
       let r = 0;
       let g = 0;
@@ -752,8 +745,11 @@ uniform vec4 u_q02_lens_guard;
 uniform float u_q02_lens_highlight_boost;
 uniform float u_q02_lens_alpha_guard;
 // WO-HF-06.1 — CoC-aware source prefilter: x = tap cell radius per unit CoC at
-// the output short side, y = highest mip level that exists, z = short side in px.
+// source texels, y = highest valid mip, z = source short side in texels.
 uniform vec3 u_q02_lens_prefilter;
+uniform vec3 u_q02_lens_plate_prefilter;
+uniform sampler2D u_q02_lens_boundary;
+uniform float u_q02_lens_boundary_scale;
 
 float q02_lens_depth(vec2 uv) {
   if (u_q02_lens_use_depth == 1) return texture(u_q02_lens_depth, uv).r;
@@ -764,23 +760,30 @@ float q02_lens_depth(vec2 uv) {
 }
 
 float q02_lens_alpha(vec2 uv) {
-  vec2 span = max(u_q02_lens_alpha_rect.zw - u_q02_lens_alpha_rect.xy, vec2(1e-6));
-  vec2 local = clamp((uv - u_q02_lens_alpha_rect.xy) / span, 0.0, 1.0);
-  return texture(u_q02_lens_alpha, local).r;
+  vec2 frame = mix(u_q02_lens_alpha_rect.xy, u_q02_lens_alpha_rect.zw, clamp(uv, 0.0, 1.0));
+  return texture(u_q02_lens_alpha, frame).r;
 }
 
-vec3 q02_lens_source(vec3 fallback, vec2 uv) {
-  if (u_q02_lens_alpha_mode == 1) {
-    vec4 plate = texture(u_q02_lens_plate, uv);
-    if (plate.a > 0.001) return plate.rgb;
-  }
-  return fallback;
+// The plate stores (linear RGB * validity, validity) at every level.
+vec3 q02_lens_source(vec3 fallback, vec2 uv, float lod) {
+  vec4 plate = textureLod(u_q02_lens_plate, uv, lod);
+  if (plate.a <= 0.001 && lod > 0.0) plate = textureLod(u_q02_lens_plate, uv, 0.0);
+  return plate.a > 0.001 ? plate.rgb / plate.a : fallback;
 }
 
-float q02_lens_lod(float coc) {
-  if (u_q02_lens_prefilter.y <= 0.0) return 0.0;
-  float cell = coc * u_q02_lens_prefilter.z * u_q02_lens_prefilter.x;
-  return clamp(log2(max(cell, 1e-4)), 0.0, u_q02_lens_prefilter.y);
+float q02_lens_lod(float coc, vec3 prefilter) {
+  if (prefilter.y <= 0.0) return 0.0;
+  float footprint = coc * prefilter.z * prefilter.x;
+  return clamp(log2(max(footprint, 1e-4)), 0.0, prefilter.y);
+}
+
+float q02_lens_scene_lod(vec2 uv, float lod) {
+  if (lod <= 0.0 || u_q02_lens_boundary_scale <= 0.0) return lod;
+  float distance = textureLod(u_q02_lens_boundary, uv, 0.0).r * 255.0;
+  // Include bilinear support at both trilinear levels. Round the limit down
+  // so the wider level cannot pull in texels across the guide boundary.
+  float support = (distance - 1.5) * u_q02_lens_boundary_scale * 0.5;
+  return min(lod, floor(log2(max(support, 1.0))));
 }
 
 float q02_lens_coc(float depth) {
@@ -796,16 +799,19 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
   vec2 scale = vec2(max(1.0, u_q02_lens_aspect), max(1.0, 1.0 / u_q02_lens_aspect));
   vec2 step_uv = coc / scale;
   float band = max(u_q02_lens_guard.x, 1e-4);
-  float lod = q02_lens_lod(coc);
+  float centerAlpha = u_q02_lens_alpha_mode == 1 ? q02_lens_alpha(uv) : 0.0;
+  bool usePlate = u_q02_lens_alpha_mode == 1 && u_q02_lens_plate_mode == 1 &&
+    (u_q02_lens_alpha_composite == 1 || centerAlpha < 0.25);
+  float lod = q02_lens_lod(coc, usePlate ? u_q02_lens_plate_prefilter : u_q02_lens_prefilter);
   vec3 sum = vec3(0.0);
   float total = 0.0;
   for (int i = 0; i < 64; i++) {
     if (i >= u_q02_lens_taps) break;
     vec4 tap = texelFetch(u_q02_lens_psf, ivec2(i, 0), 0);
     vec2 suv = uv + tap.xy * step_uv;
-    vec3 sampled = (u_q02_lens_alpha_mode == 1 && u_q02_lens_plate_mode == 1)
-      ? q02_lens_source(color, suv)
-      : textureLod(u_q02_lens_scene, suv, lod).rgb;
+    vec3 sampled = usePlate
+      ? q02_lens_source(color, suv, lod)
+      : textureLod(u_q02_lens_scene, suv, q02_lens_scene_lod(suv, lod)).rgb;
     float weight = tap.z;
     if (u_q02_lens_guard.y > 0.0 && u_q02_lens_use_depth == 1) {
       float tapDepth = texture(u_q02_lens_depth, suv).r;
@@ -816,7 +822,6 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     // smear subject colour outward (halo, ghosting) or background colour
     // inward.
     if (u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_guard > 0.0) {
-      float centerAlpha = q02_lens_alpha(uv);
       float tapAlpha = q02_lens_alpha(suv);
       weight *= 1.0 - u_q02_lens_alpha_guard * smoothstep(0.2, 0.8, abs(tapAlpha - centerAlpha));
     }
@@ -832,14 +837,14 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
 }
 
 vec3 q02_lens_composite(vec3 scene, vec2 uv) {
-  vec3 blurred = q02_lens_blur(scene, uv);
   // Subject mode composites the sharp scene back under the matte; depth mode
   // leaves the CoC curve in charge of sharpness (WO-HF-02 · WO-03).
   if (u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_composite == 1) {
     float a = clamp(q02_lens_alpha(uv), 0.0, 1.0);
-    return mix(blurred, scene, a);
+    if (a >= 1.0) return scene;
+    return mix(q02_lens_blur(scene, uv), scene, a);
   }
-  return blurred;
+  return q02_lens_blur(scene, uv);
 }
 `;
 
@@ -862,17 +867,21 @@ uniform float u_q02_plate_radius;
 uniform int u_q02_plate_seed;
 
 float q02_plate_alpha(vec2 uv) {
-  vec2 span = max(u_q02_plate_alpha_rect.zw - u_q02_plate_alpha_rect.xy, vec2(1e-6));
-  vec2 local = clamp((uv - u_q02_plate_alpha_rect.xy) / span, 0.0, 1.0);
-  return texture(u_q02_plate_alpha, local).r;
+  vec2 frame = mix(u_q02_plate_alpha_rect.xy, u_q02_plate_alpha_rect.zw, clamp(uv, 0.0, 1.0));
+  return texture(u_q02_plate_alpha, frame).r;
 }
 
 vec4 q02_plate_sample(vec2 uv) {
   // Only clearly background pixels vote: a boundary pixel is a fg/bg blend and
   // would otherwise reintroduce the very colour the plate exists to exclude.
+  // Sample matte and RGB at the same scene texel center. Linear filtering
+  // before the matte test could import a foreground neighbor into the seed.
+  ivec2 size = textureSize(u_q02_plate_scene, 0);
+  ivec2 texel = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
+  uv = (vec2(texel) + 0.5) / vec2(size);
   float background = clamp((0.25 - clamp(q02_plate_alpha(uv), 0.0, 1.0)) / 0.25, 0.0, 1.0);
   if (background <= 0.004) return vec4(0.0);
-  return vec4(texture(u_q02_plate_scene, uv).rgb, background);
+  return vec4(texelFetch(u_q02_plate_scene, texel, 0).rgb * background, background);
 }
 
 vec4 q02_plate_build(vec2 uv) {
@@ -885,11 +894,11 @@ vec4 q02_plate_build(vec2 uv) {
       float theta = float(i) * ${GOLDEN_ANGLE.toFixed(8)};
       vec2 offset = vec2(cos(theta), sin(theta)) * r * step_uv;
       vec4 offsetSample = q02_plate_sample(clamp(uv + offset, vec2(0.0), vec2(1.0)));
-      sum += offsetSample.rgb * offsetSample.a;
+      sum += offsetSample.rgb;
       total += offsetSample.a;
     }
     if (total <= 1e-6) return vec4(0.0);
-    return vec4(sum / total, total / 16.0);
+    return vec4(sum, total) / 16.0;
   }
   vec4 current = texture(u_q02_plate_prev, uv);
   if (current.a > 0.0) return current;
@@ -900,10 +909,10 @@ vec4 q02_plate_build(vec2 uv) {
     float theta = (float(i) / 8.0) * 6.28318530718;
     vec2 offset = vec2(cos(theta), sin(theta)) * step_uv;
     vec4 neighbour = texture(u_q02_plate_prev, clamp(uv + offset, vec2(0.0), vec2(1.0)));
-    sum += neighbour.rgb * neighbour.a;
+    sum += neighbour.rgb;
     total += neighbour.a;
   }
   if (total <= 1e-6) return vec4(0.0);
-  return vec4(sum / total, (total / 8.0) * 0.5);
+  return vec4(sum, total) / 16.0;
 }
 `;

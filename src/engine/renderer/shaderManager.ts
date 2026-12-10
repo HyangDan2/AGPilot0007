@@ -12,6 +12,19 @@ void main() {
 }
 `;
 
+export const SRGB_TRANSFER_FRAGMENT = /* glsl */ `
+// sRGB <-> Linear Conversions (IEC 61966-2-1)
+vec3 srgbToLinear(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+}
+
+vec3 linearToSrgb(vec3 c) {
+    c = max(vec3(0.0), c);
+    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+`;
+
 export const FRAGMENT_SHADER_SOURCE = `#version 300 es
 precision highp float;
 precision highp sampler3D;
@@ -55,17 +68,9 @@ uniform vec4 u_stamp_rect;
 uniform vec3 u_optics;
 uniform int u_optical_samples;
 uniform float u_seed;
+uniform bool u_lens_linear_output;
 
-// sRGB <-> Linear Conversions (IEC 61966-2-1)
-vec3 srgbToLinear(vec3 c) {
-    c = clamp(c, 0.0, 1.0);
-    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
-}
-
-vec3 linearToSrgb(vec3 c) {
-    c = max(vec3(0.0), c);
-    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
-}
+${SRGB_TRANSFER_FRAGMENT}
 
 // Pseudo-random noise for film grain
 float hash(vec2 p, float s) {
@@ -147,6 +152,11 @@ vec3 grade(vec3 srgb) {
     return color;
 }
 
+vec4 opticalOutput(vec4 color) {
+    if (u_lens_linear_output) color.rgb = srgbToLinear(color.rgb);
+    return color;
+}
+
 void main() {
     vec2 framePx = v_uv * u_resolution;
     vec2 frameUv = v_uv;
@@ -170,7 +180,7 @@ void main() {
 
     vec4 rawColor = texture(u_image, v_uv);
     if (showOriginal) {
-        fragColor = rawColor;
+        fragColor = opticalOutput(rawColor);
         return;
     }
 
@@ -240,6 +250,6 @@ void main() {
             alpha = stamp.a + alpha * (1.0 - stamp.a);
         }
     }
-    fragColor = vec4(clamp(color, 0.0, 1.0), alpha);
+    fragColor = opticalOutput(vec4(clamp(color, 0.0, 1.0), alpha));
 }
 `;

@@ -58,7 +58,7 @@ export interface LensDepthUploadState {
  * The mode and the actual data source are part of the key now.
  */
 export function lensDepthUploadKey(plan: LensBlurPlan): string {
-  return `${plan.width}x${plan.height}|${plan.depthMode ?? 'subject'}|${plan.alpha ? 'alpha' : 'field'}`;
+  return `${plan.width}x${plan.height}|${plan.depthMode ?? 'subject'}|${plan.alpha ? 'alpha' : 'field'}|${plan.alphaRect?.join(',') ?? ''}`;
 }
 
 /**

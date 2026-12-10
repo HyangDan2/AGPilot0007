@@ -15,6 +15,8 @@ import {
   focusFalloff,
   lensBlurMaxCoc,
   psfTextureData,
+  psfPrefilterLevel,
+  PSF_PREFILTER_MAX_LEVEL,
   rasterizeDepthMaskRegion,
   rasterizeSubjectDepthRegion,
   subjectBlurMapping,
@@ -23,15 +25,15 @@ import {
   type PsfTap,
   type SubjectBlurMapping,
 } from './lensBlur';
-import { alphaDepthField, normalizeAlphaMatte, type AlphaMatte } from './alphaMatte';
+import { alphaDepthField, normalizeAlphaMatte, plateRadiusPx, PLATE_REFINE_PASSES, type AlphaMatte } from './alphaMatte';
 import type { DepthField } from './depthInference';
 import { hybridMaxCoc, hybridTileCoc, selectFocusPlane, type FocusSelection } from './hybridOptics';
 
 /** Preferred lens tile core edge; halo grows the rendered crop around it. */
 export const LENS_TILE_CORE_EDGE = 4096;
 export const MIN_LENS_TILE_EDGE = 256;
-/** Conservative per-pixel GPU footprint: RGBA8 tile + RGBA16F lens target + R32F depth. */
-export const GPU_BYTES_PER_TILE_PIXEL = 16;
+/** Source, float scene pyramid, plate, depth, boundary and custom mip scratch. */
+export const GPU_BYTES_PER_TILE_PIXEL = 28;
 
 export interface LensTileRegion {
   x: number;
@@ -137,6 +139,14 @@ export function planLensTiles(
   };
 }
 
+function lensTileHalo(radius: number, maxTapRadius: number, taps: number, plate: boolean): number {
+  const sourceScale = plate ? 0.5 : 1;
+  const lod = Math.ceil(psfPrefilterLevel(radius * sourceScale, taps, PSF_PREFILTER_MAX_LEVEL));
+  const filterSupport = 2 * 2 ** lod / sourceScale;
+  const plateSupport = plate ? plateRadiusPx(radius) * (1 + PLATE_REFINE_PASSES * (PLATE_REFINE_PASSES + 1) / 2) : 0;
+  return Math.ceil(radius * maxTapRadius + filterSupport + plateSupport);
+}
+
 /**
  * Builds the frame-global tap/CoC template. Mirrors `planLensBlur` policy at
  * export quality but never rasterizes the frame; null when the blur is inert.
@@ -189,7 +199,7 @@ export function createLensTileTemplate(
       maxCocPx,
       taps,
       psf: psfTextureData(taps),
-      halo: Math.ceil(maxCocPx * maxTapRadius) + 2,
+      halo: lensTileHalo(maxCocPx, maxTapRadius, taps.length, false),
       paintedDepth: false,
       subjectMask: null,
       alpha: matte,
@@ -242,7 +252,7 @@ export function createLensTileTemplate(
     maxCocPx,
     taps,
     psf: psfTextureData(taps),
-    halo: Math.ceil(maxCocPx * maxTapRadius) + 2,
+    halo: lensTileHalo(maxCocPx, maxTapRadius, taps.length, !!matte),
     paintedDepth,
     subjectMask,
     alpha: matte,
@@ -272,7 +282,9 @@ export function planLensTileStage(
         region: crop,
       }).encoded
     : template.alpha
-      ? alphaDepthField(template.alpha, width, height)
+      ? alphaDepthField(template.alpha, width, height, out, {
+          x: crop.x, y: crop.y, frameWidth: frameSize.width, frameHeight: frameSize.height,
+        })
       : template.subjectMask
         ? rasterizeSubjectDepthRegion(template.subjectMask, frameSize.width, frameSize.height, crop, out)
         : rasterizeDepthMaskRegion(template.state.depthMask, frameSize.width, frameSize.height, crop, out);
@@ -306,6 +318,8 @@ export function planLensTileStage(
     highlightBoost: template.state.highlightBoost,
     alpha: template.alpha,
     alphaMode: !!template.alpha,
+    alphaComposite: !template.hybrid,
+    plateMode: !template.hybrid,
     alphaRect,
     depthMode: template.hybrid ? 'depth' : 'subject',
     alphaGuard: template.hybrid?.alphaGuard ?? 0,

@@ -103,13 +103,15 @@ test.describe('CP4-06 lens blur render wiring', () => {
 
       const comparePlan = async (plan: any) => {
         const off = await render(plan.width, plan.height);
+        const decode = (value: number) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        const encode = (value: number) => value <= 0.0031308 ? value * 12.92 : 1.055 * value ** (1 / 2.4) - 0.055;
         const src = new Float32Array(plan.width * plan.height * 4);
         for (let y = 0; y < plan.height; y++) {
           for (let x = 0; x < plan.width; x++) {
             const at = (y * plan.width + x) * 4;
-            src[at] = off[at] / 255;
-            src[at + 1] = off[at + 1] / 255;
-            src[at + 2] = off[at + 2] / 255;
+            src[at] = decode(off[at] / 255);
+            src[at + 1] = decode(off[at + 1] / 255);
+            src[at + 2] = decode(off[at + 2] / 255);
             src[at + 3] = off[at + 3] / 255;
           }
         }
@@ -136,7 +138,7 @@ test.describe('CP4-06 lens blur render wiring', () => {
             let gpuPixel = 0;
             let cpuPixel = 0;
             for (let c = 0; c < 3; c++) {
-              const diff = Math.abs(on[at + c] / 255 - cpu[at + c]);
+              const diff = Math.abs(on[at + c] / 255 - encode(cpu[at + c]));
               parityMax = Math.max(parityMax, diff);
               paritySum += diff;
               parityCount += 1;
@@ -144,7 +146,7 @@ test.describe('CP4-06 lens blur render wiring', () => {
               changedMax = Math.max(changedMax, changed);
               changedSum += changed;
               gpuPixel += changed / 3;
-              cpuPixel += Math.abs(cpu[at + c] * 255 - off[at + c]) / 3;
+              cpuPixel += Math.abs(encode(cpu[at + c]) * 255 - off[at + c]) / 3;
             }
             gpuChange += gpuPixel;
             cpuChange += cpuPixel;
@@ -175,11 +177,11 @@ test.describe('CP4-06 lens blur render wiring', () => {
       const runQuality = async (quality: 'preview' | 'export', withDepth: boolean) => {
         const state = normalizeLensBlur({
           enabled: true, focusPlane: 0.4, focusRange: 0.12, aperture: 1.4, bladeCount: 6,
-          rotationDeg: 0, quality, highlightBoost: 0.4, depthMask: withDepth ? depthMask : null,
+          rotationDeg: 0, quality, highlightBoost: 0.4, depthMask,
         });
         const plan = planLensBlur(state, { width: W, height: H }, { maxTextureSize: 4096 });
         if (!plan) throw new Error('lens plan unexpectedly null');
-        return { quality, withDepth, ...(await comparePlan(plan)) };
+        return { quality, withDepth, ...(await comparePlan(withDepth ? plan : { ...plan, depth: null })) };
       };
 
       // focusPlane 1 with a near-top island: the reference keeps the top sharp,

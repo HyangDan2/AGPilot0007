@@ -99,7 +99,7 @@ describe('psfPrefilterLevel', () => {
   });
 
   it('keeps a sub-texel cell on level 0 (no prefilter for small CoC)', () => {
-    // 4 px CoC with a 64-tap PSF: cell = 0.44 px → far below a texel.
+    // 4 px CoC with a 64-tap PSF: footprint = 0.44 texels at scale 0.5.
     expect(psfPrefilterLevel(4, 64)).toBe(0);
     expect(psfPrefilterLevel(1, 16)).toBe(0);
   });
@@ -198,17 +198,25 @@ describe('blurRgbaReference prefilter', () => {
 });
 
 describe('planPrefilterLevel', () => {
-  it('uses the output short side, so a half-res preview matches a full export', () => {
-    const full = uniformPlan(64, 0.25, 96);
-    const half = { ...uniformPlan(64, 0.25, 96), width: 48, height: 48, halfRes: true };
-    expect(planPrefilterLevel(full, 0.25, full.tapCount)).toBe(
-      planPrefilterLevel(half, 0.25, half.tapCount),
-    );
-    expect(planPrefilterLevel(full, 0.25, full.tapCount)).toBeGreaterThan(0);
+  it('tracks texel density while preserving optical footprint before the LOD floor', () => {
+    const full = { width: 258, height: 194 };
+    const half = { width: 129, height: 97 };
+    const fullLevel = planPrefilterLevel(full, 0.25, 64);
+    const halfLevel = planPrefilterLevel(half, 0.25, 64);
+    expect(fullLevel - halfLevel).toBeCloseTo(1);
+    expect(2 ** fullLevel / full.height).toBeCloseTo(2 ** halfLevel / half.height, 6);
   });
 
-  it('returns 0 when the frame is too small to hold a mip chain', () => {
-    const tiny = { ...uniformPlan(64, 0.25, 96), outputWidth: 1, outputHeight: 1 };
-    expect(planPrefilterLevel(tiny, 0.5, 64)).toBe(0);
+  it('uses the crop-local CoC fraction to preserve the physical footprint', () => {
+    const frame = { width: 1023, height: 511 };
+    const crop = { width: 307, height: 255 };
+    const radius = 29;
+    expect(planPrefilterLevel(frame, radius / frame.height, 51)).toBeCloseTo(
+      planPrefilterLevel(crop, radius / crop.height, 51),
+    );
+  });
+
+  it('returns 0 when the source is too small to hold a mip chain', () => {
+    expect(planPrefilterLevel({ width: 1, height: 1 }, 0.5, 64)).toBe(0);
   });
 });
