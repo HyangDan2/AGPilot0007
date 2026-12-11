@@ -8,6 +8,15 @@ test.beforeEach(async ({ page }) => {
   await page.waitForFunction(() => !!window.opticalProduct);
 });
 
+test('ordinary photos expose Guided Upright and local masks without RAW controls', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /Portrait/ }).filter({ visible: true }).first().click();
+  await expect(page.getByTestId('image-workspace')).toBeVisible();
+  await expect(page.getByTestId('phase-tools').filter({ visible: true }).getByTestId('guided-upright-panel')).toBeVisible();
+  await expect(page.getByTestId('phase-tools').filter({ visible: true }).getByTestId('mask-layer-panel')).toBeVisible();
+  await expect(page.getByTestId('develop-section')).toHaveCount(0);
+});
+
 test('depth discontinuities reject differently colored taps even when the CoC saturates', async ({ page }) => {
   const result = await page.evaluate(async () => {
     const { planLensStage } = await import('../../src/engine/optical/lensPlan');

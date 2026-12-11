@@ -38,13 +38,13 @@ export function PhaseTools() {
     ? { temperatureK: rawDevelop.report.asShotTemperatureK, tint: 0 }
     : null;
 
-  if (!image || !rawDevelop || !develop || !isFeatureVisible('rawDevelop')) {
+  if (!image) {
     return null;
   }
 
   return (
     <div data-testid="phase-tools" className="space-y-6">
-      {image && isFeatureVisible('guidedUpright') && (
+      {isFeatureVisible('guidedUpright') && (
         <section className="space-y-2" data-testid="geometry-section">
           <div className={sectionHeader}>
             <Crop className="w-3.5 h-3.5" />
@@ -53,7 +53,7 @@ export function PhaseTools() {
           <GuidedUprightPanel />
         </section>
       )}
-      {image && isFeatureVisible('localMasksV2') && (
+      {isFeatureVisible('localMasksV2') && (
         <section className="space-y-2" data-testid="mask-layer-section">
           <div className={sectionHeader}>
             <Layers className="w-3.5 h-3.5" />
@@ -62,13 +62,15 @@ export function PhaseTools() {
           <MaskLayerPanel />
         </section>
       )}
-      <section className="space-y-2" data-testid="develop-section">
-        <div className={sectionHeader}>
-          <Thermometer className="w-3.5 h-3.5" />
-          <span className="flex-1">RAW develop</span>
-        </div>
-        <DevelopPanel state={develop} asShot={asShot} onChange={setDevelop} />
-      </section>
+      {rawDevelop && develop && isFeatureVisible('rawDevelop') && (
+        <section className="space-y-2" data-testid="develop-section">
+          <div className={sectionHeader}>
+            <Thermometer className="w-3.5 h-3.5" />
+            <span className="flex-1">RAW develop</span>
+          </div>
+          <DevelopPanel state={develop} asShot={asShot} onChange={setDevelop} />
+        </section>
+      )}
     </div>
   );
 }
