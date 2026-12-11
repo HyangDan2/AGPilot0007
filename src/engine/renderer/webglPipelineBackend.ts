@@ -186,7 +186,15 @@ export function createWebGLPipelineBackend(renderer: WebGL2FilmRenderer, options
       // recipes (v9) that still carry it.
       const localStage = resolveMaskLayerPlan(frame) ?? resolveLocalPlan(frame, corrected);
       if (localStage) request.localStage = localStage;
+      const exporting = frame.target === 'export';
+      if (exporting && !renderer.isReady()) {
+        throw new Error('The GPU is unavailable. Reopen the photo or retry after GPU recovery.');
+      }
+      const failures = renderer.lensFailures;
       renderer.render(request);
+      if (exporting && (!renderer.isReady() || renderer.lensFailures !== failures)) {
+        throw new Error('The GPU could not complete the edited export. Your photo and edits are unchanged.');
+      }
     },
   };
 }

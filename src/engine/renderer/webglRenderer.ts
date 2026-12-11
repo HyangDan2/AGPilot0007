@@ -59,7 +59,7 @@ void main() {
 
 const LENS_UNIFORM_NAMES = [
   'u_q02_lens_scene', 'u_q02_lens_psf', 'u_q02_lens_depth', 'u_q02_lens_taps',
-  'u_q02_lens_use_depth', 'u_q02_lens_aspect', 'u_q02_lens_focus_plane',
+  'u_q02_lens_use_depth', 'u_q02_lens_guard_relative_depth', 'u_q02_lens_aspect', 'u_q02_lens_focus_plane',
   'u_q02_lens_focus_range', 'u_q02_lens_falloff', 'u_q02_lens_max_coc',
   'u_q02_lens_guard', 'u_q02_lens_highlight_boost', 'u_q02_lens_alpha_guard',
   'u_q02_lens_plate', 'u_q02_lens_alpha', 'u_q02_lens_alpha_rect', 'u_q02_lens_alpha_mode',
@@ -183,6 +183,7 @@ export class WebGL2FilmRenderer {
   private destroyed = false;
 
   private onContextRestoredCallback?: () => void;
+  private readonly contextListeners = new AbortController();
 
   // Uniform locations cache
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
@@ -195,7 +196,7 @@ export class WebGL2FilmRenderer {
   }
 
   public isReady(): boolean {
-    return !this.destroyed && this.isInitialized && !this.isContextLost && this.gl !== null && this.program !== null;
+    return !this.destroyed && this.isInitialized && !this.isContextLost && this.gl !== null && !this.gl.isContextLost() && this.program !== null;
   }
 
   public getMaxTextureSize(): number {
@@ -237,7 +238,7 @@ export class WebGL2FilmRenderer {
       console.warn('WebGL2 context lost.');
       this.isContextLost = true;
       this.isInitialized = false;
-    });
+    }, { signal: this.contextListeners.signal });
 
     this.canvas.addEventListener('webglcontextrestored', () => {
       if (this.destroyed) return;
@@ -264,7 +265,7 @@ export class WebGL2FilmRenderer {
       this.lensPlateProgram = null; this.lensPlateUniforms = {}; this.lensPlateSource = null;
       this.initContext();
       this.onContextRestoredCallback?.();
-    });
+    }, { signal: this.contextListeners.signal });
   }
 
   private initPipeline() {
@@ -1054,24 +1055,27 @@ export class WebGL2FilmRenderer {
         // scene target's v=1 at image top. UNPACK_FLIP_Y_WEBGL is ignored for
         // ArrayBufferView uploads (and other paths need it false), so flip the
         // rows into a reused scratch array before upload.
-        const { width, height } = plan;
-        const flipped = this.scratchFloat(width * height);
+        const { width, height, relativeDepth } = plan;
+        const guardDepth = relativeDepth ?? plan.depth;
+        const flipped = this.scratchFloat(width * height * (relativeDepth ? 2 : 1));
         for (let row = 0; row < height; row++) {
-          flipped.set(plan.depth.subarray(row * width, (row + 1) * width), (height - 1 - row) * width);
-        }
-        // Constant CoC/depth still binds its texture for the center sample.
-        // Its per-tap depth guard is identically one.
-        const first = flipped[0];
-        this.lensDepthUniform = plan.guardStrength > 0 && Number.isFinite(first);
-        if (this.lensDepthUniform) {
-          for (const value of flipped) {
-            if (value !== first) {
-              this.lensDepthUniform = false;
-              break;
+          const source = row * width;
+          const destination = (height - 1 - row) * width;
+          if (relativeDepth) {
+            for (let x = 0; x < width; x++) {
+              flipped[2 * (destination + x)] = plan.depth[source + x];
+              flipped[2 * (destination + x) + 1] = relativeDepth[source + x];
             }
+          } else {
+            flipped.set(plan.depth.subarray(source, source + width), destination);
           }
         }
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, width, height, 0, gl.RED, gl.FLOAT, flipped);
+        // The cancellation guard is always one on a finite constant field.
+        const first = guardDepth[0];
+        this.lensDepthUniform = plan.guardStrength > 0 && Number.isFinite(first) &&
+          guardDepth.every(value => value === first);
+        gl.texImage2D(gl.TEXTURE_2D, 0, relativeDepth ? gl.RG32F : gl.R32F,
+          width, height, 0, relativeDepth ? gl.RG : gl.RED, gl.FLOAT, flipped);
         this.lensDepthSource = depthSource;
         this.lensDepthKey = depthKey;
         this.lensDepthPlan = plan;
@@ -1124,6 +1128,7 @@ export class WebGL2FilmRenderer {
     gl.uniform1i(u.u_q02_lens_alpha_composite, plan.alphaComposite === false ? 0 : 1);
     gl.uniform1i(u.u_q02_lens_plate_mode, this.lensPlateSource ? 1 : 0);
     const coversMatte = this.bindLensBoundary(gl, plan, scene);
+    gl.uniform1i(u.u_q02_lens_guard_relative_depth, plan.relativeDepth ? 1 : 0);
     gl.uniform4f(u.u_q02_lens_guard, plan.guardBand,
       plan.depth && !this.lensDepthUniform ? plan.guardStrength : 0, 0, fullMatte && coversMatte ? 1 : 0);
 
@@ -1305,6 +1310,8 @@ export class WebGL2FilmRenderer {
   public destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.contextListeners.abort();
+    this.onContextRestoredCallback = undefined;
     const gl = this.gl;
     if (!gl) return;
     if(this.detailTarget){this.detailTarget.dispose();this.detailTarget=null;}

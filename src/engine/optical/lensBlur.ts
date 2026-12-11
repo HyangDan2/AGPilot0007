@@ -625,6 +625,7 @@ export function blurRgbaReference(
   const scaleV = Math.max(1, 1 / aspect);
   const guardBand = Math.max(plan.guardBand, 1e-4);
   const boost = plan.highlightBoost;
+  const guardDepth = plan.relativeDepth ?? plan.depth;
   const alphaGuard = plan.alphaMode && plan.alpha ? clamp(finite(plan.alphaGuard, 0), 0, 1) : 0;
   const taps = tapsFromPsf(plan);
   const out = new Float32Array(src.length);
@@ -672,9 +673,10 @@ export function blurRgbaReference(
         if (mips && prefilterLevel > 0) sampleMip(mips, prefilterLevel, su, sv, sample);
         else sampleBilinear(src, width, height, su, sv, sample);
         let weight = tap.weight;
-        if (useGuard && plan.depth) {
-          const tapDepth = depthAt(plan.depth, width, height, su, sv);
-          weight *= 1 - plan.guardStrength * smoothstep(guardBand * 0.5, guardBand, Math.abs(tapDepth - centerDepth));
+        if (useGuard && guardDepth) {
+          const tapDepth = depthAt(guardDepth, width, height, su, sv);
+          const centerGuardDepth = guardDepth[y * width + x];
+          weight *= 1 - plan.guardStrength * smoothstep(guardBand * 0.5, guardBand, Math.abs(tapDepth - centerGuardDepth));
         }
         // WO-HF-02 · WO-03 alpha tap guard — mirrors the shader branch exactly,
         // so the CPU reference and the WebGL gather stay the same curve.
@@ -736,6 +738,7 @@ uniform int u_q02_lens_alpha_composite;
 uniform int u_q02_lens_plate_mode;
 uniform int u_q02_lens_taps;
 uniform int u_q02_lens_use_depth;
+uniform bool u_q02_lens_guard_relative_depth;
 uniform float u_q02_lens_aspect;
 uniform float u_q02_lens_focus_plane;
 uniform float u_q02_lens_focus_range;
@@ -751,12 +754,12 @@ uniform vec3 u_q02_lens_plate_prefilter;
 uniform sampler2D u_q02_lens_boundary;
 uniform float u_q02_lens_boundary_scale;
 
-float q02_lens_depth(vec2 uv) {
-  if (u_q02_lens_use_depth == 1) return texture(u_q02_lens_depth, uv).r;
+vec2 q02_lens_depth(vec2 uv) {
+  if (u_q02_lens_use_depth == 1) return texture(u_q02_lens_depth, uv).rg;
   vec2 scale = vec2(max(1.0, u_q02_lens_aspect), max(1.0, 1.0 / u_q02_lens_aspect));
   vec2 p = (uv - 0.5) * scale;
   float maxRadius = 0.5 * length(scale);
-  return clamp(length(p) / maxRadius, 0.0, 1.0);
+  return vec2(clamp(length(p) / maxRadius, 0.0, 1.0));
 }
 
 float q02_lens_alpha(vec2 uv) {
@@ -793,8 +796,9 @@ float q02_lens_coc(float depth) {
 
 vec3 q02_lens_blur(vec3 color, vec2 uv) {
   if (u_q02_lens_taps < 2) return color;
-  float centerDepth = q02_lens_depth(uv);
-  float coc = q02_lens_coc(centerDepth);
+  vec2 centerDepth = q02_lens_depth(uv);
+  float coc = q02_lens_coc(centerDepth.r);
+  float centerGuardDepth = u_q02_lens_guard_relative_depth ? centerDepth.g : centerDepth.r;
   if (coc < 1e-5) return color;
   vec2 scale = vec2(max(1.0, u_q02_lens_aspect), max(1.0, 1.0 / u_q02_lens_aspect));
   vec2 step_uv = coc / scale;
@@ -828,8 +832,9 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
       : textureLod(u_q02_lens_scene, suv, checkBoundary ? q02_lens_scene_lod(suv, lod) : lod).rgb;
     float weight = tap.z;
     if (u_q02_lens_guard.y > 0.0 && u_q02_lens_use_depth == 1) {
-      float tapDepth = texture(u_q02_lens_depth, suv).r;
-      weight *= 1.0 - u_q02_lens_guard.y * smoothstep(band * 0.5, band, abs(tapDepth - centerDepth));
+      vec2 tapDepth = texture(u_q02_lens_depth, suv).rg;
+      float tapGuardDepth = u_q02_lens_guard_relative_depth ? tapDepth.g : tapDepth.r;
+      weight *= 1.0 - u_q02_lens_guard.y * smoothstep(band * 0.5, band, abs(tapGuardDepth - centerGuardDepth));
     }
     // WO-HF-02 · WO-03: alpha tap rejection. A tap that lands on the other
     // side of the subject boundary contributes nothing, so the gather cannot

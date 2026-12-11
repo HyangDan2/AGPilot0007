@@ -108,7 +108,7 @@ export function evaluateMatteModels(env: MatteEnvironment): MatteModelOption[] {
       megabytes: Math.round(liteSpec.weights.bytes / (1024 * 1024)),
       inputSize: liteSpec.inputSize,
       enabled: true,
-      recommended: false,
+      recommended: env.mobile,
     },
     {
       id: balancedSpec.id,
@@ -119,7 +119,7 @@ export function evaluateMatteModels(env: MatteEnvironment): MatteModelOption[] {
       megabytes: Math.round(balancedSpec.weights.bytes / (1024 * 1024)),
       inputSize: balancedSpec.inputSize,
       enabled: true,
-      recommended: !canRunQuality,
+      recommended: !env.mobile && !canRunQuality,
     },
     {
       id: qualitySpec.id,

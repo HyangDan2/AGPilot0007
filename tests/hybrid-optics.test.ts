@@ -106,14 +106,9 @@ describe('hybrid optical engine — focus selection', () => {
     const params = cocParamsFor(focus, { maxCoc: 1 });
     expect(cocCurve(at(world, CHAIR.x, CHAIR.y), params)).toBe(0);
     expect(cocCurve(at(world, PERSON.x, PERSON.y), params)).toBe(0);
-    // The hand-held object sits a little in front of the face: outside the
-    // auto band, but the matte protects it (it is subject, not background).
-    const alphaAt = new Float32Array(WIDTH * HEIGHT);
-    for (let index = 0; index < alphaAt.length; index++) alphaAt[index] = world.alpha.data[index] / 255;
-    // A refined matte has a feathered silhouette: model one column of it.
-    for (let y = 14; y < 40; y++) alphaAt[y * WIDTH + 19] = 0.5;
-    const coc = buildCocField(world.depth.data, WIDTH, HEIGHT, params, alphaAt);
-    expect(coc[HAND.y * WIDTH + HAND.x]).toBeLessThan(0.15);
+    // The hand can defocus when its depth moves outside the focal band.
+    const coc = buildCocField(world.depth.data, params);
+    expect(coc[HAND.y * WIDTH + HAND.x]).toBeCloseTo(cocCurve(at(world, HAND.x, HAND.y), params), 6);
     // A leaf that far in front of the plane, and not in the matte, does blur.
     expect(cocCurve(0.03, params)).toBeGreaterThan(0.8);
   });
@@ -157,38 +152,60 @@ describe('hybrid optical engine — focus selection', () => {
 });
 
 describe('hybrid optical engine — CoC map', () => {
-  it('protects subject pixels even where the depth model disagrees', () => {
+  it('gives the same defocused CoC to opaque, partial and unmasked pixels at equal depth', () => {
     const world = scene();
-    // Give every subject pixel the far-background depth: the worst case for a
-    // silhouette halo if the matte did not protect the subject.
-    for (let y = 0; y < HEIGHT; y++) {
-      for (let x = 0; x < WIDTH; x++) {
-        if (personBounds(x, y)) world.depth.data[y * WIDTH + x] = 0.9;
-      }
+    const depth = { ...world.depth, data: new Float32Array(WIDTH * HEIGHT).fill(0.8) };
+    const settings = lensState({ depthFocus: 0.5, depthFocusRange: 0.3 });
+    const matte = { ...world.alpha, data: world.alpha.data.slice() };
+    matte.data[0] = 128;
+    const plan = planHybridLensBlur(settings, { width: WIDTH, height: HEIGHT }, CAPABILITY, depth, matte)!;
+    const noMatte = planHybridLensBlur(settings, { width: WIDTH, height: HEIGHT }, CAPABILITY, depth)!;
+    const preview = planHybridLensBlur({ ...settings, quality: 'preview' },
+      { width: WIDTH, height: HEIGHT }, CAPABILITY, depth, matte)!;
+    expect(plan.coc).toEqual(noMatte.coc);
+    expect(plan.coc.every(value => value === plan.coc[0] && value > 0)).toBe(true);
+    expect(preview.coc[0]).toBeCloseTo(plan.coc[0], 6);
+  });
+
+  it('uses legacy Depth brush coverage ahead of CoC and matches the corresponding Export tile', () => {
+    const frame = { width: WIDTH, height: HEIGHT };
+    const world = scene();
+    const depth = { ...world.depth, data: new Float32Array(WIDTH * HEIGHT).fill(0.5) };
+    const brush = (opacity: number) => ({
+      id: 'depth-paint', name: 'Depth paint', enabled: true, kind: 'linear' as const,
+      blend: 'add' as const, inverted: false, opacity, feather: 0, start: { x: 0.25, y: 0.5 },
+      end: { x: 0.75, y: 0.5 },
+    });
+    const settings = (opacity: number) => lensState({
+      depthFocus: 0.5, depthFocusRange: 0.3, depthMask: [brush(opacity)],
+    });
+    expect(planHybridLensBlur(settings(0), frame, CAPABILITY, depth, world.alpha)).toBeNull();
+    const partial = planHybridLensBlur(settings(0.34), frame, CAPABILITY, depth, world.alpha)!;
+    const full = planHybridLensBlur(settings(1), frame, CAPABILITY, depth, world.alpha)!;
+    expect(full.coc[0]).toBe(0);
+    expect(partial.maxCocActual).toBeLessThan(full.maxCocActual);
+    const crop = { x: 24, y: 8, width: 32, height: 24 };
+    const tile = planLensTileStage(createLensTileTemplate(settings(1), frame, CAPABILITY, world.alpha, depth)!, frame, crop);
+    for (let y = 0; y < crop.height; y++) {
+      const start = (crop.y + y) * WIDTH + crop.x;
+      expect(tile.depth!.slice(y * crop.width, (y + 1) * crop.width)).toEqual(full.encoded.slice(start, start + crop.width));
     }
-    // Focus is selected from the clean field; the CoC map then sees the depth
-    // model's error on the subject silhouette.
-    const focus = selectFocusPlane(scene().depth, world.alpha);
-    const params = cocParamsFor(focus, { maxCoc: 1 });
-    const alphaAt = new Float32Array(WIDTH * HEIGHT);
-    for (let index = 0; index < alphaAt.length; index++) alphaAt[index] = world.alpha.data[index] / 255;
-    // A refined matte has a feathered silhouette: model one column of it.
-    for (let y = 14; y < 40; y++) alphaAt[y * WIDTH + 19] = 0.5;
-    const coc = buildCocField(world.depth.data, WIDTH, HEIGHT, params, alphaAt);
-    // The silhouette keeps a zero CoC even though its depth reads as background.
-    // 10 % residual defocus at the silhouette: the matte's own feather is kept
-    // soft rather than cut, but the halo-causing 100 % is gone.
-    const boundaryCoc = coc[PERSON.y * WIDTH + 19];
-    expect(boundaryCoc).toBeLessThan(0.15);
-    const backgroundCoc = coc[BACKGROUND.y * WIDTH + BACKGROUND.x];
-    expect(backgroundCoc).toBeGreaterThan(0.6);
-    // Away from the silhouette the matte protects its own focal plane, not any
-    // pixel it covers: an interior pixel whose depth is far off still blurs.
-    const interiorCoc = coc[PERSON.y * WIDTH + PERSON.x];
-    expect(interiorCoc).toBeGreaterThan(0.5);
-    // Without the matte the boundary is blurred like the background.
-    const unguarded = buildCocField(world.depth.data, WIDTH, HEIGHT, params, null);
-    expect(unguarded[PERSON.y * WIDTH + 19]).toBeGreaterThan(0.5);
+    expect(depth.data.every(value => value === 0.5)).toBe(true);
+  });
+
+  it('is continuous through the focus edge and never increases CoC as the band widens', () => {
+    const { depth } = scene();
+    let last = 1;
+    for (let i = 4; i <= 100; i++) {
+      const focus = selectFocusPlane(depth, null, { manualDepth: 0.5, manualRange: i / 100 });
+      const p = cocParamsFor(focus, { maxCoc: 1 });
+      const amount = cocCurve(0.68, p);
+      expect(amount).toBeLessThanOrEqual(last + 1e-8);
+      last = amount;
+      const edge = focus.depth + focus.range / 2;
+      expect(cocCurve(edge, p)).toBe(0);
+      expect(cocCurve(edge + 0.00001, p)).toBeLessThan(1e-6);
+    }
   });
 
   it('packs the CoC curve into the plan channel losslessly', () => {
@@ -238,7 +255,7 @@ describe('hybrid optical engine — plan', () => {
     expect(plan.focusPlane).toBe(0.5);
     expect(plan.focusRange).toBe(0);
     expect(plan.falloff).toBe(0.5);
-    expect(plan.guardStrength).toBe(0);
+    expect(plan.guardStrength).toBe(1);
     // The uploaded channel is the encoded CoC map.
     expect(plan.depth).toBe(result!.encoded);
     expect(plan.depth!.length).toBe(WIDTH * HEIGHT);
@@ -421,8 +438,8 @@ describe('alpha-aware compositing seam', () => {
       plateRgba[index * 4 + 2] = plate.rgb[index * 3 + 2];
       plateRgba[index * 4 + 3] = plate.weight[index];
     }
-    const noGuard = blurRgbaReference(plateRgba, WIDTH, HEIGHT, { ...result.plan, alphaGuard: 0 });
-    const guarded = blurRgbaReference(plateRgba, WIDTH, HEIGHT, result.plan);
+    const noGuard = blurRgbaReference(plateRgba, WIDTH, HEIGHT, { ...result.plan, guardStrength: 0, alphaGuard: 0 });
+    const guarded = blurRgbaReference(plateRgba, WIDTH, HEIGHT, { ...result.plan, guardStrength: 0 });
     // A background pixel just outside the silhouette must not gain subject red.
     let maxDifference = 0;
     for (let x = 0; x < WIDTH; x++) {

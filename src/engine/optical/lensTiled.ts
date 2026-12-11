@@ -32,8 +32,8 @@ import { hybridMaxCoc, hybridTileCoc, selectFocusPlane, type FocusSelection } fr
 /** Preferred lens tile core edge; halo grows the rendered crop around it. */
 export const LENS_TILE_CORE_EDGE = 4096;
 export const MIN_LENS_TILE_EDGE = 256;
-/** Source, float scene pyramid, plate, depth, boundary and custom mip scratch. */
-export const GPU_BYTES_PER_TILE_PIXEL = 28;
+/** Source, float scene pyramid, plate, RG32F depth, boundary and mip scratch. */
+export const GPU_BYTES_PER_TILE_PIXEL = 32;
 
 export interface LensTileRegion {
   x: number;
@@ -70,6 +70,8 @@ export interface LensTileTemplate {
   taps: PsfTap[];
   psf: Float32Array;
   halo: number;
+  /** Full-frame mip lattice spacing in source pixels. */
+  mipAlignment: number;
   /** False when the single-pass plan would run the unguarded procedural field. */
   paintedDepth: boolean;
   /** Enabled subject stack when the frame uses the subject-focus model. */
@@ -106,11 +108,15 @@ export function planLensTiles(
   frameHeight: number,
   coreEdge: number,
   halo: number,
+  mipAlignment = 1,
 ): LensTileGrid {
   assertDimension(frameWidth, 'lens tile frame');
   assertDimension(frameHeight, 'lens tile frame');
+  assertDimension(mipAlignment, 'lens tile mip alignment');
   const edge = Math.max(MIN_LENS_TILE_EDGE, Math.floor(coreEdge));
   const pad = Math.max(0, Math.ceil(halo));
+  const down = (value: number) => Math.floor(value / mipAlignment) * mipAlignment;
+  const up = (value: number) => Math.ceil(value / mipAlignment) * mipAlignment;
   const xStarts: number[] = [];
   for (let x = 0; x < frameWidth; x += edge) xStarts.push(x);
   const yStarts: number[] = [];
@@ -120,10 +126,10 @@ export function planLensTiles(
     for (const x of xStarts) {
       const width = Math.min(edge, frameWidth - x);
       const height = Math.min(edge, frameHeight - y);
-      const cropX = Math.max(0, x - pad);
-      const cropY = Math.max(0, y - pad);
-      const cropRight = Math.min(frameWidth, x + width + pad);
-      const cropBottom = Math.min(frameHeight, y + height + pad);
+      const cropX = Math.max(0, down(x - pad));
+      const cropY = Math.max(0, down(y - pad));
+      const cropRight = Math.min(frameWidth, up(x + width + pad));
+      const cropBottom = Math.min(frameHeight, up(y + height + pad));
       tiles.push({
         core: { x, y, width, height },
         crop: { x: cropX, y: cropY, width: cropRight - cropX, height: cropBottom - cropY },
@@ -139,12 +145,13 @@ export function planLensTiles(
   };
 }
 
-function lensTileHalo(radius: number, maxTapRadius: number, taps: number, plate: boolean): number {
+function lensTileSupport(radius: number, maxTapRadius: number, taps: number, plate: boolean) {
   const sourceScale = plate ? 0.5 : 1;
   const lod = Math.ceil(psfPrefilterLevel(radius * sourceScale, taps, PSF_PREFILTER_MAX_LEVEL));
-  const filterSupport = 2 * 2 ** lod / sourceScale;
+  const mipAlignment = 2 ** lod / sourceScale;
+  const filterSupport = 2 * mipAlignment;
   const plateSupport = plate ? plateRadiusPx(radius) * (1 + PLATE_REFINE_PASSES * (PLATE_REFINE_PASSES + 1) / 2) : 0;
-  return Math.ceil(radius * maxTapRadius + filterSupport + plateSupport);
+  return { halo: Math.ceil(radius * maxTapRadius + filterSupport + plateSupport), mipAlignment };
 }
 
 /**
@@ -199,12 +206,12 @@ export function createLensTileTemplate(
       maxCocPx,
       taps,
       psf: psfTextureData(taps),
-      halo: lensTileHalo(maxCocPx, maxTapRadius, taps.length, false),
+      ...lensTileSupport(maxCocPx, maxTapRadius, taps.length, false),
       paintedDepth: false,
       subjectMask: null,
       alpha: matte,
       guardBand: 0.08,
-      guardStrength: 0,
+      guardStrength: normalized.haloSuppression ?? 1,
       hybrid: {
         depth,
         focus,
@@ -252,7 +259,7 @@ export function createLensTileTemplate(
     maxCocPx,
     taps,
     psf: psfTextureData(taps),
-    halo: lensTileHalo(maxCocPx, maxTapRadius, taps.length, !!matte),
+    ...lensTileSupport(maxCocPx, maxTapRadius, taps.length, !!matte),
     paintedDepth,
     subjectMask,
     alpha: matte,
@@ -275,19 +282,20 @@ export function planLensTileStage(
   const { width, height } = crop;
   const count = width * height;
   const out = depthOut && depthOut.length >= count ? depthOut.subarray(0, count) : undefined;
-  const depth = template.hybrid
+  const hybrid = template.hybrid
     ? hybridTileCoc(template.hybrid.depth, template.hybrid.focus, template.maxCocPx / Math.min(width, height), {
         frameWidth: frameSize.width,
         frameHeight: frameSize.height,
         region: crop,
-      }).encoded
-    : template.alpha
+      }, template.state.depthMask)
+    : null;
+  const depth = hybrid?.encoded ?? (template.alpha
       ? alphaDepthField(template.alpha, width, height, out, {
           x: crop.x, y: crop.y, frameWidth: frameSize.width, frameHeight: frameSize.height,
         })
       : template.subjectMask
         ? rasterizeSubjectDepthRegion(template.subjectMask, frameSize.width, frameSize.height, crop, out)
-        : rasterizeDepthMaskRegion(template.state.depthMask, frameSize.width, frameSize.height, crop, out);
+        : rasterizeDepthMaskRegion(template.state.depthMask, frameSize.width, frameSize.height, crop, out));
   const alphaRect: [number, number, number, number] | undefined = template.alpha
     ? [
         crop.x / frameSize.width,
@@ -313,8 +321,9 @@ export function planLensTileStage(
     tapCount: template.taps.length,
     psf: template.psf,
     depth,
+    relativeDepth: hybrid?.relativeDepth,
     guardBand: template.guardBand,
-    guardStrength: template.paintedDepth ? template.guardStrength : 0,
+    guardStrength: hybrid || template.paintedDepth ? template.guardStrength : 0,
     highlightBoost: template.state.highlightBoost,
     alpha: template.alpha,
     alphaMode: !!template.alpha,

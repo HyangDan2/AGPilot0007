@@ -14,8 +14,8 @@
  *
  *  - the **subject matte** (alpha, edge-refined by the existing pipeline) is the
  *    precise subject boundary. It selects the focus plane (the subject's own
- *    median depth), protects subject pixels from defocus, and drives the
- *    existing background-plate composite so no subject colour enters the bokeh;
+ *    median depth) and guides boundary-aware sampling. Depth mode derives CoC
+ *    from relative depth, including any explicit legacy depth brush;
  *  - the **relative depth map** (Depth Anything V2 Small, WO-02) is only an
  *    ordering signal: the per-pixel amount of defocus is derived from how far a
  *    pixel sits from the subject's focal plane, with different near/far slopes.
@@ -26,12 +26,8 @@
  *    (WebGL) and the CPU reference (`blurRgbaReference`) reproduce the same
  *    spatially varying PSF without a second code path.
  *
- * Halo / ghosting / colour contamination are addressed on three levels:
- *  1. the background plate (existing) keeps subject colour out of the gather;
- *  2. alpha-aware tap rejection (`alphaGuard`) stops taps from straddling the
- *     subject boundary;
- *  3. subject-protected CoC keeps the matte's own pixels sharp even where the
- *     depth model disagrees by a few pixels at the silhouette.
+ * Subject mode independently retains the validity-weighted background plate
+ * and matte composite. In Depth mode the matte guides sampling, not focal distance.
  */
 import {
   MAX_COC_AT_F1,
@@ -39,11 +35,13 @@ import {
   apertureTapWeights,
   lensBlurMaxCoc,
   psfTextureData,
+  rasterizeDepthMaskRegion,
   suggestTaps,
 } from './lensBlur';
 import { LENS_BLUR_DEFAULTS, normalizeLensBlur } from '../contracts/lensBlur';
 import type { LensBlurCapability, LensBlurPlan, LensBlurState } from '../contracts/lensBlur';
-import { normalizeAlphaMatte, resampleAlpha, sampleAlpha, type AlphaMatte } from './alphaMatte';
+import type { MaskData } from '../contracts/masks';
+import { normalizeAlphaMatte, sampleAlpha, type AlphaMatte } from './alphaMatte';
 import { resampleDepthField, resampleDepthRegion, type DepthField } from './depthInference';
 
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
@@ -98,8 +96,6 @@ export const HYBRID_DEFAULTS = Object.freeze({
   /** Smallest/largest fitted ramp (relative depth units). */
   minFalloff: 0.05,
   maxFalloff: 0.4,
-  /** How strongly the matte protects its own pixels from defocus (0..1). */
-  subjectProtection: 0.9,
   /** Alpha-guard strength for tap rejection across the subject boundary. */
   alphaGuard: 0.85,
   /** Smoothing passes applied to the relative depth field (noise, speckle). */
@@ -336,7 +332,6 @@ export interface CoCParams {
   /** Fitted defocus ramps per side (relative depth units). */
   nearFalloff: number;
   farFalloff: number;
-  subjectProtection: number;
 }
 
 export function cocParamsFor(
@@ -347,7 +342,6 @@ export function cocParamsFor(
     farGain?: number;
     nearFalloff?: number;
     farFalloff?: number;
-    subjectProtection?: number;
   },
 ): CoCParams {
   return {
@@ -366,7 +360,6 @@ export function cocParamsFor(
       HYBRID_DEFAULTS.minFalloff / 2,
       HYBRID_DEFAULTS.maxFalloff * 2,
     ),
-    subjectProtection: clamp(finite(options.subjectProtection, HYBRID_DEFAULTS.subjectProtection), 0, 1),
   };
 }
 
@@ -389,41 +382,22 @@ export function cocCurve(depth: number, params: CoCParams): number {
   return smoothstep(0, 1, cocRamp(depth, params).amount);
 }
 
-/**
- * Spatially varying CoC map. `alphaAt` (0..1 coverage at the same grid) protects
- * the subject: the matte's own pixels keep (almost) no defocus even where the
- * depth model disagrees by a few pixels at the silhouette, and the transition is
- * smooth because alpha itself is feathered by the matte refinement.
- */
-export function buildCocField(
+/** Spatially varying CoC driven by the effective relative depth. */
+export function buildCocField(depth: Float32Array, params: CoCParams): Float32Array {
+  return depth.map(value => Number.isFinite(value) ? cocCurve(value, params) * params.maxCoc : 0);
+}
+
+/** Existing depth-brush coverage moves relative depth toward 1 (far). */
+function depthWithBrush(
   depth: Float32Array,
-  width: number,
-  height: number,
-  params: CoCParams,
-  alphaAt?: Float32Array | null,
+  masks: MaskData[] | null,
+  frameWidth: number,
+  frameHeight: number,
+  region: HybridTileOptions['region'],
 ): Float32Array {
-  const coc = new Float32Array(width * height);
-  for (let index = 0; index < coc.length; index++) {
-    const value = depth[index];
-    if (!Number.isFinite(value)) continue;
-    const ramp = cocRamp(value, params);
-    let amount = smoothstep(0, 1, ramp.amount);
-    if (alphaAt) {
-      const coverage = alphaAt[index];
-      // The matte protects the subject's *boundary* and its own focal plane:
-      //  - a silhouette pixel (semi-transparent coverage) is always protected,
-      //    because that is where a 1–3 px depth disagreement would show as halo;
-      //  - a fully covered pixel is protected while it sits near the focus band,
-      //    and left to the CoC curve once it is far from it — a plant in front
-      //    of a face is in the matte but is not the subject plane, so it blurs.
-      const edgeFactor = 4 * coverage * (1 - coverage);
-      const proximity = 1 - smoothstep(0.6, 1.6, ramp.amount);
-      const boundary = Math.max(edgeFactor, proximity * smoothstep(0.2, 0.9, coverage));
-      if (coverage > 0) amount *= 1 - params.subjectProtection * clamp(boundary, 0, 1);
-    }
-    coc[index] = amount * params.maxCoc;
-  }
-  return coc;
+  if (!masks?.some(mask => mask.enabled)) return depth;
+  const coverage = rasterizeDepthMaskRegion(masks, frameWidth, frameHeight, region);
+  return depth.map((value, i) => value + (1 - value) * coverage[i]);
 }
 
 /**
@@ -485,8 +459,6 @@ function gatherSize(
 export interface HybridBlurOptions {
   /** Reusable scratch for the resampled depth (plan-time allocation guard). */
   depthBuffer?: Float32Array;
-  /** Reusable scratch for the resampled alpha. */
-  alphaBuffer?: Float32Array;
   focus?: FocusOptions;
 }
 
@@ -550,19 +522,9 @@ export function planHybridLensBlur(
   // Resample straight to the gather grid: a single bilinear pass keeps the plan
   // O(pixels) and reuses the caller's scratch buffer across slider drags.
   const resampled = resampleDepthField(depth, width, height, depthBuffer);
-  const alphaAt = matte
-    ? resampleAlpha(
-        matte,
-        width,
-        height,
-        options.alphaBuffer && options.alphaBuffer.length >= pixels
-          ? options.alphaBuffer.subarray(0, pixels)
-          : undefined,
-      )
-    : null;
-
+  const effectiveDepth = depthWithBrush(resampled, normalized.depthMask, width, height, { x: 0, y: 0, width, height });
   const params = cocParamsFor(focus, { maxCoc: maxCocShortSide });
-  const coc = buildCocField(resampled, width, height, params, alphaAt);
+  const coc = buildCocField(effectiveDepth, params);
   let maxCocActual = 0;
   for (let index = 0; index < coc.length; index++) if (coc[index] > maxCocActual) maxCocActual = coc[index];
   // 0.5 px is the CoC below which a gather is indistinguishable from identity;
@@ -598,16 +560,13 @@ export function planHybridLensBlur(
     tapCount: taps.length,
     psf: psfTextureData(taps),
     depth: encoded,
+    relativeDepth: resampled,
     guardBand: 0.08,
-    // The packed field is a CoC curve, not a physical depth field: a depth
-    // discontinuity guard would read noise. Boundary hygiene comes from the
-    // alpha plate, the alpha tap guard and the subject-protected CoC.
-    guardStrength: 0,
+    guardStrength: clamp(finite(normalized.haloSuppression, 1), 0, 1),
     highlightBoost: normalized.highlightBoost,
     alpha: matte,
     alphaMode: !!matte,
-    // Depth mode uses the matte for the plate, the tap guard and the CoC
-    // protection — not for a final "everything under the matte is sharp" mix.
+    // Depth mode uses the matte for tap rejection. It never overrides CoC.
     alphaComposite: false,
     plateMode: false,
     alphaRect: [0, 0, 1, 1],
@@ -637,30 +596,15 @@ export function hybridTileCoc(
   focus: FocusSelection,
   maxCoc: number,
   options: HybridTileOptions,
-  alpha?: AlphaMatte | null,
-): { coc: Float32Array; encoded: Float32Array; maxCocActual: number } {
+  depthMask: MaskData[] | null,
+): { coc: Float32Array; encoded: Float32Array; relativeDepth: Float32Array; maxCocActual: number } {
   const { region, frameWidth, frameHeight } = options;
   const depthSlice = resampleDepthRegion(depth, region, frameWidth, frameHeight);
-  const matte = normalizeAlphaMatte(alpha);
-  let alphaSlice: Float32Array | null = null;
-  if (matte) {
-    alphaSlice = new Float32Array(region.width * region.height);
-    const spanU = matte.width;
-    const spanV = matte.height;
-    for (let y = 0; y < region.height; y++) {
-      const v = 1 - (region.y + y + 0.5) / frameHeight;
-      for (let x = 0; x < region.width; x++) {
-        const u = (region.x + x + 0.5) / frameWidth;
-        const px = Math.min(spanU - 1, Math.max(0, Math.round(u * spanU - 0.5)));
-        const py = Math.min(spanV - 1, Math.max(0, Math.round(v * spanV - 0.5)));
-        alphaSlice[y * region.width + x] = matte.data[py * spanU + px] / 255;
-      }
-    }
-  }
+  const effectiveDepth = depthWithBrush(depthSlice, depthMask, frameWidth, frameHeight, region);
   const params = cocParamsFor(focus, { maxCoc });
-  const coc = buildCocField(depthSlice, region.width, region.height, params, alphaSlice);
+  const coc = buildCocField(effectiveDepth, params);
   if (options.out && options.out.length >= coc.length) options.out.set(coc);
   let maxCocActual = 0;
   for (let index = 0; index < coc.length; index++) if (coc[index] > maxCocActual) maxCocActual = coc[index];
-  return { coc, encoded: encodeCocField(coc, maxCoc), maxCocActual };
+  return { coc, encoded: encodeCocField(coc, maxCoc), relativeDepth: depthSlice, maxCocActual };
 }

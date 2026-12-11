@@ -110,6 +110,18 @@ describe('planLensTiles', () => {
     expect(interior.crop.height).toBe(4096 + 800);
   });
 
+  it('aligns expanded interior crops to the original mip lattice without moving cores', () => {
+    const plain = planLensTiles(3072, 2048, 768, 113);
+    const aligned = planLensTiles(3072, 2048, 768, 113, 16);
+    expect(aligned.tiles.map(tile => tile.core)).toEqual(plain.tiles.map(tile => tile.core));
+    expect(aligned.tiles[1].crop.x).toBe(640);
+    for (const [index, { crop }] of aligned.tiles.entries()) {
+      expect([crop.x, crop.y, crop.width, crop.height].every(value => value % 16 === 0)).toBe(true);
+      expect(crop.x).toBeLessThanOrEqual(plain.tiles[index].crop.x);
+      expect(crop.x + crop.width).toBeGreaterThanOrEqual(plain.tiles[index].crop.x + plain.tiles[index].crop.width);
+    }
+  });
+
   it('never plans an edge below the minimum tile edge', () => {
     const grid = planLensTiles(2_000, 2_000, 10, 0);
     expect(grid.coreEdge).toBe(MIN_LENS_TILE_EDGE);

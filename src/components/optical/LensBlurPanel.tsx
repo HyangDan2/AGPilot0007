@@ -1295,7 +1295,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
             <div className="space-y-2.5 border-t border-[color:var(--ui-border-1e2430)] pt-2">
               <div className="space-y-1">
                 <div className={sliderHeaderClass}>
-                  <span className={sliderLabelClass}>Focus point</span>
+                  <span className={sliderLabelClass}>Relative focus point</span>
                   <span className={sliderValueClass} data-testid="depth-focus-value">
                     {state.depthFocus == null ? 'Auto' : percent(state.depthFocus)}
                   </span>
@@ -1326,7 +1326,7 @@ export const LensBlurPanel: React.FC<LensBlurPanelProps> = ({
                   data-testid="depth-focus-range"
                   className={rangeClass}
                   min={0.04}
-                  max={0.6}
+                  max={1}
                   step={0.01}
                   value={state.depthFocusRange ?? autoFocus?.range ?? 0.12}
                   disabled={disabled || !depthField}

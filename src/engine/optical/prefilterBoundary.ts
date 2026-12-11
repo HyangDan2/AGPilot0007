@@ -12,7 +12,8 @@ export function prefilterBoundaryDistance(
 ): Uint8Array | null {
   let hasBoundary = false;
   const distance = new Uint8Array(width * height).fill(255);
-  const { alpha, depth } = plan;
+  const { alpha } = plan;
+  const depth = plan.relativeDepth ?? plan.depth;
   const [left, bottom, right, top] = plan.alphaRect ?? [0, 0, 1, 1];
   const matteX = Int32Array.from({ length: width }, (_, x) =>
     Math.min((alpha?.width ?? 1) - 1, Math.floor((left + (x + 0.5) / width * (right - left)) * (alpha?.width ?? 1))));

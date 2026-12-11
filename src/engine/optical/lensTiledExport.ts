@@ -142,20 +142,22 @@ export async function renderLensTiled(
     MIN_LENS_TILE_EDGE,
     Math.floor(Math.sqrt(Math.max(1, budgetBytes) / GPU_BYTES_PER_TILE_PIXEL)),
   );
-  const halo = template ? template.halo : 0;
+  const halo = template?.halo ?? 0;
+  const mipAlignment = template?.mipAlignment ?? 1;
+  const alignedHalo = halo + mipAlignment - 1;
   const maxCropEdge = Math.max(MIN_LENS_TILE_EDGE, Math.min(maxTextureSize, budgetEdge));
   const requestedEdge = Math.floor(options.maxTileEdge ?? LENS_TILE_CORE_EDGE);
   const coreEdge = Math.max(
     MIN_LENS_TILE_EDGE,
-    Math.min(requestedEdge, maxCropEdge - 2 * halo),
+    Math.min(requestedEdge, maxCropEdge - 2 * alignedHalo),
   );
-  if (maxCropEdge - 2 * halo < MIN_LENS_TILE_EDGE) {
+  if (maxCropEdge - 2 * alignedHalo < MIN_LENS_TILE_EDGE) {
     throw new Error(
-      `This export cannot be tiled within the graphics budget (tile edge ${Math.max(0, maxCropEdge - 2 * halo)}px).`,
+      `This export cannot be tiled within the graphics budget (tile edge ${Math.max(0, maxCropEdge - 2 * alignedHalo)}px).`,
     );
   }
 
-  const grid = planLensTiles(output.width, output.height, coreEdge, halo);
+  const grid = planLensTiles(output.width, output.height, coreEdge, halo, mipAlignment);
   deps.onPlan?.({
     columns: grid.columns,
     rows: grid.rows,
@@ -190,12 +192,11 @@ export async function renderLensTiled(
   const tileCanvas = createCanvas(1, 1);
   const cropCanvas = createCanvas(1, 1);
   const renderer = createRenderer(tileCanvas);
-  if (!renderer.isReady()) {
-    throw new Error('Failed to allocate a WebGL2 export context on this device.');
-  }
-  renderer.setLut(lut);
-
   try {
+    if (!renderer.isReady()) {
+      throw new Error('Failed to allocate a WebGL2 export context on this device.');
+    }
+    renderer.setLut(lut);
     for (let index = 0; index < grid.tiles.length; index++) {
       if (signal?.aborted) throw new DOMException('Export aborted', 'AbortError');
       const { core, crop } = grid.tiles[index];
