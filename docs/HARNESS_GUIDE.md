@@ -255,3 +255,9 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - HF-06.1.3의 면적 적분 레퍼런스와 방향별 계측은 `npx vitest run tests/hf0613-calibration.test.ts`, PSF 후보 래스터는 `npx vite-node tools/hf0613/reconstruct.ts`로 재현한다. 출력 기본 위치는 `.private/hf-06-1-3/optical`이다.
 - Vite에서 최종 작업 트리(5191)와 기준선(5192)을 제공하고 `HF0613_LABEL=B2 HF0613_CODE_SHA=<sha> HF0613_OUT=.private/hf-06-1-3/final-gpu node --experimental-strip-types tools/hf0613/pairedGpu.ts`로 하드웨어를 교대 계측한다. B0 트리에 Product Harness가 없으면 `tools/hf0611/product.html`과 `product.ts`를 임시로 준비한다. B1 대조는 `HF0613_BASE_LABEL=B1`과 `HF0613_BASE_SHA=<frozen-sha>`를 지정한다. `HF0613_REAL_DEPTH_ONLY=1`은 HF‑02의 보존된 실사진 심도에서 별도 진단을 실행한다.
 - `tests/e2e/hf0613-optics.spec.ts`는 WebGL2 RGBA16F level readback과 Matte/Depth 보호를 검증한다. 공식 GPU 표본은 Metal/하드웨어 GPU와 Timer Query를 요구한다. [HF-06.1.3 판정 및 증적](hf-06/WO-HF-06.1.3-aperture-reconstruction.md)
+
+## Phase 2 Integrated Closure
+
+- Depth 모드의 CoC는 상대 심도와 기존 depth brush에서 계산한다. Matte는 자동 초점 및 가림 경계의 입력이다. Subject 모드의 Plate와 합성은 동일한 경로를 유지한다.
+- Preview, 단일 프레임 Export 및 타일 Export가 같은 CoC 곡선을 사용한다. 타일 crop을 전체 프레임 mip 격자에 맞추고 RG32F depth를 GPU 예산에 반영한다. 고해상도 홀수 프레임은 [Phase 2 판정](phase2/final-closure/FINAL_SCORECARD.md)의 제한을 확인한다.
+- `PW_PROJECT=chromium npx playwright test tests/e2e/p2-optical-closure.spec.ts tests/e2e/hf0611-product.spec.ts tests/e2e/hf0613-optics.spec.ts`로 포화 CoC 간 가림, GPU Export 실패, 컨텍스트 복구 및 float mip을 확인한다.
