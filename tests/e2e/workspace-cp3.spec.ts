@@ -86,7 +86,8 @@ test('geometry paste rotates a selected photo and the batch export is rotated fu
   await expect(strip.getByRole('button', { name: 'Edit photo-0.png', exact: true })).toHaveAttribute('data-active', 'true');
   // Rotation stays readable for legacy recipes after the legacy controls were removed.
   await page.evaluate(async () => {
-    const { useEditorStore } = await import('../../src/stores/editorStore');
+    const modulePath = '/src/stores/editorStore.ts';
+    const { useEditorStore } = await import(/* @vite-ignore */ modulePath) as typeof import('../../src/stores/editorStore');
     const editor = useEditorStore.getState();
     editor.setGeometry({ ...editor.geometry, rotation: 90 });
   });
@@ -101,6 +102,7 @@ test('geometry paste rotates a selected photo and the batch export is rotated fu
 
   await strip.getByRole('button', { name: 'Edit photo-1.png', exact: true }).click();
   await expect(strip.getByTestId('workspace-selection-count')).toHaveText('1 selected');
+  await expect(strip.getByRole('button', { name: 'Edit photo-1.png', exact: true })).toHaveAttribute('data-active', 'true');
   await page.getByTestId('copy-paste-open').click();
   await dialog.getByTestId('paste-parameters').click();
   await expect(dialog.getByTestId('copy-paste-status')).toContainText('Pasted to 1 photo');
