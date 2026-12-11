@@ -328,6 +328,9 @@ interface EditorState extends MixerUI {
   hasOldSchoolSettings: boolean;
   isCameraEffectsOpen: boolean;
   toggleCameraEffects: () => void;
+  isLensBlurOpen: boolean;
+  toggleLensBlur: () => void;
+  setLensBlurOpen: (open: boolean) => void;
   isFilterSetOpen: boolean;
   openFilterSet: () => void;
   closeFilterSet: () => void;
@@ -396,7 +399,7 @@ interface EditorState extends MixerUI {
 
 export const useEditorStore = create<EditorState>((set, get) => ({
   sharpening:{...DEFAULT_SHARPENING},sharpeningMask:false,isSharpeningDragging:false,detailZoomReturn:null,
-  setSharpeningMask:sharpeningMask=>set({sharpeningMask,isColorMixerOpen:false,isToneCurveOpen:false,isCameraEffectsOpen:false,mixerTool:'none',mixerVisualize:false}),
+  setSharpeningMask:sharpeningMask=>set({sharpeningMask,isColorMixerOpen:false,isToneCurveOpen:false,isCameraEffectsOpen:false,isLensBlurOpen:false,mixerTool:'none',mixerVisualize:false}),
   toggleDetailZoom:()=>{const s=get();if(s.detailZoomReturn){set({...s.detailZoomReturn,detailZoomReturn:null});}else{set({detailZoomReturn:{zoom:s.zoom,pan:s.pan}});}},
   setSharpening:(value,commit=true)=>{
     const state=get(),sharpening=normalizeSharpening(value),adjustments={...state.adjustments,sharpness:0};
@@ -413,7 +416,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   mixerTab: 'mixer', mixerView: 'color', mixerAxis: 'hue', mixerColor: 'red', mixerPointId: null,
   mixerTool: 'none', mixerVisualize: false, mixerMessage: '',
   setMixerUI: patch => set(patch),
-  toggleColorMixer: () => set({detailZoomReturn:null,sharpeningMask:false,isColorMixerOpen:!get().isColorMixerOpen,isToneCurveOpen:false,isCameraEffectsOpen:false,mixerTool:'none',mixerVisualize:false,mixerMessage:''}),
+  toggleColorMixer: () => set({detailZoomReturn:null,sharpeningMask:false,isColorMixerOpen:!get().isColorMixerOpen,isToneCurveOpen:false,isCameraEffectsOpen:false,isLensBlurOpen:false,mixerTool:'none',mixerVisualize:false,mixerMessage:''}),
   setColorMixer: (value, commit=true) => {
     const state=get(), colorMixer=normalizeColorMixer(value);
     if(!commit){set({colorMixer});return;}
@@ -428,7 +431,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   curveChannel: 'white',
   curvePointIndex: 0,
   setCurvePointIndex: index => set({curvePointIndex: Math.max(0,Math.min(15,Math.floor(index)))}),
-  toggleToneCurve: () => set({detailZoomReturn:null,sharpeningMask:false,isToneCurveOpen: !get().isToneCurveOpen, isCameraEffectsOpen: false, isColorMixerOpen:false,mixerTool:'none',mixerVisualize:false}),
+  toggleToneCurve: () => set({detailZoomReturn:null,sharpeningMask:false,isToneCurveOpen: !get().isToneCurveOpen, isCameraEffectsOpen: false, isColorMixerOpen:false,isLensBlurOpen:false,mixerTool:'none',mixerVisualize:false}),
   setCurveChannel: curveChannel => set({curveChannel,curvePointIndex:0}),
   setCurve: (channel, points, commit = true) => {
     const state = get();
@@ -453,7 +456,10 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   maskLayerSession: null,
   hasOldSchoolSettings: false,
   isCameraEffectsOpen: false,
-  toggleCameraEffects: () => { if (supportsCameraEffects(get().activeFilmId)) set({ detailZoomReturn:null,sharpeningMask:false,isCameraEffectsOpen: !get().isCameraEffectsOpen, isToneCurveOpen: false, isColorMixerOpen:false,mixerTool:'none',mixerVisualize:false }); },
+  toggleCameraEffects: () => { if (supportsCameraEffects(get().activeFilmId)) set({ detailZoomReturn:null,sharpeningMask:false,isCameraEffectsOpen: !get().isCameraEffectsOpen, isToneCurveOpen: false, isColorMixerOpen:false,isLensBlurOpen:false,mixerTool:'none',mixerVisualize:false }); },
+  isLensBlurOpen: false,
+  toggleLensBlur: () => set({ detailZoomReturn:null,sharpeningMask:false,isLensBlurOpen:!get().isLensBlurOpen,isColorMixerOpen:false,isToneCurveOpen:false,isCameraEffectsOpen:false,mixerTool:'none',mixerVisualize:false }),
+  setLensBlurOpen: (open) => set(open ? { detailZoomReturn:null,sharpeningMask:false,isLensBlurOpen:true,isColorMixerOpen:false,isToneCurveOpen:false,isCameraEffectsOpen:false,mixerTool:'none',mixerVisualize:false } : { isLensBlurOpen: false }),
   isFilterSetOpen: false,
   currentView: 'home',
   image: null,

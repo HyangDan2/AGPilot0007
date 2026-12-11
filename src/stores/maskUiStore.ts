@@ -166,6 +166,12 @@ export interface MaskUiStore {
   matteHeight: number;
   /** Identity counter so previews recompute when a new alpha lands. */
   matteVersion: number;
+  /** User-selected model id from the capability-gated dropdown (null = device default). */
+  selectedMatteModelId: string | null;
+  /** Currently resident model id in the worker session (null = unloaded). */
+  loadedMatteModelId: string | null;
+  setSelectedMatteModelId: (id: string | null) => void;
+  setLoadedMatteModelId: (id: string | null) => void;
   matteZoom: 100 | 400;
   matteView: MatteView;
   matteInspectorOpen: boolean;
@@ -249,6 +255,10 @@ export const useMaskUiStore = create<MaskUiStore>((set, get) => {
     matteWidth: DEFAULT_MATTE_GRID_SIZE,
     matteHeight: DEFAULT_MATTE_GRID_SIZE,
     matteVersion: 0,
+    selectedMatteModelId: null,
+    loadedMatteModelId: null,
+    setSelectedMatteModelId: (id) => set({ selectedMatteModelId: id }),
+    setLoadedMatteModelId: (id) => set({ loadedMatteModelId: id }),
     matteZoom: 100,
     matteView: 'cutout',
     matteInspectorOpen: false,

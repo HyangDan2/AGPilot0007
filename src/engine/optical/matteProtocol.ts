@@ -72,6 +72,9 @@ export type MatteWorkerRequest =
       type: 'init';
       ortUrl?: string;
       modelUrl?: string;
+      /** Explicit model id selected by the user from the capability-gated dropdown. */
+      modelId?: string;
+      provider?: 'webgpu' | 'wasm';
       /** Phone-class policy: U2-Netp on WASM, no WebGPU probe. */
       mobile?: boolean;
       /** UAT override for the mobile chain (`quality` puts the 512 graph first). */
@@ -88,6 +91,9 @@ export type MatteWorkerRequest =
       /** Same-origin vendored onnxruntime-web module (set unless prewarmed). */
       ortUrl?: string;
       modelUrl?: string;
+      /** Explicit model id selected by the user from the capability-gated dropdown. */
+      modelId?: string;
+      provider?: 'webgpu' | 'wasm';
       mobile?: boolean;
       mode?: 'auto' | 'lite' | 'quality';
       /**

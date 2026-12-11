@@ -191,6 +191,32 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - 자동 마테가 필요한 케이스는 폰 프로파일(Pixel 7)로 돌립니다. 하드웨어 WebGPU가 없는 환경에서 데스크톱 UA로 512 그래프를 빌드하면 페이지가 죽습니다(P0.1 노트). 04.1 UAT는 폰 UA + 1440 px 뷰포트(`hybrid`)로 워크스페이스 스트립과 데스크톱 마스크 패널을 함께 사용합니다.
 
 
+## WO-HF-01.1 Subject matte 클린업과 크롭 재추론 (2026-11-29)
+
+- 자동 매트 알파는 모델 512 그리드에서 **억제 전용** 클린업(`src/engine/optical/matteCleanup.ts`)을 거친 뒤 작업 해상도로 업샘플된다. 백드롭 정규화 컨볼루션(반경 24)·색 거리·구조 그라디언트·모델 불확실성 게이트를 모두 만족하는 픽셀만 낮추고, 0.04 이하는 소프트 플로어로 0에 붙인다. 알파를 올리는 경로는 없으므로 수동 스트로크를 깎지 않는다.
+- 자동 결과 피복이 0.4% 미만이면 워커가 **피사체 크롭으로 재추론**한다(`MATTE_RETRY_CROPS`: 중앙 0.60 → 모서리 4장, 최대 5회, 프레임 그리드 max 병합). 정상 경로의 추론 횟수는 1회 그대로이고, 실패 경로에서만 추가 추론이 발생한다. 결과 메시지의 `retryCrops`가 패널에 `crop retry ×N`으로 표시된다.
+- 수동 교정 재보정(`refine` 메시지)은 클린업을 다시 적용하지 않는다. 합성 알파에는 이미 클린업된 베이스와 사용자 스트로크가 들어 있어, 재적용하면 브러시 결과가 깎이기 때문이다.
+- 업샘플 구현(`matteRefine.ts`)은 9151d7e와 같다. 대체 업샘플(Guided filter)·색선 기반 알파·전역 바이리랄 샤프닝은 `docs/qa/hf01_1/README.md` §9에서 실측 비교 후 기각했다. 다시 시도하려면 같은 지표(soft edge·경계 전이·피복)를 전 케이스에서 비교해야 한다.
+- 검사: `npx vitest run tests/matte-cleanup.test.ts tests/matte-refine.test.ts tests/subject-matte.test.ts tests/matte-client.test.ts`.
+
+## WO-HF-01.3 Alpha × PSF 통합과 UAT 하네스 (2026-11-30)
+
+- 레거시 Geometry·Local Masks UI는 `PhaseTools`에서, 캔버스 오버레이는 `Viewport`의 `LEGACY_*_UI` 상수에서 숨긴다. 엔진·계약·레시피 필드는 그대로이므로 되살릴 때는 상수와 섹션만 복원한다.
+- Lens Blur는 **서브젝트 매트가 있을 때만** 동작한다(`planLensBlur(state, size, capability, alpha)`). 매트도 레거시 depth 가이드도 없으면 `null`이므로 radial 자동 폴백을 다시 넣지 않는다.
+- 합성은 `배경판(정규화 컨볼루션) → PSF 게더 → 알파 합성` 순서다. `LENS_PLATE_FRAGMENT`(시드 1회 + 정제 3회, 하프 해상도)와 `LENS_BLUR_FRAGMENT`의 `u_q02_lens_alpha_mode` 경로를 함께 고쳐야 한다. 타일 내보내기는 `LensBlurPlan.alphaRect`(프레임 UV)로 크롭과 매트를 맞춘다.
+- P0.1 이후 모바일 반복 추론은 세션 재사용과 `u2netp-320` 경량 경로로 보호한다.
+
+## 누끼 모델 드롭다운 · 최적화 · PWA 리로드 보류 (2026-12-01)
+
+- **편집 중 PWA 자동 리로드 보류**: `src/pwa.ts`는 `shouldDeferReload`를 지원하며 `src/main.tsx`가 `currentView === 'editor' || image !== null`일 때 자동 `location.reload()`를 보류한다. 보류된 업데이트는 `App.tsx`의 비침습 배너(`sw-update-banner`)에서 수동 적용하거나 홈 화면 복귀 시 자동 반영한다.
+- **환경 기반 모델 게이팅 & 명시적 로드**: `LensBlurPanel`의 자동 Prewarm을 PC/모바일 모두에서 제거했다. `evaluateMatteModels()`(`src/engine/optical/matteRuntimePolicy.ts`)는 번들된 3종(`u2netp-320-fp32-compat` 4 MB, `modnet-512-fp16` 12.4 MB Apache-2.0, `birefnet-lite-512-fp16` 94 MB WebGPU)만 드롭다운(`matte-model-select`)에 노출하며, 모바일 및 WebGPU `shader-f16` 미지원 PC에서는 `birefnet-lite-512-fp16`을 `disabled`로 차단한다. 사용자는 드롭다운 선택 후 `Load` / `Unload` 또는 `Auto subject`로 명시적 로드·해제한다.
+- **추론·후처리 최적화**: `matte.worker.ts`의 강제 검은 이미지 warm-up 추론을 제거하고 `squareRgba(guide, size)` 중복 호출을 1회 재사용으로 통합했다. `matteRefine.ts`는 `colorLut`/`spatial` 커널을 모듈 레벨 캐싱하며, `matteModel.ts`는 검증 헤더가 있는 Cache Storage 히트에서 중복 SHA-256 해싱을 생략한다.
+- **PC/모바일 누끼 UI**: `LensBlurPanel`을 2열 버튼 그리드와 2단 슬라이더로 정비하고 개발자 진단 테이블은 `?debug=1` 전용으로 숨겼다. 모바일에서 브러시(`Add`/`Remove`)를 켜면 하단 시트가 자동 닫히고 `Viewport` 상단에 플로팅 브러시 바(`floating-matte-brush-bar`)가 표시된다. `MatteInspector`는 접이식(`<details>`)로 배치해 이중 스크롤을 방지한다.
+
+- 검사: `npx vitest run tests/alpha-psf.test.ts tests/lens-photo-state.test.ts tests/lens-blur.test.ts tests/lens-tiled.test.ts`.
+- UAT 하네스: `npx vite build` → `node tools/qa/hf013-serve.mjs --root dist --port 4173` → `node tools/qa/hf013-uat.mjs --phase blur|inspect|mobile|ui ...`. 가중치는 `public/models/`(로컬 제외)에 둔다. 게이트웨이 호스트에서 BiRefNet WebGPU는 GPU 프로세스를 죽여 WebGL 프리뷰까지 잃으므로 하네스가 기본으로 그 가중치만 차단하고(`HF013_ALLOW_WEBGPU_MODEL=1`로 해제) 앱의 WASM 폴백으로 검증한다. 근거와 수치는 `docs/qa/hf01_3/README.md`.
+- 갤러리·지표: `python3 tools/qa/hf013-gallery.py --raw <raw> --out docs/qa/hf01_3`.
+
 ## Release Stabilization (WO-HF-05, FIX-01~05)
 
 - **단일 상주 모델**: `src/engine/optical/modelResidency.ts`가 `matte`·`depth`·`semantic` 세 소유자를 한 곳에서 관리합니다. `claim(owner)`는 다른 소유자의 세션을 순차로 해제하고, **해제가 실패하면 `ok:false`로 claim을 거부**합니다. 호출자(matClient `prewarm`/`segment`, `autoSubjectMatte`, `DepthRunner.run`/`prewarm`, `semanticSolveClient` 스케줄러)는 `ok`가 아니면 모델을 로드하지 않고 타입 오류로 끝내야 합니다. 세션 해제 ack는 워커가 실제로 세션을 놓은 뒤에만 오고(`released.ok`), residency 해제에서는 워커 스레드까지 종료해 ORT 모듈/아레나를 반납합니다.

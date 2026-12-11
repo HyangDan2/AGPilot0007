@@ -108,19 +108,22 @@ async function readWithProgress(
   return bytes;
 }
 
+const VERIFIED_SHA_HEADER = 'x-agpilot-verified-sha256';
+
 async function loadFromCache(
   model: MatteModelRef,
   cacheStorage: MatteCacheStorageLike | null | undefined,
   onProgress?: (progress: MatteLoadProgress) => void,
-): Promise<Uint8Array | null> {
+): Promise<{ bytes: Uint8Array; preVerified: boolean } | null> {
   if (!cacheStorage) return null;
   try {
     const cache = await cacheStorage.open(MATTE_CACHE_NAME);
     const cached = await cache.match(hashCacheKey(model));
     if (!cached) return null;
+    const preVerified = cached.headers.get(VERIFIED_SHA_HEADER) === model.sha256;
     const buffer = await cached.arrayBuffer();
     onProgress?.({ phase: 'cache-hit', loaded: buffer.byteLength, total: buffer.byteLength });
-    return new Uint8Array(buffer);
+    return { bytes: new Uint8Array(buffer), preVerified };
   } catch {
     return null;
   }
@@ -136,7 +139,13 @@ async function storeInCache(
     const cache = await cacheStorage.open(MATTE_CACHE_NAME);
     // `Response` copies the bytes into its body, so the verified buffer is not
     // handed to the cache service and no extra `slice()` copy is made here.
-    await cache.put(hashCacheKey(model), new Response(bytes as unknown as BodyInit, { status: 200 }));
+    await cache.put(
+      hashCacheKey(model),
+      new Response(bytes as unknown as BodyInit, {
+        status: 200,
+        headers: { [VERIFIED_SHA_HEADER]: model.sha256 },
+      }),
+    );
   } catch {
     // Cache persistence is best effort; the verified bytes are still usable.
   }
@@ -165,12 +174,20 @@ export async function loadMatteWeights(options: LoadOptions = {}): Promise<Uint8
   const cacheEnd = now();
   timings.cacheMs = cacheEnd - cacheStart;
   if (cached) {
-    const verifyStart = cacheEnd;
-    if (cached.byteLength === total && (await sha256Hex(cached.buffer as ArrayBuffer)) === model.sha256) {
-      timings.verifyMs = now() - verifyStart;
-      timings.cacheHit = true;
-      onTimings?.(timings);
-      return cached;
+    if (cached.bytes.byteLength === total) {
+      if (cached.preVerified) {
+        timings.verifyMs = 0;
+        timings.cacheHit = true;
+        onTimings?.(timings);
+        return cached.bytes;
+      }
+      const verifyStart = cacheEnd;
+      if ((await sha256Hex(cached.bytes.buffer as ArrayBuffer)) === model.sha256) {
+        timings.verifyMs = now() - verifyStart;
+        timings.cacheHit = true;
+        onTimings?.(timings);
+        return cached.bytes;
+      }
     }
     // A stale or corrupt cache entry falls through to a fresh download.
   }

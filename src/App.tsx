@@ -4,6 +4,7 @@ import {useMaskLayerUiStore} from './stores/maskLayerStore';
 import {ColorMixerButton} from './components/ColorMixer';
 import {ToneCurveButton} from './components/ToneCurve';
 import {CameraEffectsButton} from './components/CameraEffects';
+import {LensBlurButton} from './components/optical/LensBlurOverlayPanel';
 import { WorkspaceStrip } from './components/Workspace';
 import { VideoWorkspace } from './components/video/VideoWorkspace';
 import { FilterSetModal } from './components/FilterSet';
@@ -25,7 +26,7 @@ import { MargarineModal } from './components/MargarineModal';
 import { Sliders, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 
 export const App: React.FC = () => {
-  const {leftCollapsed,rightCollapsed,toggleLeft,toggleRight}=useUIStore();
+  const {leftCollapsed,rightCollapsed,toggleLeft,toggleRight,swUpdatePending,applySwUpdate,setSwUpdatePending}=useUIStore();
   const [isRecipeModalOpen, setIsRecipeModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isTabletAdjustmentsOpen, setIsTabletAdjustmentsOpen] = useState(false);
@@ -36,6 +37,12 @@ export const App: React.FC = () => {
   useEffect(() => {
     loadRecipes();
   }, [loadRecipes]);
+
+  useEffect(() => {
+    if (swUpdatePending && currentView === 'home' && !image && applySwUpdate) {
+      applySwUpdate();
+    }
+  }, [swUpdatePending, currentView, image, applySwUpdate]);
 
   useEffect(()=>{const media=window.matchMedia('(min-width: 1280px)');const change=()=>{if(media.matches)setIsTabletAdjustmentsOpen(false);};media.addEventListener('change',change);return()=>media.removeEventListener('change',change);},[]);
 
@@ -131,7 +138,7 @@ export const App: React.FC = () => {
               onClose={isTabletAdjustmentsOpen ? () => setIsTabletAdjustmentsOpen(false) : undefined}
             /></div>
             {!rightCollapsed&&<button type="button" aria-label="Collapse right sidebar" title="Collapse Adjustments" onClick={toggleRight} className="hidden xl:grid absolute left-0 top-1/2 z-10 -translate-y-1/2 place-items-center rounded-r border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-121722)] px-0.5 py-3 text-[color:var(--ui-text-slate200)]"><ChevronRight className="h-4 w-4"/></button>}
-            {rightCollapsed&&<aside aria-label="Collapsed adjustment sidebar" className="hidden xl:flex w-10 flex-col items-center gap-2 border-l border-[color:var(--ui-border-slate700)] bg-[var(--ui-bg-0d0f14)] py-3"><button type="button" aria-label="Expand right sidebar" title="Show Adjustments" onClick={toggleRight} className="rounded border border-[color:var(--ui-border-slate600)] p-1 text-[color:var(--ui-text-slate200)]"><ChevronLeft className="h-4 w-4"/></button><ColorMixerButton/><ToneCurveButton/><CameraEffectsButton/></aside>}
+            {rightCollapsed&&<aside aria-label="Collapsed adjustment sidebar" className="hidden xl:flex w-10 flex-col items-center gap-2 border-l border-[color:var(--ui-border-slate700)] bg-[var(--ui-bg-0d0f14)] py-3"><button type="button" aria-label="Expand right sidebar" title="Show Adjustments" onClick={toggleRight} className="rounded border border-[color:var(--ui-border-slate600)] p-1 text-[color:var(--ui-text-slate200)]"><ChevronLeft className="h-4 w-4"/></button><ColorMixerButton/><ToneCurveButton/><CameraEffectsButton/><LensBlurButton/></aside>}
           </div>
         </div>
 
@@ -162,6 +169,31 @@ export const App: React.FC = () => {
       <CopyPasteHost />
       <ExifFilterHost />
       <RecommendHost />
+      {swUpdatePending && applySwUpdate && (
+        <div
+          role="status"
+          data-testid="sw-update-banner"
+          className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg border border-[color:var(--ui-border-2b3548)] bg-[var(--ui-bg-141822)]/95 px-3 py-2 text-xs text-[color:var(--ui-text-slate200)] shadow-xl backdrop-blur"
+        >
+          <span>New version ready</span>
+          <button
+            type="button"
+            data-testid="sw-update-reload"
+            onClick={() => applySwUpdate()}
+            className="rounded border border-[color:var(--ui-accent)] px-2 py-0.5 text-[11px] font-semibold text-[color:var(--ui-accent)] hover:bg-[color:var(--ui-accent)]/10"
+          >
+            Reload
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss update notice"
+            onClick={() => setSwUpdatePending(null)}
+            className="text-[color:var(--ui-text-slate400)] hover:text-[color:var(--ui-text-slate100)]"
+          >
+            ×
+          </button>
+        </div>
+      )}
       {/* Floating Light/Dark toggle (Navy & Lavender).
           WO-HF-04.2.1 (FIX-03): it is hidden while a mask session is open — the
           editing bar owns the bottom of the screen and the FAB was landing on a

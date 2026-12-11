@@ -2,13 +2,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   MATTE_MODEL_ID_512_FP16,
   MATTE_MODEL_ID_512_FP32,
+  MATTE_MODEL_ID_BALANCED,
   MATTE_MODEL_ID_LITE,
   MATTE_MOBILE_MODEL_KEY,
+  defaultMatteModelIdFor,
   desktopQualityCandidate,
+  evaluateMatteModels,
   matteRuntimeLabel,
   matteRuntimeModeOverride,
   parseMatteRuntimeMode,
   planMatteRuntime,
+  resolveSelectableMatteCandidate,
 } from '../src/engine/optical/matteRuntimePolicy';
 
 /**
@@ -97,5 +101,52 @@ describe('runtime override parsing', () => {
     expect(matteRuntimeModeOverride()).toBe('quality');
     store.set(MATTE_MOBILE_MODEL_KEY, 'nonsense');
     expect(matteRuntimeModeOverride()).toBe('auto');
+  });
+});
+
+describe('evaluateMatteModels capability gating', () => {
+  it('disables BiRefNet 512 on mobile and enables U2-Netp + MODNet 512 (recommended)', () => {
+    const options = evaluateMatteModels({ mobile: true, hasWebGpu: true, hasShaderF16: true });
+    const lite = options.find((o) => o.id === MATTE_MODEL_ID_LITE)!;
+    const balanced = options.find((o) => o.id === MATTE_MODEL_ID_BALANCED)!;
+    const quality = options.find((o) => o.id === MATTE_MODEL_ID_512_FP16)!;
+
+    expect(lite.enabled).toBe(true);
+    expect(balanced.enabled).toBe(true);
+    expect(balanced.recommended).toBe(true);
+    expect(quality.enabled).toBe(false);
+    expect(quality.disabledReason).toMatch(/mobile/i);
+
+    expect(defaultMatteModelIdFor({ mobile: true, hasWebGpu: true, hasShaderF16: true })).toBe(
+      MATTE_MODEL_ID_BALANCED,
+    );
+    // Forcing BiRefNet on mobile falls back to balanced instead of crashing
+    expect(
+      resolveSelectableMatteCandidate({ mobile: true, hasWebGpu: true, hasShaderF16: true }, MATTE_MODEL_ID_512_FP16),
+    ).toEqual({ id: MATTE_MODEL_ID_BALANCED, provider: 'wasm' });
+  });
+
+  it('enables all 3 models on desktop with WebGPU + shader-f16 and recommends BiRefNet 512', () => {
+    const env = { mobile: false, hasWebGpu: true, hasShaderF16: true };
+    const options = evaluateMatteModels(env);
+    expect(options.every((o) => o.enabled)).toBe(true);
+    expect(defaultMatteModelIdFor(env)).toBe(MATTE_MODEL_ID_512_FP16);
+    expect(resolveSelectableMatteCandidate(env, MATTE_MODEL_ID_BALANCED)).toEqual({
+      id: MATTE_MODEL_ID_BALANCED,
+      provider: 'wasm',
+    });
+  });
+
+  it('disables BiRefNet 512 on desktop without WebGPU or shader-f16 and recommends MODNet 512', () => {
+    const noGpu = evaluateMatteModels({ mobile: false, hasWebGpu: false, hasShaderF16: false });
+    expect(noGpu.find((o) => o.id === MATTE_MODEL_ID_512_FP16)?.enabled).toBe(false);
+    expect(noGpu.find((o) => o.id === MATTE_MODEL_ID_512_FP16)?.disabledReason).toMatch(/WebGPU/);
+    expect(defaultMatteModelIdFor({ mobile: false, hasWebGpu: false, hasShaderF16: false })).toBe(
+      MATTE_MODEL_ID_BALANCED,
+    );
+
+    const noF16 = evaluateMatteModels({ mobile: false, hasWebGpu: true, hasShaderF16: false });
+    expect(noF16.find((o) => o.id === MATTE_MODEL_ID_512_FP16)?.enabled).toBe(false);
+    expect(noF16.find((o) => o.id === MATTE_MODEL_ID_512_FP16)?.disabledReason).toMatch(/shader-f16/);
   });
 });

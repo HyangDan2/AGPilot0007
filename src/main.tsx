@@ -1,4 +1,5 @@
 import {applyTheme,useUIStore,SHARED_THEME_KEY} from './stores/uiStore';
+import {useEditorStore} from './stores/editorStore';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
@@ -8,7 +9,15 @@ import {installSemanticSessionRelease,startSemanticSolveWorker} from './engine/l
 import './index.css';
 
 applyTheme(useUIStore.getState().theme);
-installServiceWorkerUpdateHandover();
+installServiceWorkerUpdateHandover({
+  shouldDeferReload: () => {
+    const state = useEditorStore.getState();
+    return state.currentView === 'editor' || state.image !== null;
+  },
+  onUpdatePending: (apply) => {
+    useUIStore.getState().setSwUpdatePending(apply);
+  },
+});
 // WO-HF-04.2.1 (FIX-04) — object cuts run off the main thread from here on.
 startObjectSolveWorker();
 // WO-HF-04.3 — scene labelling runs off the main thread too (24 MB graph, WASM).

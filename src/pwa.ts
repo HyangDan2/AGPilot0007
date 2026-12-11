@@ -30,6 +30,13 @@ export interface UpdateHandoverOptions {
   reload?: () => void;
   readyTimeoutMs?: number;
   settleMs?: number;
+  /**
+   * When true, a newly activated worker will not interrupt the user with an
+   * immediate reload (e.g. while a photo is open in the editor). Instead,
+   * `onUpdatePending` receives a callback to apply the reload safely later.
+   */
+  shouldDeferReload?: () => boolean;
+  onUpdatePending?: (applyReload: () => void) => void;
 }
 
 export function installServiceWorkerUpdateHandover(options: UpdateHandoverOptions = {}): void {
@@ -39,17 +46,31 @@ export function installServiceWorkerUpdateHandover(options: UpdateHandoverOption
   const reload = options.reload ?? (() => window.location.reload());
   const readyTimeoutMs = options.readyTimeoutMs ?? READY_TIMEOUT_MS;
   const settleMs = options.settleMs ?? SETTLE_MS;
+  const shouldDeferReload = options.shouldDeferReload;
+  const onUpdatePending = options.onUpdatePending;
 
   // Only a page that was already controlled can be "updating"; a first install
   // must not reload the freshly opened app.
   const hadController = Boolean(registrationApi.controller);
   let reloading = false;
+  let pendingNotified = false;
 
   // The document reloads itself, after the new worker is active.
-  const reloadOnce = () => {
+  const reloadOnce = (force = false) => {
     if (!hadController || reloading) return;
     try {
       if (sessionStorage.getItem(RELOAD_FLAG) === '1') return;
+    } catch {
+      // Private mode: fall through, `reloading` still guards this page.
+    }
+    if (!force && shouldDeferReload?.()) {
+      if (!pendingNotified) {
+        pendingNotified = true;
+        onUpdatePending?.(() => reloadOnce(true));
+      }
+      return;
+    }
+    try {
       sessionStorage.setItem(RELOAD_FLAG, '1');
     } catch {
       // Private mode: fall through, `reloading` still guards this page.
@@ -66,10 +87,10 @@ export function installServiceWorkerUpdateHandover(options: UpdateHandoverOption
       .then(() => reload());
   };
 
-  registrationApi.addEventListener('controllerchange', reloadOnce);
+  registrationApi.addEventListener('controllerchange', () => reloadOnce(false));
   registrationApi.addEventListener('message', (event: MessageEvent) => {
     const type = (event.data as { type?: string } | null)?.type;
-    if (type === 'AGPILOT0007_SW_ACTIVATED') reloadOnce();
+    if (type === 'AGPILOT0007_SW_ACTIVATED') reloadOnce(false);
   });
 
   const checkForUpdate = () => {

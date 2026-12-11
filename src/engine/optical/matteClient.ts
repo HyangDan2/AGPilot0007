@@ -173,6 +173,8 @@ export class SubjectMatteRunner {
   private refineRunning: Promise<void> | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private ready = false;
+  private activeModelId: string | null = null;
+  private activeProvider: 'webgpu' | 'wasm' | null = null;
 
   constructor(options: RunnerOptions = {}) {
     this.workerFactory =
@@ -197,9 +199,18 @@ export class SubjectMatteRunner {
 
   /** Which model id a result from this runner would carry (for cache keys/labels). */
   get expectedModelId(): string {
+    if (this.activeModelId) return this.activeModelId;
     // `hasShaderF16: true` describes the documented first choice; a run reports
     // the model it actually built, and the panel keys the result cache on that.
     return planMatteRuntime({ mobile: this.mobile, mode: this.mode, hasShaderF16: true }).expectedModelId;
+  }
+
+  get loadedModelId(): string | null {
+    return this.ready ? this.activeModelId : null;
+  }
+
+  get loadedProvider(): 'webgpu' | 'wasm' | null {
+    return this.ready ? this.activeProvider : null;
   }
 
   get isMobile(): boolean {
@@ -219,6 +230,8 @@ export class SubjectMatteRunner {
       for (const pending of this.pending.values()) pending.reject(error);
       this.pending.clear();
       this.ready = false;
+      this.activeModelId = null;
+      this.activeProvider = null;
       // A terminated worker is the strongest release this side can perform.
       for (const waiter of this.releaseWaiters.values()) {
         waiter({ ok: true, message: 'Worker terminated', releaseMs: 0 });
@@ -240,6 +253,11 @@ export class SubjectMatteRunner {
         this.releaseWaiters.delete(message.id);
         const ok = message.ok !== false;
         this.ready = !ok;
+        // A confirmed release drops the resident model, so the panel stops showing it as loaded.
+        if (ok) {
+          this.activeModelId = null;
+          this.activeProvider = null;
+        }
         waiter({ ok, message: message.message, releaseMs: message.releaseMs });
         return;
       }
@@ -257,6 +275,8 @@ export class SubjectMatteRunner {
     }
     if (message.type === 'result') {
       this.ready = true;
+      this.activeModelId = message.modelId ?? resolveMatteModel().id;
+      this.activeProvider = message.provider ?? 'webgpu';
       pending.resolve({
         alpha: message.alpha,
         width: message.width,
@@ -268,8 +288,8 @@ export class SubjectMatteRunner {
         refineMs: message.refineMs,
         createMs: message.createMs,
         warmupMs: message.warmupMs,
-        modelId: message.modelId ?? resolveMatteModel().id,
-        provider: message.provider ?? 'webgpu',
+        modelId: this.activeModelId,
+        provider: this.activeProvider,
         sessionReused: message.sessionReused === true,
         timings: message.timings ?? { ...EMPTY_MATTE_TIMINGS },
       });
@@ -295,10 +315,34 @@ export class SubjectMatteRunner {
       });
       return;
     }
-
+    if (message.type === 'released') {
+      this.ready = false;
+      this.activeModelId = null;
+      this.activeProvider = null;
+      // `release`/`dispose` acknowledgements resolve the small bookkeeping promises below.
+      pending.resolve({
+        alpha: new Uint8Array(0),
+        width: 0,
+        height: 0,
+        lowAlpha: new Uint8Array(0),
+        lowSize: 0,
+        retryCrops: 0,
+        inferMs: 0,
+        refineMs: 0,
+        createMs: 0,
+        warmupMs: 0,
+        modelId: this.expectedModelId,
+        provider: 'wasm',
+        sessionReused: false,
+        timings: { ...EMPTY_MATTE_TIMINGS, releaseMs: message.releaseMs },
+      });
+      return;
+    }
     // `ready` (init/prewarm acknowledgement)
     if (message.type !== 'ready') return;
     this.ready = true;
+    this.activeModelId = message.modelId ?? this.expectedModelId;
+    this.activeProvider = message.provider ?? 'webgpu';
     pending.resolve({
       alpha: new Uint8Array(0),
       width: 0,
@@ -310,8 +354,8 @@ export class SubjectMatteRunner {
       refineMs: 0,
       createMs: message.createMs,
       warmupMs: message.warmupMs,
-      modelId: message.modelId ?? this.expectedModelId,
-      provider: message.provider ?? 'webgpu',
+      modelId: this.activeModelId,
+      provider: this.activeProvider,
       sessionReused: false,
       timings: message.timings ?? { ...EMPTY_MATTE_TIMINGS },
     });
@@ -371,7 +415,7 @@ export class SubjectMatteRunner {
     (this.idleTimer as { unref?: () => void } | null)?.unref?.();
   }
 
-  /** Loads module + weights and builds the session before the user asks. */
+  /** Loads module + weights and builds the session before the user asks (desktop-only legacy hook). */
   prewarm(onProgress?: MatteProgressHandler): Promise<MatteRunResult> {
     // Mobile never warms the model: the graph plus its session is what killed
     // the tab on iOS before the user ever pressed Auto subject.
@@ -405,6 +449,56 @@ export class SubjectMatteRunner {
   }
 
   /**
+   * Explicitly loads a user-selected, capability-gated model into the worker.
+   * Allowed on both mobile and desktop because the user initiates it and the
+   * model option is already gated to what this device can run safely.
+   */
+  loadModel(
+    modelId: string,
+    provider: 'webgpu' | 'wasm',
+    onProgress?: MatteProgressHandler,
+  ): Promise<MatteRunResult> {
+    this.clearIdleTimer();
+    if (this.ready && this.activeModelId === modelId) {
+      return Promise.resolve({
+        alpha: new Uint8Array(0),
+        width: 0,
+        height: 0,
+        lowAlpha: new Uint8Array(0),
+        lowSize: 0,
+        retryCrops: 0,
+        inferMs: 0,
+        refineMs: 0,
+        createMs: 0,
+        warmupMs: 0,
+        modelId,
+        provider: this.activeProvider ?? provider,
+        sessionReused: true,
+        timings: { ...EMPTY_MATTE_TIMINGS },
+      });
+    }
+    const run = this.serialize(() =>
+      this.send(
+        {
+          id: this.nextId++,
+          type: 'init',
+          ortUrl: this.ortUrl,
+          modelUrl: this.modelUrl,
+          mobile: this.mobile,
+          mode: this.mode,
+          modelId,
+          provider,
+        },
+        [],
+        onProgress,
+      ),
+    );
+    const schedule = () => this.scheduleIdleRelease();
+    void run.then(schedule, schedule);
+    return run;
+  }
+
+  /**
    * Runs auto segmentation on the given image source (never leaves the device).
    * The optional guide (editor preview canvas) drives edge-aware upsampling of
    * the model alpha to the working resolution.
@@ -416,6 +510,7 @@ export class SubjectMatteRunner {
     source: CanvasImageSource,
     onProgress?: MatteProgressHandler,
     guide?: CanvasImageSource | null,
+    options?: { modelId?: string; provider?: 'webgpu' | 'wasm' },
   ): Promise<MatteRunResult> {
     if (this.inflightSegment) return this.inflightSegment;
     this.clearIdleTimer();
@@ -451,6 +546,8 @@ export class SubjectMatteRunner {
           modelUrl: this.modelUrl,
           mobile: this.mobile,
           mode: this.mode,
+          ...(options?.modelId ? { modelId: options.modelId } : {}),
+          ...(options?.provider ? { provider: options.provider } : {}),
         },
         transfer,
         onProgress,

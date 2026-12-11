@@ -20,6 +20,7 @@ import { clampPreviewSize } from '../engine/platform/deviceProfile';
 import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/develop';
 import { geometryOutputSize } from '../engine/optical/geometry';
 import { LensBlurOverlay } from './optical/LensBlurOverlay';
+import { LensBlurOverlayPanel } from './optical/LensBlurOverlayPanel';
 import { GuidedUprightOverlay } from './geometry/GuidedUprightOverlay';
 import { isFeatureVisible } from '../config/featureVisibility';
 import { useMaskUiStore } from '../stores/maskUiStore';
@@ -1022,7 +1023,73 @@ export const Viewport: React.FC = () => {
             </div>
 
             {isColorMixerOpen&&mixerTool!=='none'&&<div data-testid="mixer-photo-tool" data-photo-overlay tabIndex={0} aria-label={mixerTool==='eyedropper'?'Pick a photo color':'Drag photo color to adjust'} className="absolute inset-0 z-10 cursor-crosshair touch-none outline-none" onPointerDown={mixerDown} onPointerMove={mixerMove} onPointerUp={mixerUp} onPointerCancel={e=>{e.stopPropagation();const g=mixerGesture.current;if(g?.pointerId===e.pointerId){commitMixerGesture();g.pointerId=null;}}} onKeyDown={e=>{if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();e.stopPropagation();applyTarget((e.key==='ArrowUp'?1:-1)*(e.shiftKey?10:1),true,true);}}}/>}
+            {image && isFeatureVisible('subjectMatteLensBlur') && isLensBlurDepthEditing && (
+              <div
+                data-testid="floating-matte-brush-bar"
+                className="absolute bottom-3 left-1/2 z-30 -translate-x-1/2 flex w-[calc(100%-1.5rem)] max-w-md flex-wrap items-center justify-center gap-1.5 rounded-xl border border-[color:var(--ui-border-2b3548)] bg-[var(--ui-bg-141822)]/95 px-2.5 py-2 text-[11px] shadow-xl backdrop-blur"
+              >
+                <button
+                  type="button"
+                  onClick={() => useMaskUiStore.getState().setLensPaintMode('subject')}
+                  aria-pressed={lensPaintMode === 'subject'}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    lensPaintMode === 'subject'
+                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-500 dark:text-indigo-300'
+                      : 'border-[color:var(--ui-border-2b3548)] text-[color:var(--ui-text-slate200)]'
+                  }`}
+                >
+                  + Add
+                </button>
+                <button
+                  type="button"
+                  onClick={() => useMaskUiStore.getState().setLensPaintMode('erase')}
+                  aria-pressed={lensPaintMode === 'erase'}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    lensPaintMode === 'erase'
+                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-500 dark:text-indigo-300'
+                      : 'border-[color:var(--ui-border-2b3548)] text-[color:var(--ui-text-slate200)]'
+                  }`}
+                >
+                  − Erase
+                </button>
+                <input
+                  type="range"
+                  aria-label="Brush size"
+                  min={0.02}
+                  max={0.4}
+                  step={0.01}
+                  value={lensBrushRadius}
+                  onChange={(e) => useMaskUiStore.getState().setLensBrushRadius(Number(e.target.value))}
+                  className="w-20 accent-indigo-500"
+                />
+                <button
+                  type="button"
+                  disabled={!useEditorStore.getState().canUndo}
+                  onClick={() => useEditorStore.getState().undo()}
+                  className="rounded-md border border-[color:var(--ui-border-2b3548)] px-2 py-1 text-[11px] text-[color:var(--ui-text-slate200)] disabled:opacity-40"
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  disabled={!useEditorStore.getState().canRedo}
+                  onClick={() => useEditorStore.getState().redo()}
+                  className="rounded-md border border-[color:var(--ui-border-2b3548)] px-2 py-1 text-[11px] text-[color:var(--ui-text-slate200)] disabled:opacity-40"
+                >
+                  Redo
+                </button>
+                <button
+                  type="button"
+                  data-testid="floating-matte-brush-done"
+                  onClick={() => useEditorStore.getState().setLensBlurDepthEditing(false)}
+                  className="rounded-md border border-indigo-600 bg-indigo-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-indigo-500"
+                >
+                  Done
+                </button>
+              </div>
+            )}
             <ColorMixerPanel />
+            <LensBlurOverlayPanel />
             {sharpeningMask&&<button type="button" data-photo-overlay onClick={()=>useEditorStore.getState().setSharpeningMask(false)} className="absolute right-3 top-3 z-30 rounded border border-[color:var(--ui-border-slate500)] bg-[var(--ui-bg-111722)] px-2 py-1 text-xs text-[color:var(--ui-text-amber-300)]">마스크 보기 종료 ×</button>}
             <DetailLoupe />
             <>{isToneCurveOpen && <Histogram bins={histogram} />}</>

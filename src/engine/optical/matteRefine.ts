@@ -33,6 +33,37 @@ export interface MatteRefineOptions {
 const TAPS = 3;
 const COLOR_LUT_MAX = 3 * 255 * 255;
 
+const spatialCache = new Map<number, Float32Array>();
+const colorLutCache = new Map<number, Float32Array>();
+
+function getSpatialKernel(spatialSigma: number): Float32Array {
+  let kernel = spatialCache.get(spatialSigma);
+  if (!kernel) {
+    kernel = new Float32Array(TAPS * TAPS);
+    const denom = 2 * spatialSigma * spatialSigma;
+    for (let oy = 0; oy < TAPS; oy++) {
+      for (let ox = 0; ox < TAPS; ox++) {
+        const dx = ox - 1;
+        const dy = oy - 1;
+        kernel[oy * TAPS + ox] = Math.exp(-(dx * dx + dy * dy) / denom);
+      }
+    }
+    spatialCache.set(spatialSigma, kernel);
+  }
+  return kernel;
+}
+
+function getColorLut(colorSigma: number): Float32Array {
+  let lut = colorLutCache.get(colorSigma);
+  if (!lut) {
+    lut = new Float32Array(COLOR_LUT_MAX + 1);
+    const colorDenom = 2 * colorSigma * colorSigma;
+    for (let index = 0; index <= COLOR_LUT_MAX; index++) lut[index] = Math.exp(-index / colorDenom);
+    colorLutCache.set(colorSigma, lut);
+  }
+  return lut;
+}
+
 export function refineMatteAlpha(input: MatteRefineInput, options: MatteRefineOptions = {}): Uint8Array {
   const { guide, width, height, lowGuide, lowAlpha, lowSize } = input;
   const spatialSigma = options.spatialSigma ?? 0.9;
@@ -42,17 +73,8 @@ export function refineMatteAlpha(input: MatteRefineInput, options: MatteRefineOp
   if (lowGuide.length !== lowSize * lowSize * 4) throw new Error('Low-res guide does not match lowSize');
   if (guide.length !== width * height * 4) throw new Error('Guide buffer does not match width x height');
 
-  const spatial = new Float32Array(TAPS * TAPS);
-  for (let oy = 0; oy < TAPS; oy++) {
-    for (let ox = 0; ox < TAPS; ox++) {
-      const dx = ox - 1;
-      const dy = oy - 1;
-      spatial[oy * TAPS + ox] = Math.exp(-(dx * dx + dy * dy) / (2 * spatialSigma * spatialSigma));
-    }
-  }
-  const colorLut = new Float32Array(COLOR_LUT_MAX + 1);
-  const colorDenom = 2 * colorSigma * colorSigma;
-  for (let index = 0; index <= COLOR_LUT_MAX; index++) colorLut[index] = Math.exp(-index / colorDenom);
+  const spatial = getSpatialKernel(spatialSigma);
+  const colorLut = getColorLut(colorSigma);
 
   const out = new Uint8Array(width * height);
   const scale = lowSize / width;

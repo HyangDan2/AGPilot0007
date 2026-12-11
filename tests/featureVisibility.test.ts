@@ -22,7 +22,8 @@ describe('feature visibility policy (HOTFIX — Mobile Legacy UI Removal)', () =
   it('has no Geometry / Local Masks renderer left in the shared tool stack', () => {
     const tools = read('src/components/PhaseTools.tsx');
     expect(tools).not.toMatch(/GeometryPanel|MaskControls|MaskListPanel|geometry-panel|mask-panel/);
-    expect(tools).toMatch(/isFeatureVisible\('subjectMatteLensBlur'\)/);
+    const lensOverlay = read('src/components/optical/LensBlurOverlayPanel.tsx');
+    expect(lensOverlay).toMatch(/isFeatureVisible\('subjectMatteLensBlur'\)/);
   });
 
   it('has no Geometry / Local Masks canvas entry point left in the viewport', () => {

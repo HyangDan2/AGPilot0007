@@ -133,6 +133,37 @@ describe('service-worker update handover (page side)', () => {
     await vi.advanceTimersByTimeAsync(3_200);
     expect(reload).toHaveBeenCalledTimes(1);
   });
+
+  it('defers reload while editor is active and reloads only when applied manually', async () => {
+    const fake = fakeContainer(true);
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: fake.container,
+      configurable: true,
+      writable: true,
+    });
+    let pendingApply: (() => void) | null = null;
+    installServiceWorkerUpdateHandover({
+      reload,
+      readyTimeoutMs: 3_000,
+      settleMs: 50,
+      shouldDeferReload: () => true,
+      onUpdatePending: (apply) => {
+        pendingApply = apply;
+      },
+    });
+
+    fake.dispatch('message', { type: 'AGPILOT0007_SW_ACTIVATED' });
+    fake.dispatch('controllerchange');
+    fake.releaseReady();
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(reload).not.toHaveBeenCalled();
+    expect(pendingApply).toBeTypeOf('function');
+
+    pendingApply!();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('beta handover worker script', () => {

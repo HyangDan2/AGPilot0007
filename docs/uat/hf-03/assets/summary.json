@@ -38,9 +38,9 @@
       0
     ],
     "parallelismDeg": 0,
-    "cropCoverage": 0.7438598805283693,
-    "validCoverage": 0.9363195571231879,
-    "cropOnPixels": "828×547",
+    "cropCoverage": 0.7599627830509049,
+    "validCoverage": 0.9430416343494151,
+    "cropOnPixels": "837×553",
     "skipped": false,
     "vanishingPoint": {
       "x": 0,
@@ -133,9 +133,9 @@
       0
     ],
     "parallelismDeg": 0,
-    "cropCoverage": 0.7910874722119173,
-    "validCoverage": 0.9666366944909208,
-    "cropOnPixels": "854×480",
+    "cropCoverage": 0.786735560408791,
+    "validCoverage": 0.9689971227803889,
+    "cropOnPixels": "852×479",
     "skipped": false,
     "vanishingPoint": null,
     "notes": "Horizon and its parallel used; both land level because they are parallel guides."
@@ -179,14 +179,14 @@
       0
     ],
     "parallelismDeg": 1.1063933312163477e-14,
-    "cropCoverage": 0.7955559139192717,
-    "validCoverage": 0.9516019921733951,
-    "cropOnPixels": "856×565",
+    "cropCoverage": 0.8054026143694728,
+    "validCoverage": 0.9575956661436871,
+    "cropOnPixels": "862×569",
     "skipped": false,
     "vanishingPoint": {
       "x": 0,
       "y": -3.583333333333339
     },
-    "notes": "Matte boundary vs subject edge: source-space matte 12.7 px mean / 106 px max; projected matte 1.4 px mean / 44 px max (113 rows)."
+    "notes": "Matte boundary vs subject edge: source-space matte 24.7 px mean / 138 px max; projected matte 3.3 px mean / 88 px max (114 rows)."
   }
 ]
