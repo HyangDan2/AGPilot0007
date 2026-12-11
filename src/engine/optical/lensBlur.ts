@@ -676,7 +676,8 @@ export function blurRgbaReference(
         if (useGuard && guardDepth) {
           const tapDepth = depthAt(guardDepth, width, height, su, sv);
           const centerGuardDepth = guardDepth[y * width + x];
-          weight *= 1 - plan.guardStrength * smoothstep(guardBand * 0.5, guardBand, Math.abs(tapDepth - centerGuardDepth));
+          const separation = plan.relativeDepth ? centerGuardDepth - tapDepth : Math.abs(centerGuardDepth - tapDepth);
+          weight *= 1 - plan.guardStrength * smoothstep(guardBand * 0.5, guardBand, separation);
         }
         // WO-HF-02 · WO-03 alpha tap guard — mirrors the shader branch exactly,
         // so the CPU reference and the WebGL gather stay the same curve.
@@ -834,7 +835,11 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
     if (u_q02_lens_guard.y > 0.0 && u_q02_lens_use_depth == 1) {
       vec2 tapDepth = texture(u_q02_lens_depth, suv).rg;
       float tapGuardDepth = u_q02_lens_guard_relative_depth ? tapDepth.g : tapDepth.r;
-      weight *= 1.0 - u_q02_lens_guard.y * smoothstep(band * 0.5, band, abs(tapGuardDepth - centerGuardDepth));
+      // Prevent foreground leaking into farther pixels. A defocused near edge
+      // can still gather the farther scene instead of keeping a hard cut-out.
+      float separation = centerGuardDepth - tapGuardDepth;
+      if (!u_q02_lens_guard_relative_depth) separation = abs(separation);
+      weight *= 1.0 - u_q02_lens_guard.y * smoothstep(band * 0.5, band, separation);
     }
     // WO-HF-02 · WO-03: alpha tap rejection. A tap that lands on the other
     // side of the subject boundary contributes nothing, so the gather cannot
