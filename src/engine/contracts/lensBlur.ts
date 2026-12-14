@@ -94,6 +94,8 @@ export interface LensBlurPlan {
    * when `halfRes`), not output resolution; null = procedural depth.
    */
   depth: Float32Array | null;
+  /** Gather-aligned normalized scene depth for occlusion, independent of packed CoC. */
+  relativeDepth?: Float32Array;
   /**
    * WO-HF-01.3 subject matte driving the FG/BG separation (alpha 1 = subject).
    * Present only on the matte path; the renderer uploads it once per object.

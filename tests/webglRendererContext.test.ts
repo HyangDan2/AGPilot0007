@@ -4,6 +4,7 @@ import { WebGL2FilmRenderer } from '../src/engine/renderer/webglRenderer';
 const harness = () => {
   const lose = vi.fn();
   const gl: any = {
+    isContextLost: vi.fn(() => false),
     deleteTexture: vi.fn(),
     deleteBuffer: vi.fn(),
     deleteVertexArray: vi.fn(),
@@ -47,6 +48,14 @@ describe('WebGL2FilmRenderer context lifecycle', () => {
 
     renderer.destroy();
     expect(lose).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a context lost before its browser event arrives', () => {
+    const { canvas, gl } = harness();
+    const renderer = new WebGL2FilmRenderer(canvas);
+    gl.isContextLost.mockReturnValue(true);
+    expect(renderer.isReady()).toBe(false);
+    renderer.destroy();
   });
 
   it('ignores webglcontextrestored after destroy', () => {

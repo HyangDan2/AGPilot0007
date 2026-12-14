@@ -227,7 +227,7 @@ describe('LensBlurPanel model selection & explicit load policy', () => {
 
     const select = document.body.querySelector<HTMLSelectElement>('[data-testid="matte-model-select"]')!;
     expect(select).not.toBeNull();
-    expect(select.value).toBe('modnet-512-fp16');
+    expect(select.value).toBe('u2netp-320-fp32-compat');
     const qualityOption = Array.from(select.options).find((o) => o.value === 'birefnet-lite-512-fp16');
     expect(qualityOption?.disabled).toBe(true);
   });
@@ -247,7 +247,7 @@ describe('LensBlurPanel model selection & explicit load policy', () => {
     });
 
     expect(runner.segment).toHaveBeenCalledTimes(1);
-    expect(runner.segments[0].options).toEqual({ modelId: 'modnet-512-fp16', provider: 'wasm' });
+    expect(runner.segments[0].options).toEqual({ modelId: 'u2netp-320-fp32-compat', provider: 'wasm' });
   });
 
   it('never auto-prewarms on desktop either, and loads only when Load button is clicked in the modal', async () => {

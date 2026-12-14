@@ -1,0 +1,35 @@
+{
+  "workOrder": "WO-P2-FINAL-CLOSURE REV.00",
+  "repository": "HyangDan2/AGPilot0007",
+  "validatedCodeSha": "265f11b9b16e52e179cdf73b0bc9348ea824539d",
+  "engineeringBranch": "feat/p2-final-closure",
+  "frozenBaseline": {
+    "main": "3b3c43a59d822897a6c377025205960a6e54c9b3",
+    "beta": "a9fac9e924dbcda55140091aba69584978478b8e",
+    "optical": "bb6fb5bac361ceb8c279d705ceec07e45e8c7bee"
+  },
+  "productAcceptance": "PENDING",
+  "originalPhotoUat": "UNVERIFIED",
+  "physicalDeviceUat": "UNVERIFIED",
+  "evidence": {
+    "filename": "AGPilot0007_WO-P2-FINAL-CLOSURE_265f11b_Evidence.zip",
+    "sizeBytes": 13179407,
+    "sha256": "d4538fe4a3ccbfdd93257690bd71f22f67969d3b9c936d16d3b47adc07578f59",
+    "entries": 104,
+    "verified": [
+      "ZIP CRC",
+      "internal SHA-256",
+      "validated code SHA"
+    ],
+    "delivery": "private local Engineering artifact",
+    "committedToGit": false
+  },
+  "finalHead": {
+    "ref": "refs/heads/feat/p2-final-closure",
+    "verification": "reported separately after Push"
+  },
+  "betaMerged": false,
+  "mainMerged": false,
+  "deployed": false,
+  "phase3Started": false
+}

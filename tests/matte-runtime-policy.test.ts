@@ -105,7 +105,7 @@ describe('runtime override parsing', () => {
 });
 
 describe('evaluateMatteModels capability gating', () => {
-  it('disables BiRefNet 512 on mobile and enables U2-Netp + MODNet 512 (recommended)', () => {
+  it('defaults mobile to U2-Netp and keeps the existing explicit MODNet option', () => {
     const options = evaluateMatteModels({ mobile: true, hasWebGpu: true, hasShaderF16: true });
     const lite = options.find((o) => o.id === MATTE_MODEL_ID_LITE)!;
     const balanced = options.find((o) => o.id === MATTE_MODEL_ID_BALANCED)!;
@@ -113,17 +113,18 @@ describe('evaluateMatteModels capability gating', () => {
 
     expect(lite.enabled).toBe(true);
     expect(balanced.enabled).toBe(true);
-    expect(balanced.recommended).toBe(true);
+    expect(lite.recommended).toBe(true);
+    expect(balanced.recommended).toBe(false);
     expect(quality.enabled).toBe(false);
     expect(quality.disabledReason).toMatch(/mobile/i);
 
     expect(defaultMatteModelIdFor({ mobile: true, hasWebGpu: true, hasShaderF16: true })).toBe(
-      MATTE_MODEL_ID_BALANCED,
+      MATTE_MODEL_ID_LITE,
     );
-    // Forcing BiRefNet on mobile falls back to balanced instead of crashing
+    // Keep the mobile fallback even when a caller requests unavailable BiRefNet.
     expect(
       resolveSelectableMatteCandidate({ mobile: true, hasWebGpu: true, hasShaderF16: true }, MATTE_MODEL_ID_512_FP16),
-    ).toEqual({ id: MATTE_MODEL_ID_BALANCED, provider: 'wasm' });
+    ).toEqual({ id: MATTE_MODEL_ID_LITE, provider: 'wasm' });
   });
 
   it('enables all 3 models on desktop with WebGPU + shader-f16 and recommends BiRefNet 512', () => {

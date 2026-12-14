@@ -45,6 +45,20 @@ export const MAX_TAPS = 64;
 export const DEPTH_GUARD_BAND = 0.08;
 export const DEPTH_GUARD_STRENGTH = 1;
 
+/**
+ * WO-HF-06.1 — CoC-aware prefilter contract.
+ *
+ * A finite tap set turns the aperture integral into a quadrature on a lattice of
+ * spacing `cell = maxCocPx * sqrt(pi / taps)`. Source detail finer than that
+ * spacing aliases into a repeating grid, so each tap reads a prefiltered copy of
+ * the scene (mip level chosen per pixel) whose footprint is a fixed fraction of
+ * the cell. Half a cell keeps the extra blur inside the aperture PSF while
+ * removing the frequencies the gather cannot resolve. Below ~1 texel the level is
+ * 0 and the gather is byte-identical to the HF-05 baseline.
+ */
+export const PSF_PREFILTER_FOOTPRINT = 0.5;
+export const PSF_PREFILTER_MAX_LEVEL = 4;
+
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 const EPSILON = 1e-6;
 
@@ -86,6 +100,44 @@ function insideAperture(theta: number, radius: number, aperture: ApertureShape):
   const roundness = clamp(aperture.roundness, 0, 1);
   const limit = roundness + (1 - roundness) * polygonRadius(theta, aperture.blades, aperture.rotation);
   return radius <= limit;
+}
+
+/**
+ * Tap cell radius in pixels for a CoC radius: an area-uniform aperture PSF with
+ * `taps` samples has one sample per `pi * R^2 / taps` px^2, i.e. a cell radius of
+ * `R * sqrt(pi / taps)`. This is the gather's effective sample spacing, and the
+ * footprint the prefilter has to cover.
+ */
+export function psfCellPx(cocPx: number, taps: number): number {
+  return Math.max(0, finite(cocPx, 0)) * Math.sqrt(Math.PI / Math.max(1, Math.floor(finite(taps, 1))));
+}
+
+/**
+ * Mip level for the CoC-aware source prefilter (fractional: GPUs sample two
+ * levels trilinearly). 0 means "no prefilter" and is returned for every CoC
+ * whose scaled footprint is at most one texel, so small-CoC frames keep the
+ * baseline gather exactly.
+ */
+export function psfPrefilterLevel(
+  cocPx: number,
+  taps: number,
+  maxLevel = PSF_PREFILTER_MAX_LEVEL,
+): number {
+  const cell = psfCellPx(cocPx, taps) * PSF_PREFILTER_FOOTPRINT;
+  if (!(cell > 1)) return 0;
+  return Math.min(Math.max(0, maxLevel), Math.log2(cell));
+}
+
+/** LOD in the actual source texel grid (scene, plate or tile crop). */
+export function planPrefilterLevel(
+  source: { width: number; height: number },
+  cocShortSide: number,
+  tapCount: number,
+  maxLevel = PSF_PREFILTER_MAX_LEVEL,
+): number {
+  const shortSide = Math.min(source.width, source.height);
+  const usable = Math.max(0, Math.min(maxLevel, Math.floor(Math.log2(Math.max(1, shortSide)))));
+  return psfPrefilterLevel(cocShortSide * shortSide, tapCount, usable);
 }
 
 /**
@@ -465,6 +517,60 @@ function sampleBilinear(
   }
 }
 
+interface MipLevel {
+  data: Float32Array;
+  width: number;
+  height: number;
+}
+
+/** Box-filtered 2x2 mip chain, mirroring `GL_LINEAR_MIPMAP_LINEAR` generation. */
+function buildMipChain(src: Float32Array, width: number, height: number, levels: number): MipLevel[] {
+  const mips: MipLevel[] = [{ data: src, width, height }];
+  for (let level = 1; level <= levels; level++) {
+    const previous = mips[level - 1];
+    const w = Math.max(1, previous.width >> 1);
+    const h = Math.max(1, previous.height >> 1);
+    const data = new Float32Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.min(previous.width - 1, x * 2);
+        const x1 = Math.min(previous.width - 1, x * 2 + 1);
+        const y0 = Math.min(previous.height - 1, y * 2);
+        const y1 = Math.min(previous.height - 1, y * 2 + 1);
+        const i00 = (y0 * previous.width + x0) * 4;
+        const i10 = (y0 * previous.width + x1) * 4;
+        const i01 = (y1 * previous.width + x0) * 4;
+        const i11 = (y1 * previous.width + x1) * 4;
+        for (let c = 0; c < 4; c++) {
+          data[(y * w + x) * 4 + c] =
+            (previous.data[i00 + c] + previous.data[i10 + c] + previous.data[i01 + c] + previous.data[i11 + c]) * 0.25;
+        }
+      }
+    }
+    mips.push({ data, width: w, height: h });
+  }
+  return mips;
+}
+
+/** Trilinear fetch across the prefilter chain (`level` may be fractional). */
+function sampleMip(
+  mips: readonly MipLevel[],
+  level: number,
+  u: number,
+  v: number,
+  out: number[],
+): void {
+  const clamped = Math.max(0, Math.min(mips.length - 1, level));
+  const low = Math.floor(clamped);
+  const high = Math.min(mips.length - 1, low + 1);
+  const frac = clamped - low;
+  sampleBilinear(mips[low].data, mips[low].width, mips[low].height, u, v, out);
+  if (frac <= 1e-4 || high === low) return;
+  const other = [0, 0, 0, 0];
+  sampleBilinear(mips[high].data, mips[high].width, mips[high].height, u, v, other);
+  for (let c = 0; c < 4; c++) out[c] = out[c] * (1 - frac) + other[c] * frac;
+}
+
 function depthAt(
   depth: Float32Array,
   width: number,
@@ -509,7 +615,7 @@ export function blurRgbaReference(
   width: number,
   height: number,
   plan: LensBlurPlan,
-  options: { guard?: boolean } = {},
+  options: { guard?: boolean; prefilter?: boolean } = {},
 ): Float32Array {
   if (src.length !== width * height * 4) throw new Error('RGBA buffer size mismatch');
   if (width !== plan.width || height !== plan.height) throw new Error('Lens plan size mismatch');
@@ -519,10 +625,23 @@ export function blurRgbaReference(
   const scaleV = Math.max(1, 1 / aspect);
   const guardBand = Math.max(plan.guardBand, 1e-4);
   const boost = plan.highlightBoost;
+  const guardDepth = plan.relativeDepth ?? plan.depth;
   const alphaGuard = plan.alphaMode && plan.alpha ? clamp(finite(plan.alphaGuard, 0), 0, 1) : 0;
   const taps = tapsFromPsf(plan);
   const out = new Float32Array(src.length);
   const sample = [0, 0, 0, 0];
+  // The reference consumes linear-light RGB. Prefilter uses this array's grid.
+  const shortSide = Math.min(width, height);
+  const maxLevel = Math.max(
+    0,
+    Math.min(PSF_PREFILTER_MAX_LEVEL, Math.floor(Math.log2(Math.max(1, shortSide)))),
+  );
+  const mips =
+    options.prefilter !== false &&
+    maxLevel > 0 &&
+    psfPrefilterLevel(plan.maxCocShortSide * shortSide, plan.tapCount, maxLevel) > 0
+      ? buildMipChain(src, width, height, maxLevel)
+      : null;
 
   for (let y = 0; y < height; y++) {
     const v = (y + 0.5) / height;
@@ -542,6 +661,7 @@ export function blurRgbaReference(
       }
       const du = coc / scaleU;
       const dv = coc / scaleV;
+      const prefilterLevel = mips ? planPrefilterLevel({ width, height }, coc, plan.tapCount, maxLevel) : 0;
       const centerAlpha = alphaGuard > 0 && plan.alpha ? sampleAlpha(plan.alpha, u, v) : 0;
       let r = 0;
       let g = 0;
@@ -550,11 +670,14 @@ export function blurRgbaReference(
       for (const tap of taps) {
         const su = u + tap.offset.x * du;
         const sv = v + tap.offset.y * dv;
-        sampleBilinear(src, width, height, su, sv, sample);
+        if (mips && prefilterLevel > 0) sampleMip(mips, prefilterLevel, su, sv, sample);
+        else sampleBilinear(src, width, height, su, sv, sample);
         let weight = tap.weight;
-        if (useGuard && plan.depth) {
-          const tapDepth = depthAt(plan.depth, width, height, su, sv);
-          weight *= 1 - plan.guardStrength * smoothstep(guardBand * 0.5, guardBand, Math.abs(tapDepth - centerDepth));
+        if (useGuard && guardDepth) {
+          const tapDepth = depthAt(guardDepth, width, height, su, sv);
+          const centerGuardDepth = guardDepth[y * width + x];
+          const separation = plan.relativeDepth ? centerGuardDepth - tapDepth : Math.abs(centerGuardDepth - tapDepth);
+          weight *= 1 - plan.guardStrength * smoothstep(guardBand * 0.5, guardBand, separation);
         }
         // WO-HF-02 · WO-03 alpha tap guard — mirrors the shader branch exactly,
         // so the CPU reference and the WebGL gather stay the same curve.
@@ -616,6 +739,7 @@ uniform int u_q02_lens_alpha_composite;
 uniform int u_q02_lens_plate_mode;
 uniform int u_q02_lens_taps;
 uniform int u_q02_lens_use_depth;
+uniform bool u_q02_lens_guard_relative_depth;
 uniform float u_q02_lens_aspect;
 uniform float u_q02_lens_focus_plane;
 uniform float u_q02_lens_focus_range;
@@ -624,27 +748,46 @@ uniform float u_q02_lens_max_coc;
 uniform vec4 u_q02_lens_guard;
 uniform float u_q02_lens_highlight_boost;
 uniform float u_q02_lens_alpha_guard;
+// WO-HF-06.1 — CoC-aware source prefilter: x = tap cell radius per unit CoC at
+// source texels, y = highest valid mip, z = source short side in texels.
+uniform vec3 u_q02_lens_prefilter;
+uniform vec3 u_q02_lens_plate_prefilter;
+uniform sampler2D u_q02_lens_boundary;
+uniform float u_q02_lens_boundary_scale;
 
-float q02_lens_depth(vec2 uv) {
-  if (u_q02_lens_use_depth == 1) return texture(u_q02_lens_depth, uv).r;
+vec2 q02_lens_depth(vec2 uv) {
+  if (u_q02_lens_use_depth == 1) return texture(u_q02_lens_depth, uv).rg;
   vec2 scale = vec2(max(1.0, u_q02_lens_aspect), max(1.0, 1.0 / u_q02_lens_aspect));
   vec2 p = (uv - 0.5) * scale;
   float maxRadius = 0.5 * length(scale);
-  return clamp(length(p) / maxRadius, 0.0, 1.0);
+  return vec2(clamp(length(p) / maxRadius, 0.0, 1.0));
 }
 
 float q02_lens_alpha(vec2 uv) {
-  vec2 span = max(u_q02_lens_alpha_rect.zw - u_q02_lens_alpha_rect.xy, vec2(1e-6));
-  vec2 local = clamp((uv - u_q02_lens_alpha_rect.xy) / span, 0.0, 1.0);
-  return texture(u_q02_lens_alpha, local).r;
+  vec2 frame = mix(u_q02_lens_alpha_rect.xy, u_q02_lens_alpha_rect.zw, clamp(uv, 0.0, 1.0));
+  return texture(u_q02_lens_alpha, frame).r;
 }
 
-vec3 q02_lens_source(vec3 fallback, vec2 uv) {
-  if (u_q02_lens_alpha_mode == 1) {
-    vec4 plate = texture(u_q02_lens_plate, uv);
-    if (plate.a > 0.001) return plate.rgb;
-  }
-  return fallback;
+// The plate stores (linear RGB * validity, validity) at every level.
+vec3 q02_lens_source(vec3 fallback, vec2 uv, float lod) {
+  vec4 plate = textureLod(u_q02_lens_plate, uv, lod);
+  if (plate.a <= 0.001 && lod > 0.0) plate = textureLod(u_q02_lens_plate, uv, 0.0);
+  return plate.a > 0.001 ? plate.rgb / plate.a : fallback;
+}
+
+float q02_lens_lod(float coc, vec3 prefilter) {
+  if (prefilter.y <= 0.0) return 0.0;
+  float footprint = coc * prefilter.z * prefilter.x;
+  return clamp(log2(max(footprint, 1e-4)), 0.0, prefilter.y);
+}
+
+float q02_lens_scene_lod(vec2 uv, float lod) {
+  if (lod <= 0.0 || u_q02_lens_boundary_scale <= 0.0) return lod;
+  float distance = textureLod(u_q02_lens_boundary, uv, 0.0).r * 255.0;
+  // Include bilinear support at both trilinear levels. Round the limit down
+  // so the wider level cannot pull in texels across the guide boundary.
+  float support = (distance - 1.5) * u_q02_lens_boundary_scale * 0.5;
+  return min(lod, floor(log2(max(support, 1.0))));
 }
 
 float q02_lens_coc(float depth) {
@@ -654,32 +797,55 @@ float q02_lens_coc(float depth) {
 
 vec3 q02_lens_blur(vec3 color, vec2 uv) {
   if (u_q02_lens_taps < 2) return color;
-  float centerDepth = q02_lens_depth(uv);
-  float coc = q02_lens_coc(centerDepth);
+  vec2 centerDepth = q02_lens_depth(uv);
+  float coc = q02_lens_coc(centerDepth.r);
+  float centerGuardDepth = u_q02_lens_guard_relative_depth ? centerDepth.g : centerDepth.r;
   if (coc < 1e-5) return color;
   vec2 scale = vec2(max(1.0, u_q02_lens_aspect), max(1.0, 1.0 / u_q02_lens_aspect));
   vec2 step_uv = coc / scale;
   float band = max(u_q02_lens_guard.x, 1e-4);
+  float centerAlpha = u_q02_lens_alpha_mode == 1 ? q02_lens_alpha(uv) : 0.0;
+  bool usePlate = u_q02_lens_alpha_mode == 1 && u_q02_lens_plate_mode == 1 &&
+    (u_q02_lens_alpha_composite == 1 || centerAlpha < 0.25);
+  float lod = q02_lens_lod(coc, usePlate ? u_q02_lens_plate_prefilter : u_q02_lens_prefilter);
+  bool checkBoundary = !usePlate && lod > 0.0 && u_q02_lens_boundary_scale > 0.0;
+  bool checkAlpha = u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_guard > 0.0;
+  if ((checkBoundary || checkAlpha) && u_q02_lens_boundary_scale > 0.0) {
+    float distance = textureLod(u_q02_lens_boundary, uv, 0.0).r * 255.0;
+    float radius = coc * u_q02_lens_prefilter.z;
+    float safeRadius = (distance - 1.5) * u_q02_lens_boundary_scale;
+    checkBoundary = checkBoundary && safeRadius <= radius + 2.0 * exp2(ceil(lod));
+    // The distance map marks every intermediate alpha (6..249), and both
+    // sides of any binary jump. Keep a further texel of margin for matte
+    // bilinear sampling. On either certified plateau the alpha weight is one.
+    bool plateau = u_q02_lens_guard.w > 0.0 &&
+      (centerAlpha <= 5.0 / 255.0 || centerAlpha >= 250.0 / 255.0);
+    checkAlpha = checkAlpha && (!plateau || safeRadius - u_q02_lens_boundary_scale <= radius);
+  }
   vec3 sum = vec3(0.0);
   float total = 0.0;
   for (int i = 0; i < 64; i++) {
     if (i >= u_q02_lens_taps) break;
     vec4 tap = texelFetch(u_q02_lens_psf, ivec2(i, 0), 0);
     vec2 suv = uv + tap.xy * step_uv;
-    vec3 sampled = (u_q02_lens_alpha_mode == 1 && u_q02_lens_plate_mode == 1)
-      ? q02_lens_source(color, suv)
-      : texture(u_q02_lens_scene, suv).rgb;
+    vec3 sampled = usePlate
+      ? q02_lens_source(color, suv, lod)
+      : textureLod(u_q02_lens_scene, suv, checkBoundary ? q02_lens_scene_lod(suv, lod) : lod).rgb;
     float weight = tap.z;
     if (u_q02_lens_guard.y > 0.0 && u_q02_lens_use_depth == 1) {
-      float tapDepth = texture(u_q02_lens_depth, suv).r;
-      weight *= 1.0 - u_q02_lens_guard.y * smoothstep(band * 0.5, band, abs(tapDepth - centerDepth));
+      vec2 tapDepth = texture(u_q02_lens_depth, suv).rg;
+      float tapGuardDepth = u_q02_lens_guard_relative_depth ? tapDepth.g : tapDepth.r;
+      // Prevent foreground leaking into farther pixels. A defocused near edge
+      // can still gather the farther scene instead of keeping a hard cut-out.
+      float separation = centerGuardDepth - tapGuardDepth;
+      if (!u_q02_lens_guard_relative_depth) separation = abs(separation);
+      weight *= 1.0 - u_q02_lens_guard.y * smoothstep(band * 0.5, band, separation);
     }
     // WO-HF-02 · WO-03: alpha tap rejection. A tap that lands on the other
     // side of the subject boundary contributes nothing, so the gather cannot
     // smear subject colour outward (halo, ghosting) or background colour
     // inward.
-    if (u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_guard > 0.0) {
-      float centerAlpha = q02_lens_alpha(uv);
+    if (checkAlpha) {
       float tapAlpha = q02_lens_alpha(suv);
       weight *= 1.0 - u_q02_lens_alpha_guard * smoothstep(0.2, 0.8, abs(tapAlpha - centerAlpha));
     }
@@ -695,14 +861,14 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
 }
 
 vec3 q02_lens_composite(vec3 scene, vec2 uv) {
-  vec3 blurred = q02_lens_blur(scene, uv);
   // Subject mode composites the sharp scene back under the matte; depth mode
   // leaves the CoC curve in charge of sharpness (WO-HF-02 · WO-03).
   if (u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_composite == 1) {
     float a = clamp(q02_lens_alpha(uv), 0.0, 1.0);
-    return mix(blurred, scene, a);
+    if (a >= 1.0) return scene;
+    return mix(q02_lens_blur(scene, uv), scene, a);
   }
-  return blurred;
+  return q02_lens_blur(scene, uv);
 }
 `;
 
@@ -710,9 +876,9 @@ vec3 q02_lens_composite(vec3 scene, vec2 uv) {
  * GLSL ES 3.00 seed/refine pass for the background plate. The scene and alpha
  * textures are sampled in the gather's scene space (v flipped once by the
  * caller), and the output target keeps that same orientation so the gather can
- * sample it with the same uv. `u_q02_plate_seed = 1` builds normalized
- * convolution over background pixels only; `0` propagates existing plate
- * values inward so a subject-sized area without background evidence is filled
+ * sample it with the same uv. Mode 2 reduces validity-weighted scene texels
+ * to plate resolution. Mode 1 builds a background neighborhood, and mode 0
+ * propagates that estimate inward so regions without evidence are filled
  * from its surroundings instead of borrowing foreground colour.
  */
 export const LENS_PLATE_FRAGMENT = /* glsl */ `
@@ -725,20 +891,40 @@ uniform float u_q02_plate_radius;
 uniform int u_q02_plate_seed;
 
 float q02_plate_alpha(vec2 uv) {
-  vec2 span = max(u_q02_plate_alpha_rect.zw - u_q02_plate_alpha_rect.xy, vec2(1e-6));
-  vec2 local = clamp((uv - u_q02_plate_alpha_rect.xy) / span, 0.0, 1.0);
-  return texture(u_q02_plate_alpha, local).r;
+  vec2 frame = mix(u_q02_plate_alpha_rect.xy, u_q02_plate_alpha_rect.zw, clamp(uv, 0.0, 1.0));
+  return texture(u_q02_plate_alpha, frame).r;
 }
 
-vec4 q02_plate_sample(vec2 uv) {
-  // Only clearly background pixels vote: a boundary pixel is a fg/bg blend and
-  // would otherwise reintroduce the very colour the plate exists to exclude.
-  float background = clamp((0.25 - clamp(q02_plate_alpha(uv), 0.0, 1.0)) / 0.25, 0.0, 1.0);
-  if (background <= 0.004) return vec4(0.0);
-  return vec4(texture(u_q02_plate_scene, uv).rgb, background);
+vec4 q02_plate_texel(ivec2 texel, ivec2 size) {
+  vec2 uv = (vec2(texel) + 0.5) / vec2(size);
+  // Weight each scene texel before interpolation can import foreground color.
+  float validity = clamp((0.25 - q02_plate_alpha(uv)) / 0.25, 0.0, 1.0);
+  if (validity <= 0.004) return vec4(0.0);
+  return vec4(texelFetch(u_q02_plate_scene, texel, 0).rgb * validity, validity);
+}
+
+vec4 q02_plate_downsample() {
+  ivec2 size = textureSize(u_q02_plate_scene, 0);
+  vec2 scale = vec2(size) * u_q02_plate_texel;
+  vec2 lo = floor(gl_FragCoord.xy) * scale;
+  vec2 hi = (floor(gl_FragCoord.xy) + 1.0) * scale;
+  ivec2 start = ivec2(floor(lo));
+  vec4 sum = vec4(0.0);
+  // Plate dimensions are ceil(scene / 2). A footprint spans at most three texels.
+  for (int y = 0; y < 3; y++) {
+    for (int x = 0; x < 3; x++) {
+      ivec2 texel = start + ivec2(x, y);
+      vec2 weight = max(vec2(0.0), min(hi, vec2(texel + 1)) - max(lo, vec2(texel)));
+      if (weight.x * weight.y > 0.0) {
+        sum += q02_plate_texel(min(texel, size - 1), size) * weight.x * weight.y;
+      }
+    }
+  }
+  return sum / (scale.x * scale.y);
 }
 
 vec4 q02_plate_build(vec2 uv) {
+  if (u_q02_plate_seed == 2) return q02_plate_downsample();
   if (u_q02_plate_seed == 1) {
     vec2 step_uv = u_q02_plate_radius * u_q02_plate_texel;
     vec3 sum = vec3(0.0);
@@ -747,12 +933,12 @@ vec4 q02_plate_build(vec2 uv) {
       float r = sqrt((float(i) + 0.5) / 16.0);
       float theta = float(i) * ${GOLDEN_ANGLE.toFixed(8)};
       vec2 offset = vec2(cos(theta), sin(theta)) * r * step_uv;
-      vec4 offsetSample = q02_plate_sample(clamp(uv + offset, vec2(0.0), vec2(1.0)));
-      sum += offsetSample.rgb * offsetSample.a;
+      vec4 offsetSample = textureLod(u_q02_plate_prev, uv + offset, 0.0);
+      sum += offsetSample.rgb;
       total += offsetSample.a;
     }
     if (total <= 1e-6) return vec4(0.0);
-    return vec4(sum / total, total / 16.0);
+    return vec4(sum, total) / 16.0;
   }
   vec4 current = texture(u_q02_plate_prev, uv);
   if (current.a > 0.0) return current;
@@ -763,10 +949,10 @@ vec4 q02_plate_build(vec2 uv) {
     float theta = (float(i) / 8.0) * 6.28318530718;
     vec2 offset = vec2(cos(theta), sin(theta)) * step_uv;
     vec4 neighbour = texture(u_q02_plate_prev, clamp(uv + offset, vec2(0.0), vec2(1.0)));
-    sum += neighbour.rgb * neighbour.a;
+    sum += neighbour.rgb;
     total += neighbour.a;
   }
   if (total <= 1e-6) return vec4(0.0);
-  return vec4(sum / total, (total / 8.0) * 0.5);
+  return vec4(sum, total) / 16.0;
 }
 `;
