@@ -33,7 +33,6 @@ export interface LensStagePlan {
 
 export interface PlanLensStageOptions {
   depthBuffer?: Float32Array;
-  alphaBuffer?: Float32Array;
   /** Depth map for this photo; null/undefined when it has not been computed. */
   depth?: DepthField | null;
 }
@@ -51,7 +50,6 @@ export function planLensStage(
     if (options.depth) {
       const hybrid = planHybridLensBlur(normalized, outputSize, capability, options.depth, alpha, {
         depthBuffer: options.depthBuffer,
-        alphaBuffer: options.alphaBuffer,
         focus: { manualDepth: normalized.depthFocus, manualRange: normalized.depthFocusRange },
       });
       if (hybrid) return { plan: hybrid.plan, hybrid, fallback: 'none', depthRequested };

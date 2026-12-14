@@ -43,6 +43,7 @@ test('multi-select copy/paste applies chosen groups to the selection with one un
   const strip = await openWorkspace(page, dir);
   await expect(strip.getByText('3 photos', { exact: true })).toBeVisible();
 
+  await expect(strip.getByRole('button', { name: 'Edit photo-0.png', exact: true })).toHaveAttribute('data-active', 'true');
   await page.getByLabel('Exposure', { exact: true }).fill('0.8');
 
   await page.getByTestId('copy-paste-open').click();
@@ -58,6 +59,7 @@ test('multi-select copy/paste applies chosen groups to the selection with one un
   await strip.getByRole('button', { name: 'Edit photo-1.png', exact: true }).click();
   await strip.getByRole('button', { name: 'Edit photo-2.png', exact: true }).click({ modifiers: ['Shift'] });
   await expect(strip.getByTestId('workspace-selection-count')).toHaveText('2 selected');
+  await expect(strip.getByRole('button', { name: 'Edit photo-2.png', exact: true })).toHaveAttribute('data-active', 'true');
   await expect(page.getByLabel('Exposure', { exact: true })).toHaveValue('0');
 
   await page.getByTestId('copy-paste-open').click();
@@ -81,7 +83,14 @@ test('geometry paste rotates a selected photo and the batch export is rotated fu
   const strip = await openWorkspace(page, dir);
   await expect(strip.getByText('2 photos', { exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Rotate right 90 degrees' }).click();
+  await expect(strip.getByRole('button', { name: 'Edit photo-0.png', exact: true })).toHaveAttribute('data-active', 'true');
+  // Rotation stays readable for legacy recipes after the legacy controls were removed.
+  await page.evaluate(async () => {
+    const modulePath = '/src/stores/editorStore.ts';
+    const { useEditorStore } = await import(/* @vite-ignore */ modulePath) as typeof import('../../src/stores/editorStore');
+    const editor = useEditorStore.getState();
+    editor.setGeometry({ ...editor.geometry, rotation: 90 });
+  });
   await page.getByTestId('copy-paste-open').click();
   const dialog = page.getByTestId('copy-paste-dialog');
   for (const group of ['film', 'tone', 'grain', 'curves', 'camera', 'colorMixer', 'sharpening', 'optical', 'localAdjustments']) {
@@ -93,6 +102,7 @@ test('geometry paste rotates a selected photo and the batch export is rotated fu
 
   await strip.getByRole('button', { name: 'Edit photo-1.png', exact: true }).click();
   await expect(strip.getByTestId('workspace-selection-count')).toHaveText('1 selected');
+  await expect(strip.getByRole('button', { name: 'Edit photo-1.png', exact: true })).toHaveAttribute('data-active', 'true');
   await page.getByTestId('copy-paste-open').click();
   await dialog.getByTestId('paste-parameters').click();
   await expect(dialog.getByTestId('copy-paste-status')).toContainText('Pasted to 1 photo');

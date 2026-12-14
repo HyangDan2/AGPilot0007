@@ -1,0 +1,140 @@
+{
+  "workOrder": "WO-P2-BETA-INTEGRATION",
+  "repository": "HyangDan2/AGPilot0007",
+  "generatedAt": "2026-12-15T02:40:00+09:00",
+  "phase": "Phase 2 — Beta Integration & UAT Readiness",
+  "branches": {
+    "integration": "chore/p2-beta-integration",
+    "target": "beta",
+    "untouched": "main"
+  },
+  "baseline": {
+    "main": "3b3c43a59d822897a6c377025205960a6e54c9b3",
+    "betaBeforeIntegration": "a9fac9e924dbcda55140091aba69584978478b8e",
+    "engineeringHead": "d3ef00a39d2f7d535920a826fd286bfd1f73c43c",
+    "validatedCode": "265f11b9b16e52e179cdf73b0bc9348ea824539d",
+    "mergeBase": "a9fac9e924dbcda55140091aba69584978478b8e",
+    "betaUniqueCommits": 0,
+    "engineeringUniqueCommits": 25,
+    "integrationMergeTreeIdenticalToEngineeringHead": true
+  },
+  "build": {
+    "node": "v22.24.0",
+    "npm": "10.9.9",
+    "dependencyInstall": "npm ci (clean, 22s)",
+    "typeCheck": "tsc --noEmit (0 errors)",
+    "unitTests": { "passed": 1012, "skipped": 21, "files": 116, "runner": "vitest" },
+    "betaBuild": "npm run build:beta (PASS, dist-beta 220 MB)",
+    "productionBuild": "npm run build (PASS, dist)",
+    "generatedLuts": "public/luts committed (generate-luts run in CI)",
+    "pwa": {
+      "precacheEntries": 58,
+      "precacheKiB": 12736,
+      "cacheId": "film-studio-beta",
+      "scope": "/AGPilot0007/beta/",
+      "startUrl": "/AGPilot0007/beta/",
+      "handoverScript": "sw-beta-handover.js",
+      "modelsPrecacheExcluded": true
+    },
+    "assets": {
+      "base": "/AGPilot0007/beta/",
+      "models": [
+        "birefnet-lite-512-fp16.onnx",
+        "depth-anything-v2-small-q4f16.onnx",
+        "modnet-512-fp16.onnx",
+        "pp-mobileseg-base-ade20k.onnx",
+        "u2netp.onnx"
+      ],
+      "ort": ["ort/1.31.1/ort.webgpu.min.mjs", "ort/1.31.1/ort-wasm-simd-threaded.asyncify.mjs", "ort/1.31.1/ort-wasm-simd-threaded.asyncify.wasm"]
+    }
+  },
+  "biGates": {
+    "BI-G01": "PASS",
+    "BI-G02": "PASS",
+    "BI-G03": "PASS",
+    "BI-G04": "PASS",
+    "BI-G05": "PASS",
+    "BI-G06": "PASS",
+    "BI-G07": "PASS",
+    "BI-G08": "PASS",
+    "BI-G09": "PASS",
+    "BI-G10": "PENDING"
+  },
+  "btSmoke": {
+    "environment": "Chromium 158.0.8127.18 headless (Playwright 1.65), WebGL2 SwiftShader, WebGPU adapter unavailable",
+    "target": "built dist-beta served at /AGPilot0007/beta/",
+    "BT-01": "PASS",
+    "BT-02": "PASS",
+    "BT-03": "PASS",
+    "BT-04": "PASS",
+    "BT-05": "PARTIAL (UI PASS, subject-matte inference UNVERIFIED — no WebGPU adapter)",
+    "BT-06": "PASS",
+    "BT-07": "PARTIAL (controls PASS on a real depth map, bokeh pixels UNVERIFIED — software WebGL)",
+    "BT-08": "PASS",
+    "BT-09": "PASS",
+    "BT-10": "PASS",
+    "BT-11": "PASS",
+    "BT-12": "PASS",
+    "BT-13": "PASS",
+    "BT-14": "PASS (Pixel 7 emulation; physical device UNVERIFIED)",
+    "BT-15": "PENDING"
+  },
+  "repositorySpecsOnBundle": {
+    "navigation": "10 PASS",
+    "export+batch-export+adjustment-recipe+curve-endpoints": "10 PASS",
+    "develop-wiring+workflow+color-mixer": "11 PASS, 1 skip, 2 FAIL (dev-only module import)",
+    "responsive": "8 PASS",
+    "video-workspace": "3 PASS, 1 skip",
+    "mobile-ui-parity": "2 FAIL, 4 skip (spec drift: asserts removed testid lens-blur-section and 'no local masks on phone')",
+    "notRunnableOnBundle": [
+      "color-mixer (partly), geometry-contract, geometry-preview-export, lens-blur-*, mask-editor, workspace-cp3, workspace-detail, retro90 — import ../../src modules (dev server only)",
+      "optical-*, source-stage-*, hf06*, p2-optical-closure, render-parity — target /tools/*.html harness pages not shipped in the bundle",
+      "ios-crash-hotfix — imports /src/stores/* (dev server only; passes on dev server)"
+    ]
+  },
+  "phase2FrozenVerdicts": {
+    "P2-G06": "FAIL",
+    "P2-G07": "FAIL",
+    "P2-G09": "FAIL",
+    "P2-G10": "FAIL",
+    "HF-06.1-G06": "FAIL",
+    "HF-06.1-G07": "FAIL",
+    "aperturePSF": "NO-GO",
+    "poOriginalPhotoUat": "UNVERIFIED",
+    "physicalDevice": "UNVERIFIED"
+  },
+  "evidence": {
+    "filename": "AGPilot0007_WO-P2-FINAL-CLOSURE_265f11b_Evidence.zip",
+    "sizeBytes": 13179407,
+    "sha256": "d4538fe4a3ccbfdd93257690bd71f22f67969d3b9c936d16d3b47adc07578f59",
+    "recovery": "EVIDENCE_UNAVAILABLE",
+    "searched": ["repository tree", "releases (engineering-wo-hf-06.1.1, engineering-wo-hf-06.1.3)", "actions artifacts (53)", "code search"],
+    "note": "Manifest declares committedToGit=false, private local engineering artifact."
+  },
+  "newDefects": [],
+  "rollback": {
+    "betaSha": "a9fac9e924dbcda55140091aba69584978478b8e",
+    "lastSuccessfulBetaDeploy": {
+      "runId": 47758463659,
+      "sha": "a9fac9e924dbcda55140091aba69584978478b8e",
+      "completedAt": "2026-12-07T05:43:57Z"
+    },
+    "procedure": "Reset beta to the rollback SHA and let .github/workflows/beta.yml deploy again."
+  },
+  "deployment": {
+    "status": "PENDING",
+    "url": "https://hyangdan2.github.io/AGPilot0007/beta/",
+    "workflow": ".github/workflows/beta.yml (push: branches: [beta])",
+    "deployedSha": null,
+    "verifiedSha": null,
+    "liveSmoke": null,
+    "pwaUpdate": null
+  },
+  "guardrails": {
+    "mainMerged": false,
+    "releaseOrTagCreated": false,
+    "phase3Started": false,
+    "forcePushUsed": false,
+    "poIntermediateApprovalRequested": false
+  }
+}

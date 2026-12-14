@@ -226,3 +226,38 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - **Export 준비 게이트**: `src/engine/local/maskExportGate.ts`가 활성 마스크의 `objectPending`/`semanticPending`/`matteMissing`(matte 로딩 중)을 기다리고, `objectFailed`/`semanticFailed`/matte 없음은 레이어 이름과 이유를 담아 명시적으로 차단합니다. Export 다이얼로그는 `waiting` 단계에서 최대 45초 대기 후 차단 메시지를 보여줍니다. 마스크가 pending/failed인 채로 조용히 빠진 PNG를 내보내지 않습니다.
 - **검증**: `npx vitest run tests/model-residency* tests/semantic-worker-reliability.test.ts tests/lens-depth-cache.test.ts tests/mask-export-gate.test.ts tests/depth-runner.test.ts`, `npx tsc --noEmit`, `npm run build`. 실사진 UAT: `LD_LIBRARY_PATH=/workspace/.libs node tools/qa/hf05-uat.mjs --out docs/uat/hf-05/assets --shots /workspace/downloads/agpilot0007-hf05` (`--only 1,3`). 결과는 `docs/uat/hf-05-release-stabilization.md`.
 - 이 컨테이너는 `RLIMIT_DATA` 2GB라 세 모델을 한 렌더러에서 연속 로드할 때 워커 종료 없이는 탭이 죽습니다. 위 “residency 해제 시 워커 종료”는 그 한도 안에서 시나리오 3을 통과시키는 조건이기도 합니다. 실기기(iOS/Android) GPU·메모리 수치는 `PO UAT`로 분리합니다.
+
+## Optical Sampling (WO-HF-06.1)
+
+- **Prefilter 계약**: `src/engine/optical/lensBlur.ts`의 `psfCellPx`/`psfPrefilterLevel`/`planPrefilterLevel`이
+  탭 cell(`R·√(π/N)`)과 mip level(`log2(cell·0.5)`)을 정합니다. level 0은 prefilter 없음이며 기존 경로와
+  바이트 단위로 동일합니다. `shortSide`는 **출력** 해상도입니다(preview/export/타일 동일 level).
+- **렌더러**: `RenderTarget.ensure(w,h,mipmapped)` + `generateMips()`. mip 생성이 실패하면 `0`을 돌려주고
+  호출자는 `u_q02_lens_prefilter.y=0`(level 0)으로 폴백합니다. lens scene target만 mip을 가지며, prefilter가
+  필요 없는 plan에서는 mip 체인을 만들지 않습니다.
+- **CPU 레퍼런스**: `blurRgbaReference(src, w, h, plan, { guard, prefilter })`. `prefilter:false`가 HF-05
+  기준 동작이고, 기본값이 개선 경로입니다. GLSL `textureLod`와 같은 삼선형 mip 샘플을 씁니다.
+- **검증**: `npx vitest run tests/hf061-prefilter.test.ts tests/lens-blur.test.ts tests/alpha-psf.test.ts tests/hybrid-optics.test.ts tests/lens-tiled.test.ts`.
+- **측정 도구** (`tools/hf061/`, 모두 `vite-node`로 실행):
+  - `isolation.ts` — 단계별 원인 사다리(탭 수/guard/boost/preview) vs 면적 적분 reference
+  - `gallery.ts` — PSF 분포·Impulse·조리개별 Bokeh·배경 확대·Preview/Export Diff 갤러리 생성
+  - `gpu-run.ts` — 실제 GLSL chunk를 WebGL2(SwiftShader)로 렌더해 GPU/CPU parity·프레임 타임 측정
+    (`LD_LIBRARY_PATH=/workspace/work/hf061/chromelibs/usr/lib/x86_64-linux-gnu`)
+  - 결과: `downloads/agpilot0007_hf061/`, 해설: `docs/hf-06/WO-HF-06.1-optical-sampling.md`
+
+## HF-06.1.1 렌즈 블러 검증
+
+- 렌즈 블러가 활성화되면 최종 필름 색상을 선형광 RGBA16F로 기록한다. Subject는 선형광 Plate에서 모으고 Matte로 선명한 장면을 합성한다. Depth는 CoC가 선명도를 결정하며 Matte와 Depth 경계 보호를 유지한다.
+- Scene mip에는 선형 RGB와 이미지 알파를, Plate mip에는 유효도로 가중한 선형 RGB와 유효도를 저장한다. 네이티브 생성 또는 면적 가중 Custom Pass를 사용한다. 둘 다 불가능한 경우 선형 Level 0으로 제한한다.
+- 제품 렌더러 검증은 `PW_PROJECT=chromium npx playwright test tests/e2e/hf0611-product.spec.ts`로 실행한다. 기존 Guided Upright 갤러리가 포함된 전체 단위 검사에는 `HF03_OUT=.private/hf-06-1-1/hf03 npm test`를 사용해 생성물을 격리한다.
+- Vite 개발 서버를 `npm run dev -- --host 127.0.0.1 --port 5191 --strictPort`로 실행한 뒤 `node --experimental-strip-types tools/hf0611/sweep.ts`로 선형광 스윕을 재현한다. 환경 및 비교 측정 명령은 [HF-06.1.1 작업 문서](hf-06/WO-HF-06.1.1-optical-contract-correction.md)를 참고한다.
+- 후속 광학 검증에서는 `HF0611_OUT=.private/hf-06-1-2/...`로 기존 측정과 출력을 분리한다. `HF0611_EXPERIMENTS=1`로 PSF 진단 후보를 평가하고 `HF0611_TRIALS=3`으로 시작 순서를 교대한 GPU 비교를 실행할 수 있다. 외곽 보간 지표는 독립 진단이며 인수 기준은 기존 지표를 유지한다. [후속 교정 보고서](hf-06/WO-HF-06.1.2-optical-quality-closure.md)
+- HF-06.1.3의 면적 적분 레퍼런스와 방향별 계측은 `npx vitest run tests/hf0613-calibration.test.ts`, PSF 후보 래스터는 `npx vite-node tools/hf0613/reconstruct.ts`로 재현한다. 출력 기본 위치는 `.private/hf-06-1-3/optical`이다.
+- Vite에서 최종 작업 트리(5191)와 기준선(5192)을 제공하고 `HF0613_LABEL=B2 HF0613_CODE_SHA=<sha> HF0613_OUT=.private/hf-06-1-3/final-gpu node --experimental-strip-types tools/hf0613/pairedGpu.ts`로 하드웨어를 교대 계측한다. B0 트리에 Product Harness가 없으면 `tools/hf0611/product.html`과 `product.ts`를 임시로 준비한다. B1 대조는 `HF0613_BASE_LABEL=B1`과 `HF0613_BASE_SHA=<frozen-sha>`를 지정한다. `HF0613_REAL_DEPTH_ONLY=1`은 HF‑02의 보존된 실사진 심도에서 별도 진단을 실행한다.
+- `tests/e2e/hf0613-optics.spec.ts`는 WebGL2 RGBA16F level readback과 Matte/Depth 보호를 검증한다. 공식 GPU 표본은 Metal/하드웨어 GPU와 Timer Query를 요구한다. [HF-06.1.3 판정 및 증적](hf-06/WO-HF-06.1.3-aperture-reconstruction.md)
+
+## Phase 2 Integrated Closure
+
+- Depth 모드의 CoC는 상대 심도와 기존 depth brush에서 계산한다. Matte는 자동 초점 및 가림 경계의 입력이다. Subject 모드의 Plate와 합성은 동일한 경로를 유지한다.
+- Preview, 단일 프레임 Export 및 타일 Export가 같은 CoC 곡선을 사용한다. 타일 crop을 전체 프레임 mip 격자에 맞추고 RG32F depth를 GPU 예산에 반영한다. 고해상도 홀수 프레임은 [Phase 2 판정](phase2/final-closure/FINAL_SCORECARD.md)의 제한을 확인한다.
+- `PW_PROJECT=chromium npx playwright test tests/e2e/p2-optical-closure.spec.ts tests/e2e/hf0611-product.spec.ts tests/e2e/hf0613-optics.spec.ts`로 포화 CoC 간 가림, GPU Export 실패, 컨텍스트 복구 및 float mip을 확인한다.

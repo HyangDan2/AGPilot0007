@@ -78,17 +78,20 @@ export function resampleAlpha(
   width: number,
   height: number,
   out?: Float32Array,
+  region?: { x: number; y: number; frameWidth: number; frameHeight: number },
 ): Float32Array {
   const count = width * height;
   const result = out && out.length === count ? out : new Float32Array(count);
-  const scaleX = alpha.width / width;
-  const scaleY = alpha.height / height;
+  const scaleX = alpha.width / (region?.frameWidth ?? width);
+  const scaleY = alpha.height / (region?.frameHeight ?? height);
+  const originX = region?.x ?? 0;
+  const originY = region?.y ?? 0;
   for (let y = 0; y < height; y++) {
-    const y0 = Math.min(alpha.height - 1, Math.floor(y * scaleY));
-    const y1 = Math.max(y0 + 1, Math.min(alpha.height, Math.floor((y + 1) * scaleY)));
+    const y0 = Math.min(alpha.height - 1, Math.floor((y + originY) * scaleY));
+    const y1 = Math.max(y0 + 1, Math.min(alpha.height, Math.floor((y + originY + 1) * scaleY)));
     for (let x = 0; x < width; x++) {
-      const x0 = Math.min(alpha.width - 1, Math.floor(x * scaleX));
-      const x1 = Math.max(x0 + 1, Math.min(alpha.width, Math.floor((x + 1) * scaleX)));
+      const x0 = Math.min(alpha.width - 1, Math.floor((x + originX) * scaleX));
+      const x1 = Math.max(x0 + 1, Math.min(alpha.width, Math.floor((x + originX + 1) * scaleX)));
       let sum = 0;
       let total = 0;
       for (let sy = y0; sy < y1; sy++) {
@@ -113,8 +116,9 @@ export function alphaDepthField(
   width: number,
   height: number,
   out?: Float32Array,
+  region?: Parameters<typeof resampleAlpha>[4],
 ): Float32Array {
-  const coverage = resampleAlpha(alpha, width, height, out);
+  const coverage = resampleAlpha(alpha, width, height, out, region);
   for (let index = 0; index < coverage.length; index++) coverage[index] = 1 - coverage[index];
   return coverage;
 }
