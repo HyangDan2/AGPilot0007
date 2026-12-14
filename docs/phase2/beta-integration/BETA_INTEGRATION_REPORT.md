@@ -1,8 +1,8 @@
 # WO-P2-BETA-INTEGRATION · Beta 통합 및 UAT 준비 보고
 
-2026-12-15 KST · Film Studio Phase 2 · **PO UAT READY (PENDING LIVE DEPLOY RECORD)**
+2026-12-15 KST · Film Studio Phase 2 · **PO UAT READY · Beta 배포 완료**
 
-Phase 2 검증 코드를 Beta에 통합하고, 배포 대상 번들 자체를 스모크했다. Phase 2의 FAIL·UNVERIFIED 판정은 하나도 바꾸지 않았다. 이 문서는 통합·검증·스모크의 실행 결과만 기록하며, 배포 후 확인값은 [릴리스 매니페스트](BETA_RELEASE_MANIFEST.json)의 `deployment` 항목에 이어서 기록한다.
+Phase 2 검증 코드를 Beta에 통합하고, 배포 대상 번들 자체를 스모크했다. Phase 2의 FAIL·UNVERIFIED 판정은 하나도 바꾸지 않았다. 이 문서는 통합·검증·스모크의 실행 결과를 기록하며, 배포 단계의 중단 사유와 해결 절차는 9장과 [릴리스 매니페스트](BETA_RELEASE_MANIFEST.json) `deployment` 항목에 있다.
 
 ## 1. 기준선
 
@@ -98,3 +98,25 @@ Phase 2 검증 코드를 Beta에 통합하고, 배포 대상 번들 자체를 �
 ## 8. PO UAT
 
 절차·재현 조건·읽는 법은 [PO UAT 안내](PO_UAT_GUIDE.md)에 있다. Phase 2에서 열린 FAIL/UNVERIFIED(P2‑G06/G07/G09/G10, HF‑06.1 G06/G07, Aperture PSF NO‑GO, PO 원본 사진·실기기)는 이번 통합으로 상태가 바뀌지 않았고, UAT에서 그 항목을 다시 확인해야 한다.
+
+## 9. 배포 실행 결과
+
+PR #30을 beta에 병합(`0b9198c`)하자 Beta 워크플로가 시작됐다. 첫 실행(run 49353055119)은 빌드 단계(`npm ci`, `generate-luts`, `npm test`, `build:beta`, 아티팩트 업로드)를 모두 통과했지만, Pages 조립 직전의 "Fetch approved production snapshot" 단계에서 중단됐다.
+
+**원인은 이번 통합과 무관한 기존 인프라 조건이다.** `tools/deployment/fetch-production.mjs`는 승인된 production 스냅샷을 요구한다. main `3b3c43a`(2026‑12‑10, `src/index.css` 글꼴 스택 변경)의 `github-pages` 아티팩트는 보존되어 있지 않고(저장소 전체 0건), 남아 있던 최신 `production-root` 스냅샷의 `mainSha`는 `dba3a8f`(2026‑11‑18)라 build inputs가 달라 승인되지 않았다. 그래서 스크립트가 설계대로 배포를 거부했다. 마지막 Beta 배포 성공이 2026‑12‑07(main 변경 전)인 것과 일치한다.
+
+PO 결정에 따라 **main 콘텐츠를 바꾸지 않은 채 기존 main 배포 run 48506979871을 재실행**해 승인 스냅샷을 새로 만들고(`github-pages` 아티팩트 생성 확인), Beta 워크플로를 다시 실행했다.
+
+| 단계 | run | 결과 |
+| --- | --- | --- |
+| main 재실행 (3b3c43a) | 48506979871 | success · `github-pages` 아티팩트 생성 |
+| Beta 배포 (0b9198c) | 49355005090 | build-beta success · deploy success |
+
+### 라이브 검증 (https://hyangdan2.github.io/AGPilot0007/beta/)
+
+- 배포 문서가 `assets/index-CMyaflf1.js`를 참조하고, 앱 메뉴의 빌드 ID는 **`0b9198c-beta`** — 병합 커밋과 일치한다.
+- 서비스 워커가 라이브 범위(`https://hyangdan2.github.io/AGPilot0007/beta/`)로 등록·제어되고, 캐시는 `film-studio-beta-precache-v2-…` 58 엔트리다. 배포된 `sw.js`는 `sw-beta-handover.js`를 import하고 현재 자산과 `index.html` revision을 프리캐시에 포함한다.
+- 사진 진입·편집기 마운트 후 Depth 모드를 실행해 **`Ready`**까지 확인했다. 모델·ORT 요청은 모두 라이브 Beta 베이스 경로(`…/beta/models/…`, `…/beta/ort/1.31.1/…`)로만 나갔고 외부 CDN 요청은 없었다. 페이지 오류 0.
+- 프로덕션 사이트(`/AGPilot0007/`)도 200으로 정상이며 기존 main 빌드를 그대로 게시한다.
+
+롤백이 필요하면 beta를 `a9fac9e924dbcda55140091aba69584978478b8e`로 되돌려 재배포하면 된다.

@@ -15,7 +15,7 @@ WO-P2-BETA-INTEGRATION · 2026-12-15 KST · 판정은 실행 증거에만 근거
 | BI-G07 정적 자산·모델 경로·Base URL | PASS | 기본 모델 5종·ORT 1.31.1 동봉, 런타임 요청이 같은 오리진 `/models/`·`/ort/`. `index.html`·manifest·registerSW가 `/AGPilot0007/beta/` 정합. |
 | BI-G08 PWA SW·캐시 버전 | PASS | `cacheId: film-studio-beta`, precache 58 / 12,736 KiB, scope·allowlist 정합, `sw-beta-handover.js` importScripts 유지, `models/**` 프리캐시 제외. |
 | BI-G09 Beta 번들 스모크 | PASS | BT-01~BT-14 실행 완료(아래 표). AI Subject Matte 추론과 보케 픽셀은 환경 한계로 UNVERIFIED로 명시. |
-| BI-G10 Beta 배포·라이브 검증 | PENDING | 배포 후 기록: 배포 SHA, 라이브 스모크, PWA 갱신. |
+| BI-G10 Beta 배포·라이브 검증 | PASS | PR #30 병합(`0b9198c`) → Beta run **49355005090** build-beta·deploy 모두 success (Pages URL https://hyangdan2.github.io/AGPilot0007/beta/). 라이브 문서는 `assets/index-CMyaflf1.js`, 앱 메뉴 빌드 ID **`0b9198c-beta`** = 병합 커밋. 라이브에서 SW 활성·제어, 캐시 `film-studio-beta-precache-v2-…` 58 엔트리, Depth 모델·ORT가 라이브 베이스 경로에서 로드되어 `Ready`까지 확인. |
 
 ## BT Smoke (빌드 산출물 `dist-beta` 대상, Chromium 158 headless)
 
@@ -35,7 +35,7 @@ WO-P2-BETA-INTEGRATION · 2026-12-15 KST · 판정은 실행 증거에만 근거
 | BT-12 | Batch Export | PASS | 다중 사진 워크스페이스에서 Batch Export 진입 노출. 상세 흐름은 `batch-export.spec.ts` 1 PASS. |
 | BT-13 | Video Workspace | PASS | 3초 클립 적재·타임라인·Trim(0.50–1.50s)·등급 적용 Export·취소/재시도까지 `video-workspace.spec.ts` 3 PASS. |
 | BT-14 | 모바일 브라우저(에뮬레이션) | PASS | Pixel 7 프로필 390×844: 가로 오버플로 0, Tools 시트 5탭·phase-tools 노출, 프리뷰 최장변 ≤1024, 진입·시트 동안 모델·런타임 요청 0. **실기기 UNVERIFIED**. |
-| BT-15 | PWA 갱신·새 버전 로딩 | PENDING | 배포 시 이전 빌드→새 빌드 교체로 검증하고 이 항목과 BI-G10에 기록한다. |
+| BT-15 | PWA 갱신·새 버전 로딩 | PASS | 이전 빌드(`index-73ktCUlY`, `018c39f`)를 서빙한 상태에서 새 빌드(`index-DiP3DNjP`, `6dfc6b3`)로 교체 → SW 갱신·자동 1회 새로고침·문서 자산이 모두 새 빌드로 전환, 구/신 혼합 로딩 0. 라이브에서는 배포된 `sw.js`가 `sw-beta-handover.js`를 import하고 현재 자산(`index-CMyaflf1.js`)과 `index.html` revision을 프리캐시에 포함하며, 등록 범위가 라이브 베이스와 일치함을 확인했다. |
 
 ## Phase 2 동결 판정 (변경 없음)
 
