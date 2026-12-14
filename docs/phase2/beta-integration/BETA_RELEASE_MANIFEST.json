@@ -1,7 +1,7 @@
 {
   "workOrder": "WO-P2-BETA-INTEGRATION",
   "repository": "HyangDan2/AGPilot0007",
-  "generatedAt": "2026-12-15T02:40:00+09:00",
+  "generatedAt": "2026-12-15T03:15:00+09:00",
   "phase": "Phase 2 — Beta Integration & UAT Readiness",
   "branches": {
     "integration": "chore/p2-beta-integration",
@@ -23,7 +23,12 @@
     "npm": "10.9.9",
     "dependencyInstall": "npm ci (clean, 22s)",
     "typeCheck": "tsc --noEmit (0 errors)",
-    "unitTests": { "passed": 1012, "skipped": 21, "files": 116, "runner": "vitest" },
+    "unitTests": {
+      "passed": 1012,
+      "skipped": 21,
+      "files": 116,
+      "runner": "vitest"
+    },
     "betaBuild": "npm run build:beta (PASS, dist-beta 220 MB)",
     "productionBuild": "npm run build (PASS, dist)",
     "generatedLuts": "public/luts committed (generate-luts run in CI)",
@@ -45,7 +50,11 @@
         "pp-mobileseg-base-ade20k.onnx",
         "u2netp.onnx"
       ],
-      "ort": ["ort/1.31.1/ort.webgpu.min.mjs", "ort/1.31.1/ort-wasm-simd-threaded.asyncify.mjs", "ort/1.31.1/ort-wasm-simd-threaded.asyncify.wasm"]
+      "ort": [
+        "ort/1.31.1/ort.webgpu.min.mjs",
+        "ort/1.31.1/ort-wasm-simd-threaded.asyncify.mjs",
+        "ort/1.31.1/ort-wasm-simd-threaded.asyncify.wasm"
+      ]
     }
   },
   "biGates": {
@@ -58,7 +67,7 @@
     "BI-G07": "PASS",
     "BI-G08": "PASS",
     "BI-G09": "PASS",
-    "BI-G10": "PENDING"
+    "BI-G10": "PASS"
   },
   "btSmoke": {
     "environment": "Chromium 158.0.8127.18 headless (Playwright 1.65), WebGL2 SwiftShader, WebGPU adapter unavailable",
@@ -77,7 +86,7 @@
     "BT-12": "PASS",
     "BT-13": "PASS",
     "BT-14": "PASS (Pixel 7 emulation; physical device UNVERIFIED)",
-    "BT-15": "PENDING"
+    "BT-15": "PASS (local swap update + live SW/cache verification)"
   },
   "repositorySpecsOnBundle": {
     "navigation": "10 PASS",
@@ -108,7 +117,12 @@
     "sizeBytes": 13179407,
     "sha256": "d4538fe4a3ccbfdd93257690bd71f22f67969d3b9c936d16d3b47adc07578f59",
     "recovery": "EVIDENCE_UNAVAILABLE",
-    "searched": ["repository tree", "releases (engineering-wo-hf-06.1.1, engineering-wo-hf-06.1.3)", "actions artifacts (53)", "code search"],
+    "searched": [
+      "repository tree",
+      "releases (engineering-wo-hf-06.1.1, engineering-wo-hf-06.1.3)",
+      "actions artifacts (53)",
+      "code search"
+    ],
     "note": "Manifest declares committedToGit=false, private local engineering artifact."
   },
   "newDefects": [],
@@ -122,13 +136,60 @@
     "procedure": "Reset beta to the rollback SHA and let .github/workflows/beta.yml deploy again."
   },
   "deployment": {
-    "status": "PENDING",
+    "status": "PASS",
     "url": "https://hyangdan2.github.io/AGPilot0007/beta/",
-    "workflow": ".github/workflows/beta.yml (push: branches: [beta])",
-    "deployedSha": null,
-    "verifiedSha": null,
-    "liveSmoke": null,
-    "pwaUpdate": null
+    "workflow": ".github/workflows/beta.yml",
+    "pullRequest": 30,
+    "mergeCommitSha": "0b9198c981c53c8f64b068a32818c427ea4c83e5",
+    "deployedSha": "0b9198c981c53c8f64b068a32818c427ea4c83e5",
+    "verifiedSha": "6dfc6b37e6887f65296cf19e994213818c2dc7db",
+    "verifiedShaNote": "6dfc6b3 = integration branch head smoke-tested locally; 0b9198c = merge commit with an identical tree, deployed and verified live.",
+    "buildId": "0b9198c-beta",
+    "liveAssets": {
+      "indexJs": "assets/index-CMyaflf1.js",
+      "css": "assets/index-C662-dMf.css"
+    },
+    "runs": {
+      "betaFirstAttempt": {
+        "id": 49353055119,
+        "result": "failure",
+        "failedStep": "Fetch approved production snapshot",
+        "ciBuildSteps": "all success",
+        "note": "pre-existing approved-snapshot staleness, not caused by this work order"
+      },
+      "mainRerun": {
+        "id": 48506979871,
+        "sha": "3b3c43a59d822897a6c377025205960a6e54c9b3",
+        "result": "success",
+        "purpose": "regenerate approved production artifact without changing main content"
+      },
+      "betaDeploy": {
+        "id": 49355005090,
+        "result": "success",
+        "jobs": "build-beta success, deploy success"
+      }
+    },
+    "liveSmoke": {
+      "result": "PASS",
+      "buildIdInApp": "0b9198c-beta",
+      "swScope": "https://hyangdan2.github.io/AGPilot0007/beta/",
+      "swCache": "film-studio-beta-precache-v2-https://hyangdan2.github.io/AGPilot0007/beta/",
+      "swPrecacheEntries": 58,
+      "handoverImported": true,
+      "depthInference": "Ready on live build",
+      "externalCdnRequests": 0,
+      "pageErrors": 0
+    },
+    "pwaUpdate": {
+      "localSwapTest": "PASS (previous build 018c39f -> new build 6dfc6b3, auto reload, no mixed loading)",
+      "live": "PASS (deployed sw.js precaches the current asset hash and imports sw-beta-handover.js; scope matches live base)"
+    },
+    "productionSite": {
+      "url": "https://hyangdan2.github.io/AGPilot0007/",
+      "status": 200,
+      "indexJs": "assets/index-CmwtVPTI.js"
+    },
+    "note": "Deployment ran after PO approval to rerun the unchanged main deploy workflow (content identical) so the approved production snapshot could be regenerated."
   },
   "guardrails": {
     "mainMerged": false,
