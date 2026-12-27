@@ -13,7 +13,7 @@ import { persistRecipesVerified } from '../../poc/q04/persistence';
  * selection (the open photo); paste writes the active photo through one undo
  * step and every other selected photo through its saved session.
  */
-export function CopyPasteHost() {
+export function CopyPasteHost({ inline = false }: { inline?: boolean } = {}) {
   const entries = useWorkspaceStore((state) => state.entries);
   const selection = useWorkspaceStore((state) => state.selection);
   const activeId = useWorkspaceStore((state) => state.activeId);
@@ -66,15 +66,19 @@ export function CopyPasteHost() {
         data-testid="copy-paste-open"
         aria-label="Copy and paste parameters"
         onClick={() => setOpen(true)}
-        className="fixed left-4 z-30 flex items-center gap-2 rounded-full border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-121722)] px-3 py-2 text-xs font-semibold text-[color:var(--ui-text-slate200)] shadow-lg hover:border-amber-400"
-        style={{ bottom: `calc(${stripHeight}px + 4.5rem)` }}
+        className={
+          inline
+            ? 'flex items-center gap-1 rounded border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-111722)] px-2 py-0.5 text-[10px] font-semibold text-[color:var(--ui-text-slate200)] hover:border-amber-400 cursor-pointer shrink-0'
+            : 'fixed left-4 z-30 flex items-center gap-2 rounded-full border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-121722)] px-3 py-2 text-xs font-semibold text-[color:var(--ui-text-slate200)] shadow-lg hover:border-amber-400'
+        }
+        style={inline ? undefined : { bottom: `calc(${stripHeight}px + 4.5rem)` }}
       >
-        <ClipboardPaste className="h-4 w-4 text-[color:var(--ui-text-amber-400)]" />
+        <ClipboardPaste className={inline ? 'h-3 w-3 text-[color:var(--ui-text-amber-400)]' : 'h-4 w-4 text-[color:var(--ui-text-amber-400)]'} />
         Copy/Paste
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) setOpen(false); }}>
           <div
             role="dialog"
             aria-modal="true"

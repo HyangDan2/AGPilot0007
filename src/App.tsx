@@ -17,12 +17,10 @@ import { AdjustmentPanel } from './components/AdjustmentPanel';
 import { MobileControls } from './components/MobileControls';
 import { RecipeModal } from './components/RecipeModal';
 import { ExportModal } from './components/ExportModal';
-import { BatchExportHost } from './components/q04/BatchExportHost';
-import { CopyPasteHost } from './components/q04/CopyPasteHost';
-import { ExifFilterHost } from './components/exif/ExifFilterHost';
-import { RecommendHost } from './components/recommend/RecommendHost';
 import { useEditorStore } from './stores/editorStore';
 import { MargarineModal } from './components/MargarineModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
+import { handleStudioKeyDown } from './utils/shortcuts';
 import { Sliders, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 
 export const App: React.FC = () => {
@@ -46,31 +44,10 @@ export const App: React.FC = () => {
 
   useEffect(()=>{const media=window.matchMedia('(min-width: 1280px)');const change=()=>{if(media.matches)setIsTabletAdjustmentsOpen(false);};media.addEventListener('change',change);return()=>media.removeEventListener('change',change);},[]);
 
-  // Global keyboard shortcuts (Ctrl/Cmd+Z, Ctrl/Cmd+Y)
-  // Strictly avoid intercepting shortcuts when inputs or textareas are focused
+  // Global keyboard shortcuts (Lightroom Pro shortcuts + Undo/Redo)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const activeEl = document.activeElement;
-      if (
-        activeEl instanceof HTMLInputElement ||
-        activeEl instanceof HTMLTextAreaElement ||
-        (activeEl && activeEl.getAttribute('contenteditable') === 'true')
-      ) {
-        return;
-      }
-
-      if ((e.ctrlKey || e.metaKey) && e.key === 'z') {
-        if (e.shiftKey) {
-          e.preventDefault();
-          useEditorStore.getState().redo();
-        } else {
-          e.preventDefault();
-          useEditorStore.getState().undo();
-        }
-      } else if ((e.ctrlKey || e.metaKey) && e.key === 'y') {
-        e.preventDefault();
-        useEditorStore.getState().redo();
-      }
+      handleStudioKeyDown(e);
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -165,10 +142,7 @@ export const App: React.FC = () => {
         isOpen={isExportModalOpen}
         onClose={() => setIsExportModalOpen(false)}
       />
-      <BatchExportHost />
-      <CopyPasteHost />
-      <ExifFilterHost />
-      <RecommendHost />
+      <ShortcutsModal />
       {swUpdatePending && applySwUpdate && (
         <div
           role="status"

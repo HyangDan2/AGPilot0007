@@ -1,4 +1,5 @@
 import { ExplorerPreview } from './Workspace';
+import { HistorySnapshotsPanel } from './HistorySnapshotsPanel';
 import { CurveToolbar } from './ToneCurve';
 import { FilterSetCard } from './FilterSet';
 import { ResetValueButton, RESET_VALUE_HINT } from './ResetValueButton';
@@ -122,6 +123,7 @@ export const FilmSelector: React.FC = () => {
         <FilterSetCard />
       </div>
       </div>
+      <HistorySnapshotsPanel />
     </aside>
   );
 };

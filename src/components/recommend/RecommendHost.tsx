@@ -11,7 +11,7 @@ import { applyFilmToSelection } from '../../poc/q04/integration/parameterPaste';
  * CP1 PoC modules; applying a film goes through the same commit path as paste,
  * so it is one undo step on the open photo and persisted for the selection.
  */
-export function RecommendHost() {
+export function RecommendHost({ inline = false }: { inline?: boolean } = {}) {
   const image = useEditorStore((state) => state.image);
   const entries = useWorkspaceStore((state) => state.entries);
   const stripHeight = useWorkspaceStore((state) => (state.collapsed ? 34 : state.height));
@@ -41,15 +41,19 @@ export function RecommendHost() {
         data-testid="recommend-open"
         aria-label="Film recommendations"
         onClick={() => setOpen(true)}
-        className="fixed left-4 z-30 flex items-center gap-2 rounded-full border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-121722)] px-3 py-2 text-xs font-semibold text-[color:var(--ui-text-slate200)] shadow-lg hover:border-amber-400"
-        style={{ bottom: `calc(${stripHeight}px + 10.5rem)` }}
+        className={
+          inline
+            ? 'flex items-center gap-1 rounded border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-111722)] px-2 py-0.5 text-[10px] font-semibold text-[color:var(--ui-text-slate200)] hover:border-amber-400 cursor-pointer shrink-0'
+            : 'fixed left-4 z-30 flex items-center gap-2 rounded-full border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-121722)] px-3 py-2 text-xs font-semibold text-[color:var(--ui-text-slate200)] shadow-lg hover:border-amber-400'
+        }
+        style={inline ? undefined : { bottom: `calc(${stripHeight}px + 10.5rem)` }}
       >
-        <Sparkles className="h-4 w-4 text-[color:var(--ui-text-amber-400)]" />
+        <Sparkles className={inline ? 'h-3 w-3 text-[color:var(--ui-text-amber-400)]' : 'h-4 w-4 text-[color:var(--ui-text-amber-400)]'} />
         Recommend
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) setOpen(false); }}>
           <div
             role="dialog"
             aria-modal="true"

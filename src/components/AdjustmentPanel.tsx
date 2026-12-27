@@ -1,14 +1,15 @@
 import {SharpeningControls} from './Sharpening';
+import { HistogramPanel } from './HistogramPanel';
 import { ColorMixerButton } from './ColorMixer';
 import { ToneCurveButton } from './ToneCurve';
 import { CameraEffectsButton } from './CameraEffects';
 import { LensBlurButton } from './optical/LensBlurOverlayPanel';
 import { PhaseTools } from './PhaseTools';
 import { ResetValueButton, RESET_VALUE_HINT } from './ResetValueButton';
-import React from 'react';
+import React, { useState } from 'react';
 import { useEditorStore } from '../stores/editorStore';
 import { ADJUSTMENT_DEFINITIONS, AdjustmentCategory, CATEGORY_LABELS } from '../types/adjustments';
-import { Sun, Droplets, Sparkles, Sliders, X, ChevronDown } from 'lucide-react';
+import { Sun, Droplets, Sparkles, Sliders, X, ChevronDown, ChevronRight } from 'lucide-react';
 
 const CATEGORY_ICONS: Record<AdjustmentCategory, React.ReactNode> = {
   film: <Sliders className="w-3.5 h-3.5" />,
@@ -27,6 +28,10 @@ export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => 
     setAdjustment,
     resetAdjustments,
   } = useEditorStore();
+
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const toggleSection = (cat: string) =>
+    setCollapsed((prev) => ({ ...prev, [cat]: !prev[cat] }));
 
   const categories: AdjustmentCategory[] = ['light', 'color', 'texture'];
 
@@ -62,19 +67,32 @@ export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => 
         </div>
       </div>
 
+      {/* Persistent Docked Histogram */}
+      <div className="px-3 pt-2.5 pb-1 border-b border-[color:var(--ui-border-1c222c)] flex-shrink-0">
+        <HistogramPanel />
+      </div>
+
       {/* Adjustments Content */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-6 min-h-0">
+      <div className="flex-1 overflow-y-auto p-4 space-y-5 min-h-0">
         <p className="text-[10px] text-[color:var(--ui-text-slate400)]">{RESET_VALUE_HINT}</p>
         <PhaseTools />
         {categories.map((cat) => {
           const items = ADJUSTMENT_DEFINITIONS.filter((d) => d.category === cat && d.key !== 'sharpness');
+          const isCollapsed = !!collapsed[cat];
           return (
-            <section key={cat} className="space-y-3.5">
-              <div className="flex items-center space-x-1.5 text-xs font-semibold text-[color:var(--ui-text-amber-400)]/90 uppercase tracking-wider pb-1 border-b border-[color:var(--ui-border-1b212c)]">
+            <section key={cat} className="space-y-3">
+              <button
+                type="button"
+                aria-expanded={!isCollapsed}
+                onClick={() => toggleSection(cat)}
+                className="w-full flex items-center space-x-1.5 text-xs font-semibold text-[color:var(--ui-text-amber-400)]/90 uppercase tracking-wider pb-1 border-b border-[color:var(--ui-border-1b212c)] cursor-pointer hover:text-[color:var(--ui-text-amber-300)] transition-colors"
+              >
                 {CATEGORY_ICONS[cat]}
-                <span>{CATEGORY_LABELS[cat]}</span>
-              </div>
+                <span className="flex-1 text-left">{CATEGORY_LABELS[cat]}</span>
+                {isCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
 
+              {!isCollapsed && (
               <div className="space-y-3">
                 {cat==='texture'&&<SharpeningControls />}
                 {items.map((def) => {
@@ -114,6 +132,7 @@ export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => 
                   );
                 })}
               </div>
+              )}
             </section>
           );
         })}

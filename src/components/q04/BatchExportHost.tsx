@@ -17,7 +17,7 @@ const STATUS_LABEL: Record<string, string> = {
  * single source of truth for what runs; per-photo edits come from the bridge,
  * and cancellation/progress/retry ride on the shared BatchQueue + ExportControl.
  */
-export function BatchExportHost() {
+export function BatchExportHost({ inline = false }: { inline?: boolean } = {}) {
   const entries = useWorkspaceStore((state) => state.entries);
   const selection = useWorkspaceStore((state) => state.selection);
   const stripHeight = useWorkspaceStore((state) => (state.collapsed ? 34 : state.height));
@@ -61,15 +61,19 @@ export function BatchExportHost() {
         data-testid="batch-export-open"
         aria-label="Batch export"
         onClick={() => setOpen(true)}
-        className="fixed left-4 z-30 flex items-center gap-2 rounded-full border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-121722)] px-3 py-2 text-xs font-semibold text-[color:var(--ui-text-slate200)] shadow-lg hover:border-amber-400"
-        style={{ bottom: `calc(${stripHeight}px + 1.5rem)` }}
+        className={
+          inline
+            ? 'flex items-center gap-1 rounded border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-111722)] px-2 py-0.5 text-[10px] font-semibold text-[color:var(--ui-text-slate200)] hover:border-amber-400 cursor-pointer shrink-0'
+            : 'fixed left-4 z-30 flex items-center gap-2 rounded-full border border-[color:var(--ui-border-slate600)] bg-[var(--ui-bg-121722)] px-3 py-2 text-xs font-semibold text-[color:var(--ui-text-slate200)] shadow-lg hover:border-amber-400'
+        }
+        style={inline ? undefined : { bottom: `calc(${stripHeight}px + 1.5rem)` }}
       >
-        <Images className="h-4 w-4 text-[color:var(--ui-text-amber-400)]" />
+        <Images className={inline ? 'h-3 w-3 text-[color:var(--ui-text-amber-400)]' : 'h-4 w-4 text-[color:var(--ui-text-amber-400)]'} />
         Batch
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={(event) => { if (event.target === event.currentTarget) setOpen(false); }}>
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" onClick={(event) => { event.stopPropagation(); if (event.target === event.currentTarget) setOpen(false); }}>
           <div
             role="dialog"
             aria-modal="true"
