@@ -2,17 +2,101 @@ import {SharpeningControls} from './Sharpening';
 import { ColorMixerButton } from './ColorMixer';
 import { ToneCurveButton, CurveToolbar } from './ToneCurve';
 import { CameraEffectsButton } from './CameraEffects';
+import { LensBlurButton } from './optical/LensBlurOverlayPanel';
 import { FilterSetCard } from './FilterSet';
+import { PhaseTools } from './PhaseTools';
+import { GuidedUprightPanel } from './geometry/GuidedUprightPanel';
+import { MaskLayerPanel } from './masks/MaskLayerPanel';
+import { useMaskLayerUiStore } from '../stores/maskLayerStore';
 import { ResetValueButton, RESET_VALUE_HINT } from './ResetValueButton';
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../stores/editorStore';
 import { FILM_LIST, FILM_PROFILES } from '../films/registry';
 import { ADJUSTMENT_DEFINITIONS, AdjustmentCategory } from '../types/adjustments';
-import { Sliders, Sun, Droplets, Sparkles, ChevronUp, ChevronDown, RotateCcw } from 'lucide-react';
+import { Sliders, Sun, Droplets, Sparkles, ChevronUp, ChevronDown, RotateCcw, Wrench, Film, Image as ImageIcon } from 'lucide-react';
 import { MargarineCard } from './MargarineCard';
 import { getMargarinePreset } from '../presets/margarine';
 import { X } from 'lucide-react';
 import { getAssetUrl } from '../utils/assets';
+import { useWorkspaceStore } from '../stores/workspaceStore';
+import { useUIStore } from '../stores/uiStore';
+import { requestThumbnail } from '../engine/image/thumbnails';
+import type { WorkspaceEntry } from '../engine/image/workspace';
+import { FolderOpen } from 'lucide-react';
+
+type MobileTab = AdjustmentCategory | 'tools';
+
+function MobileWorkspaceEntry({ entry, active }: { entry: WorkspaceEntry; active: boolean }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const video = entry.kind === 'video';
+  useEffect(() => {
+    if (video || entry.kind !== 'photo') return;
+    const controller = new AbortController();
+    requestThumbnail(entry, controller.signal).then((value) => {
+      if (!controller.signal.aborted) setUrl(value);
+    });
+    return () => controller.abort();
+  }, [entry, video]);
+  return (
+    <button
+      type="button"
+      data-testid="mobile-workspace-entry"
+      data-kind={video ? 'video' : 'photo'}
+      data-active={active ? 'true' : 'false'}
+      aria-label={`Open ${entry.name}`}
+      aria-pressed={active}
+      onClick={() => useWorkspaceStore.getState().clickThumbnail(entry.id)}
+      className={`flex w-20 shrink-0 flex-col items-start gap-1 rounded border p-1 text-left ${active ? 'border-amber-400' : 'border-[color:var(--ui-border-1e2430)]'}`}
+    >
+      <span className="flex h-12 w-full items-center justify-center overflow-hidden rounded bg-black">
+        {video ? <Film className="h-5 w-5 text-[color:var(--ui-text-amber-400)]" /> : url ? <img src={url} alt="" className="h-full w-full object-cover" /> : <ImageIcon className="h-5 w-5 text-[color:var(--ui-text-slate500)]" />}
+      </span>
+      <span className="w-full truncate text-[10px] text-[color:var(--ui-text-slate300)]">{entry.name}</span>
+    </button>
+  );
+}
+
+function MobileWorkspaceSection() {
+  const name = useWorkspaceStore((state) => state.name);
+  const entries = useWorkspaceStore((state) => state.entries);
+  const activeId = useWorkspaceStore((state) => state.activeId);
+  const setOpenDialog = useUIStore((state) => state.setOpenDialog);
+  if (!name || !entries.length) {
+    return (
+      <section data-testid="mobile-workspace-section" className="space-y-2">
+        <div className="flex items-center gap-1.5 border-b border-[color:var(--ui-border-1b212c)] pb-1 text-xs font-semibold uppercase tracking-wider text-[color:var(--ui-text-amber-400)]/90">
+          <Film className="w-3.5 h-3.5" />
+          <span className="flex-1">Workspace</span>
+        </div>
+        <button
+          type="button"
+          data-testid="mobile-open-workspace"
+          onClick={() => setOpenDialog(true)}
+          className="flex w-full items-center justify-center gap-2 rounded-lg border border-[color:var(--ui-border-2b3548)] px-3 py-2 text-xs font-semibold text-[color:var(--ui-text-slate200)]"
+        >
+          <FolderOpen className="h-4 w-4 text-[color:var(--ui-text-amber-400)]" />
+          Open photo folder
+        </button>
+      </section>
+    );
+  }
+  const photos = entries.filter((entry) => entry.kind !== 'video').length;
+  const videos = entries.length - photos;
+  return (
+    <section data-testid="mobile-workspace-section" className="space-y-2">
+      <div className="flex items-center gap-1.5 border-b border-[color:var(--ui-border-1b212c)] pb-1 text-xs font-semibold uppercase tracking-wider text-[color:var(--ui-text-amber-400)]/90">
+        <Film className="w-3.5 h-3.5" />
+        <span className="flex-1 truncate">Workspace · {name}</span>
+        <span className="text-[10px] normal-case tracking-normal text-[color:var(--ui-text-slate400)]">{photos} photos{videos ? ` · ${videos} videos` : ''}</span>
+      </div>
+      <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
+        {entries.map((entry) => (
+          <MobileWorkspaceEntry key={entry.id} entry={entry} active={entry.id === activeId} />
+        ))}
+      </div>
+    </section>
+  );
+}
 
 const CATEGORY_ICONS: Record<AdjustmentCategory, React.ReactNode> = {
   film: <Sliders className="w-3.5 h-3.5" />,
@@ -34,15 +118,25 @@ export const MobileControls: React.FC = () => {
   } = useEditorStore();
 
   const [isOpen, setIsOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<AdjustmentCategory>('light');
+  const [activeTab, setActiveTab] = useState<MobileTab>('light');
 
-  const categories: AdjustmentCategory[] = ['film', 'light', 'color', 'texture'];
-  const activeItems = ADJUSTMENT_DEFINITIONS.filter((d) => d.category === activeTab && d.key !== 'sharpness');
+  // User-purpose labels: Film strength, Light, Color, Detail (texture tools), Tools.
+  const tabs: { id: MobileTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'film', label: 'Film', icon: CATEGORY_ICONS.film },
+    { id: 'light', label: 'Light', icon: CATEGORY_ICONS.light },
+    { id: 'color', label: 'Color', icon: CATEGORY_ICONS.color },
+    { id: 'texture', label: 'Detail', icon: CATEGORY_ICONS.texture },
+    { id: 'tools', label: 'Tools', icon: <Wrench className="w-3.5 h-3.5" /> },
+  ];
+  const activeItems = activeTab !== 'tools'
+    ? ADJUSTMENT_DEFINITIONS.filter((d) => d.category === activeTab && d.key !== 'sharpness')
+    : [];
   const currentProfile = getMargarinePreset(activePresetId) || FILM_PROFILES[activeFilmId];
   const toggleRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const swipeStart = useRef<number | null>(null);
   const closeSheet = () => { setIsOpen(false); toggleRef.current?.focus(); };
+  const openTools = () => { setActiveTab('tools'); setIsOpen(true); };
   useEffect(() => {
     if (!isOpen) return;
     closeRef.current?.focus();
@@ -53,7 +147,42 @@ export const MobileControls: React.FC = () => {
     media.addEventListener('change', onResize);
     return () => { window.removeEventListener('keydown', onKey); media.removeEventListener('change', onResize); };
   }, [isOpen]);
-  useEffect(() => { if (isMargarineOpen || isFilterSetOpen) setIsOpen(false); }, [isMargarineOpen,isFilterSetOpen]);
+  const isLensBlurDepthEditing = useEditorStore((state) => state.isLensBlurDepthEditing);
+  useEffect(() => { if (isMargarineOpen || isFilterSetOpen || isLensBlurDepthEditing) setIsOpen(false); }, [isMargarineOpen, isFilterSetOpen, isLensBlurDepthEditing]);
+
+  // WO-HF-03.1 — dedicated Upright editing mode. While the tool is open the
+  // adjustment sheet is gone and the photo owns the screen: the bottom area is
+  // a slim bar in normal flow, so it shrinks the photo instead of covering it
+  // and the guide lines stay fully visible.
+  const uprightEditing = useEditorStore((s) => s.guidedUpright.active || s.guidedUprightSession !== null);
+  useEffect(() => { if (uprightEditing) setIsOpen(false); }, [uprightEditing]);
+
+  // WO-HF-04 — same dedicated editing mode for local masks: the sheet is gone,
+  // the bottom area is a slim bar in normal flow and the photo keeps its height.
+  const maskEditing = useMaskLayerUiStore((s) => s.editing);
+  useEffect(() => { if (maskEditing) setIsOpen(false); }, [maskEditing]);
+
+  if (maskEditing) {
+    return (
+      <div
+        data-testid="mobile-mask-editor"
+        className="flex flex-col bg-[var(--ui-bg-0e1117)] border-t border-[color:var(--ui-border-1d232f)] z-30 flex-shrink-0 select-none pb-[env(safe-area-inset-bottom)] shadow-2xl"
+      >
+        <MaskLayerPanel variant="compact" />
+      </div>
+    );
+  }
+
+  if (uprightEditing) {
+    return (
+      <div
+        data-testid="mobile-upright-editor"
+        className="flex flex-col bg-[var(--ui-bg-0e1117)] border-t border-[color:var(--ui-border-1d232f)] z-30 flex-shrink-0 select-none pb-[env(safe-area-inset-bottom)] shadow-2xl"
+      >
+        <GuidedUprightPanel variant="compact" />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col bg-[var(--ui-bg-0e1117)] border-t border-[color:var(--ui-border-1d232f)] z-30 flex-shrink-0 select-none pb-[env(safe-area-inset-bottom)] shadow-2xl">
@@ -119,8 +248,17 @@ export const MobileControls: React.FC = () => {
           <span className="truncate">Adjustments ({currentProfile?.name})</span>
           {isOpen ? <ChevronDown className="w-4 h-4 text-[color:var(--ui-text-amber-400)]" /> : <ChevronUp className="w-4 h-4 text-[color:var(--ui-text-amber-400)]" />}
         </button>
-        {!isOpen && <><ColorMixerButton onOpen={()=>setIsOpen(false)} /><ToneCurveButton onOpen={()=>setIsOpen(false)} />
-        <CameraEffectsButton onOpen={()=>setIsOpen(false)} /></>}
+        {!isOpen && <><button
+          type="button"
+          data-testid="mobile-tools-open"
+          aria-label="Open editing tools"
+          onClick={openTools}
+          className="mr-1 flex h-9 shrink-0 items-center gap-1 rounded-full border border-[color:var(--ui-border-2b3548)] px-2 text-[10px] font-semibold text-[color:var(--ui-text-slate200)] touch-manipulation"
+        >
+          <Wrench className="w-3.5 h-3.5 text-[color:var(--ui-text-amber-400)]" />
+          Tools
+        </button><ColorMixerButton onOpen={()=>setIsOpen(false)} /><ToneCurveButton onOpen={()=>setIsOpen(false)} />
+        <CameraEffectsButton onOpen={()=>setIsOpen(false)} /><LensBlurButton onOpen={()=>setIsOpen(false)} /></>}
       </div>
 
 
@@ -139,31 +277,40 @@ export const MobileControls: React.FC = () => {
             <ColorMixerButton onOpen={()=>setIsOpen(false)} />
             <ToneCurveButton onOpen={()=>setIsOpen(false)} />
             <CameraEffectsButton onOpen={()=>setIsOpen(false)} />
+            <LensBlurButton onOpen={()=>setIsOpen(false)} />
             <div className="flex shrink-0 items-center gap-3 ml-3">
               <button onClick={resetAdjustments} title="Reset" aria-label="Reset adjustments" className="p-1 text-[color:var(--ui-text-slate400)]"><RotateCcw className="w-4 h-4" /></button>
               <button ref={closeRef} onClick={closeSheet} aria-label="Close adjustments" className="p-1 text-[color:var(--ui-text-slate300)]"><X className="w-5 h-5" /></button>
             </div>
           </div>
           <div className="p-3 space-y-3 max-h-[42dvh] overflow-y-auto overscroll-contain">
-          {/* Subtabs for all categories */}
-          <div className="grid grid-cols-4 gap-1 bg-[var(--ui-bg-171c26)] p-1 rounded-lg border border-[color:var(--ui-border-232b3b)] text-xs">
-            {categories.map((cat) => (
+          {/* Subtabs for all categories + editing tools */}
+          <div className="grid grid-cols-5 gap-1 bg-[var(--ui-bg-171c26)] p-1 rounded-lg border border-[color:var(--ui-border-232b3b)] text-xs">
+            {tabs.map((tab) => (
               <button
-                key={cat}
-                onClick={() => setActiveTab(cat)}
-                className={`py-1.5 rounded-md flex items-center justify-center space-x-1 font-medium transition-all ${
-                  activeTab === cat
+                key={tab.id}
+                data-testid={`mobile-tab-${tab.id}`}
+                aria-pressed={activeTab === tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`py-1.5 min-h-[44px] rounded-md flex items-center justify-center space-x-1 font-medium transition-all ${
+                  activeTab === tab.id
                     ? 'bg-amber-600 text-white font-semibold shadow-sm'
                     : 'text-[color:var(--ui-text-slate400)] hover:text-[color:var(--ui-text-slate200)]'
                 }`}
               >
-                {CATEGORY_ICONS[cat]}
-                <span className="capitalize">{cat}</span>
+                {tab.icon}
+                <span className="capitalize">{tab.label}</span>
               </button>
             ))}
           </div>
 
-          {/* Sliders in active category */}
+          {/* Sliders in active category, or the phase-1 editing tools */}
+          {activeTab === 'tools' ? (
+            <div data-testid="mobile-tools-panel" className="space-y-4">
+              <MobileWorkspaceSection />
+              <PhaseTools />
+            </div>
+          ) : (
           <div className="space-y-3.5 pt-1">
             {activeTab==='texture'&&<SharpeningControls />}
             {activeItems.map((def) => {
@@ -197,6 +344,7 @@ export const MobileControls: React.FC = () => {
               );
             })}
           </div>
+          )}
           </div>
           <p className="px-3 pb-3 text-[10px] text-[color:var(--ui-text-slate400)]">{RESET_VALUE_HINT}</p>
         </section>

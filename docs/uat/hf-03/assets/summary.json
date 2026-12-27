@@ -1,0 +1,192 @@
+[
+  {
+    "id": "case-a-keystone-vertical",
+    "title": "Case A — building verticals (keystone)",
+    "guides": [
+      {
+        "a": {
+          "x": 0.32667210440456773,
+          "y": 0.06076672104404568
+        },
+        "b": {
+          "x": 0.2568649885583524,
+          "y": 0.9159038901601829
+        }
+      },
+      {
+        "a": {
+          "x": 0.6733278955954323,
+          "y": 0.06076672104404568
+        },
+        "b": {
+          "x": 0.7431350114416476,
+          "y": 0.9159038901601829
+        }
+      }
+    ],
+    "previewSize": {
+      "width": 960,
+      "height": 634
+    },
+    "mode": "vertical",
+    "deviationDeg": [
+      -7.046463096150223,
+      7.046463096150223
+    ],
+    "residualDeg": [
+      0,
+      0
+    ],
+    "parallelismDeg": 0,
+    "cropCoverage": 0.7599627830509049,
+    "validCoverage": 0.9430416343494151,
+    "cropOnPixels": "837×553",
+    "skipped": false,
+    "vanishingPoint": {
+      "x": 0,
+      "y": -2.5624999999999982
+    },
+    "notes": "Keystone corrected; the facade verticals are the ground truth the residual is measured on."
+  },
+  {
+    "id": "case-c-already-upright",
+    "title": "Case C — already upright facade",
+    "guides": [
+      {
+        "a": {
+          "x": 0.25,
+          "y": 0.0788
+        },
+        "b": {
+          "x": 0.25,
+          "y": 0.9411999999999999
+        }
+      },
+      {
+        "a": {
+          "x": 0.75,
+          "y": 0.0788
+        },
+        "b": {
+          "x": 0.75,
+          "y": 0.9411999999999999
+        }
+      }
+    ],
+    "previewSize": {
+      "width": 960,
+      "height": 634
+    },
+    "mode": "vertical",
+    "deviationDeg": [
+      0,
+      0
+    ],
+    "residualDeg": [
+      0,
+      0
+    ],
+    "parallelismDeg": 0,
+    "cropCoverage": 1,
+    "validCoverage": 1,
+    "cropOnPixels": "960×634",
+    "skipped": true,
+    "vanishingPoint": null,
+    "notes": "Already upright: no transform, no resample (skipped)."
+  },
+  {
+    "id": "case-b-tilted-horizon",
+    "title": "Case B — tilted horizon (4°)",
+    "guides": [
+      {
+        "a": {
+          "x": 0.08102309889087378,
+          "y": 0.5520848337289469
+        },
+        "b": {
+          "x": 0.9189769011091262,
+          "y": 0.4479151662710531
+        }
+      },
+      {
+        "a": {
+          "x": 0.08102309889087378,
+          "y": 0.8720848337289469
+        },
+        "b": {
+          "x": 0.9189769011091262,
+          "y": 0.767915166271053
+        }
+      }
+    ],
+    "previewSize": {
+      "width": 960,
+      "height": 540
+    },
+    "mode": "horizontal",
+    "deviationDeg": [
+      -4.000000000000001,
+      -4.000000000000001
+    ],
+    "residualDeg": [
+      0,
+      0
+    ],
+    "parallelismDeg": 0,
+    "cropCoverage": 0.786735560408791,
+    "validCoverage": 0.9689971227803889,
+    "cropOnPixels": "852×479",
+    "skipped": false,
+    "vanishingPoint": null,
+    "notes": "Horizon and its parallel used; both land level because they are parallel guides."
+  },
+  {
+    "id": "case-d-lens-blur-boundary",
+    "title": "Case D — subject matte under Geometry correction",
+    "guides": [
+      {
+        "a": {
+          "x": 0.3072240259740259,
+          "y": 0.06534090909090909
+        },
+        "b": {
+          "x": 0.25464876033057854,
+          "y": 0.9240702479338844
+        }
+      },
+      {
+        "a": {
+          "x": 0.6927759740259741,
+          "y": 0.06534090909090909
+        },
+        "b": {
+          "x": 0.7453512396694215,
+          "y": 0.9240702479338844
+        }
+      }
+    ],
+    "previewSize": {
+      "width": 960,
+      "height": 634
+    },
+    "mode": "vertical",
+    "deviationDeg": [
+      -5.296515265470486,
+      5.296515265470486
+    ],
+    "residualDeg": [
+      1.1063933312163477e-14,
+      0
+    ],
+    "parallelismDeg": 1.1063933312163477e-14,
+    "cropCoverage": 0.8054026143694728,
+    "validCoverage": 0.9575956661436871,
+    "cropOnPixels": "862×569",
+    "skipped": false,
+    "vanishingPoint": {
+      "x": 0,
+      "y": -3.583333333333339
+    },
+    "notes": "Matte boundary vs subject edge: source-space matte 24.7 px mean / 138 px max; projected matte 3.3 px mean / 88 px max (114 rows)."
+  }
+]

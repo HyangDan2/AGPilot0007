@@ -1,0 +1,58 @@
+[
+  {
+    "id": "case-a-building-vertical",
+    "title": "Building — vertical perspective",
+    "photo": "cand1.jpg",
+    "source": "File:24th Street 5th 6th Avs Mid 02 - Hotel Henri.jpg",
+    "license": "CC BY-SA 4.0, Wikimedia Commons",
+    "errors": [],
+    "original": "01-original.png",
+    "guides": "02-guides.png",
+    "metrics": "Line 1-2.45° → 0.00°Line 23.00° → 0.00°Parallel0.00°Crop kept69%",
+    "corrected": "03-corrected.png",
+    "historyAfterApply": {
+      "undoEnabled": true
+    },
+    "export": "04-export.jpg",
+    "exportSuggestedName": "cand1_HD2Lab_FilmStudio.jpg"
+  },
+  {
+    "id": "case-b-sign-horizontal",
+    "title": "Tilted hanging sign — horizontal correction",
+    "photo": "sign1.jpg",
+    "source": "File:Senator Restaurant neon sign and storefront - Toronto, Canada.jpg",
+    "license": "CC0, Wikimedia Commons",
+    "errors": [],
+    "original": "01-original.png",
+    "guides": "02-guides.png",
+    "metrics": "Line 1-12.15° → 0.00°Line 2-11.23° → 0.00°Parallel0.00°Crop kept83%",
+    "corrected": "03-corrected.png",
+    "historyAfterApply": {
+      "undoEnabled": true
+    },
+    "export": "04-export.jpg",
+    "exportSuggestedName": "sign1_HD2Lab_FilmStudio.jpg"
+  },
+  {
+    "id": "case-c-person-lens-blur",
+    "title": "Person with Lens Blur — perspective correction",
+    "photo": "person2.jpg",
+    "source": "File:Portrait photograph of a walking woman wearing a red yukata with an oil-paper umbrella, in Gion, Kyoto, Japan.jpg",
+    "license": "CC BY-SA 4.0, Wikimedia Commons",
+    "errors": [],
+    "original": "01-original.png",
+    "matte": {
+      "status": "Ready · 2.1% soft edge",
+      "timing": "4.17 s infer · 0.10 s refine · 320 grid"
+    },
+    "lensBlur": "00-lens-blur.png",
+    "guides": "02-guides.png",
+    "metrics": "Line 11.15° → 0.00°Line 24.85° → 0.00°Parallel0.00°Crop kept93%",
+    "corrected": "03-corrected.png",
+    "historyAfterApply": {
+      "undoEnabled": true
+    },
+    "export": "04-export.jpg",
+    "exportSuggestedName": "person2_HD2Lab_FilmStudio.jpg"
+  }
+]

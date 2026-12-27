@@ -1,0 +1,139 @@
+{
+  "model": "midas_small_256.onnx",
+  "fileBytes": 66389153,
+  "cases": [
+    {
+      "case": "case1_person_chair",
+      "medianMs": 791.2910549999999,
+      "allMs": [
+        408.4312299999997,
+        791.2910549999999
+      ],
+      "outputDims": [
+        1,
+        256,
+        256
+      ],
+      "rssAfterInferMb": 585.45703125,
+      "hwmMb": 685.265625,
+      "depthPng": "midas_small_256__256__case1_person_chair.png",
+      "depthRaw": "midas_small_256__256__case1_person_chair.depth.f32",
+      "depthSize": [
+        256,
+        256
+      ],
+      "depthStats": {
+        "min": 0,
+        "max": 706.0673217773438,
+        "mean": 264.6790746581437,
+        "nan": 0
+      }
+    },
+    {
+      "case": "case2_person_hand_object",
+      "medianMs": 315.1473969999997,
+      "allMs": [
+        310.19519800000035,
+        315.1473969999997
+      ],
+      "outputDims": [
+        1,
+        256,
+        256
+      ],
+      "rssAfterInferMb": 587.7109375,
+      "hwmMb": 685.265625,
+      "depthPng": "midas_small_256__256__case2_person_hand_object.png",
+      "depthRaw": "midas_small_256__256__case2_person_hand_object.depth.f32",
+      "depthSize": [
+        256,
+        256
+      ],
+      "depthStats": {
+        "min": 0,
+        "max": 1052.7322998046875,
+        "mean": 393.3704290336718,
+        "nan": 0
+      }
+    },
+    {
+      "case": "case3_portrait_foreground",
+      "medianMs": 308.7303200000006,
+      "allMs": [
+        308.5973760000006,
+        308.7303200000006
+      ],
+      "outputDims": [
+        1,
+        256,
+        256
+      ],
+      "rssAfterInferMb": 587.8359375,
+      "hwmMb": 685.265625,
+      "depthPng": "midas_small_256__256__case3_portrait_foreground.png",
+      "depthRaw": "midas_small_256__256__case3_portrait_foreground.depth.f32",
+      "depthSize": [
+        256,
+        256
+      ],
+      "depthStats": {
+        "min": 51.254051208496094,
+        "max": 971.0430297851562,
+        "mean": 449.3245079187909,
+        "nan": 0
+      }
+    },
+    {
+      "case": "case4_multi_distance",
+      "medianMs": 311.29855299999963,
+      "allMs": [
+        310.7379780000001,
+        311.29855299999963
+      ],
+      "outputDims": [
+        1,
+        256,
+        256
+      ],
+      "rssAfterInferMb": 524.58984375,
+      "hwmMb": 685.265625,
+      "depthPng": "midas_small_256__256__case4_multi_distance.png",
+      "depthRaw": "midas_small_256__256__case4_multi_distance.depth.f32",
+      "depthSize": [
+        256,
+        256
+      ],
+      "depthStats": {
+        "min": 0,
+        "max": 814.5296020507812,
+        "mean": 348.797136598665,
+        "nan": 0
+      }
+    }
+  ],
+  "sessionMs": 848.9039829999999,
+  "rssAfterBuildMb": 554.95703125,
+  "inputNames": [
+    "input_image"
+  ],
+  "outputNames": [
+    "output_depth"
+  ],
+  "inputDims": [
+    [
+      1,
+      3,
+      256,
+      256
+    ]
+  ],
+  "outputDims": [
+    [
+      1,
+      256,
+      256
+    ]
+  ],
+  "rssBaseMb": 141.76171875,
+  "inputSize": 256
+}

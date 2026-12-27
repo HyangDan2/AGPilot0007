@@ -2,6 +2,8 @@ import {SharpeningControls} from './Sharpening';
 import { ColorMixerButton } from './ColorMixer';
 import { ToneCurveButton } from './ToneCurve';
 import { CameraEffectsButton } from './CameraEffects';
+import { LensBlurButton } from './optical/LensBlurOverlayPanel';
+import { PhaseTools } from './PhaseTools';
 import { ResetValueButton, RESET_VALUE_HINT } from './ResetValueButton';
 import React from 'react';
 import { useEditorStore } from '../stores/editorStore';
@@ -20,21 +22,26 @@ interface AdjustmentPanelProps {
 }
 
 export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => {
-  const { adjustments, setAdjustment, resetAdjustments } = useEditorStore();
+  const {
+    adjustments,
+    setAdjustment,
+    resetAdjustments,
+  } = useEditorStore();
 
   const categories: AdjustmentCategory[] = ['light', 'color', 'texture'];
 
   return (
     <aside className="w-[310px] bg-[var(--ui-bg-0d0f14)] border-l border-[color:var(--ui-border-1e232d)] flex flex-col h-full flex-shrink-0 select-none overflow-hidden">
       {/* Header */}
-      <div data-testid="adjustment-panel-header" onClick={e => { if (onClose && !(e.target as HTMLElement).closest('button')) onClose(); }} className={`p-3.5 border-b border-[color:var(--ui-border-1c222c)] flex items-center justify-between flex-shrink-0 ${onClose ? 'cursor-pointer' : ''}`}>
-        <div className="flex flex-1 items-center gap-1.5 min-w-0">
+      <div data-testid="adjustment-panel-header" onClick={e => { if (onClose && !(e.target as HTMLElement).closest('button')) onClose(); }} className={`px-3 py-3 border-b border-[color:var(--ui-border-1c222c)] flex items-center justify-between flex-shrink-0 ${onClose ? 'cursor-pointer' : ''}`}>
+        <div className="flex flex-1 items-center gap-1 min-w-0">
           <h2 aria-label="Manual Adjustments" className="min-w-0 flex-1 truncate text-[10px] font-semibold uppercase tracking-wider text-[color:var(--ui-text-slate200)]">
             {onClose ? <button type="button" onClick={onClose} aria-label="Collapse adjustments" title="Collapse adjustments" className="flex min-w-0 w-full items-center gap-1 text-left uppercase tracking-wider hover:text-[color:var(--ui-text-slate100)] cursor-pointer"><span className="truncate">Adjustments</span><ChevronDown aria-hidden="true" className="w-4 h-4 text-[color:var(--ui-text-amber-400)]" /></button> : 'Adjustments'}
           </h2>
           <ColorMixerButton onOpen={onClose} />
           <ToneCurveButton onOpen={onClose} />
           <CameraEffectsButton onOpen={onClose} />
+          <LensBlurButton onOpen={onClose} />
         </div>
         <div className="ml-2 flex shrink-0 items-center space-x-2">
           <button
@@ -58,6 +65,7 @@ export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => 
       {/* Adjustments Content */}
       <div className="flex-1 overflow-y-auto p-4 space-y-6 min-h-0">
         <p className="text-[10px] text-[color:var(--ui-text-slate400)]">{RESET_VALUE_HINT}</p>
+        <PhaseTools />
         {categories.map((cat) => {
           const items = ADJUSTMENT_DEFINITIONS.filter((d) => d.category === cat && d.key !== 'sharpness');
           return (

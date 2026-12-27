@@ -1,0 +1,97 @@
+{
+  "cases": [
+    {
+      "case": "portrait",
+      "label": "인물 (UAT-01)",
+      "exportSize": [
+        1264,
+        848
+      ],
+      "previewSize": [
+        812,
+        546
+      ],
+      "alphaSize": [
+        1264,
+        848
+      ],
+      "subjectCoverage": 0.15267778198812682,
+      "edgeZoomBox": [
+        500,
+        217,
+        686,
+        403
+      ],
+      "sharpness": {
+        "subjectBefore": 0.009160922840237617,
+        "subjectAfter": 0.008989742025732994,
+        "subjectRetention": 0.9813140207062171,
+        "backgroundBefore": 0.028365306556224823,
+        "backgroundAfter": 0.003812310751527548,
+        "backgroundBlurFactor": 0.13440047770930677
+      }
+    },
+    {
+      "case": "cup",
+      "label": "오브젝트 (UAT-02)",
+      "exportSize": [
+        1920,
+        1280
+      ],
+      "previewSize": [
+        812,
+        542
+      ],
+      "alphaSize": [
+        1920,
+        1280
+      ],
+      "subjectCoverage": 0.18873720756912002,
+      "edgeZoomBox": [
+        628,
+        334,
+        910,
+        616
+      ],
+      "sharpness": {
+        "subjectBefore": 0.005101706366986036,
+        "subjectAfter": 0.004477855283766985,
+        "subjectRetention": 0.8777171717964616,
+        "backgroundBefore": 0.013431563042104244,
+        "backgroundAfter": 0.004666509106755257,
+        "backgroundBlurFactor": 0.3474285972620639
+      }
+    },
+    {
+      "case": "object",
+      "label": "오브젝트 실패 사례 (자전거)",
+      "exportSize": [
+        1242,
+        839
+      ],
+      "previewSize": [
+        812,
+        550
+      ],
+      "alphaSize": [
+        233,
+        158
+      ],
+      "subjectCoverage": 0.13461710703090013,
+      "edgeZoomBox": [
+        628,
+        434,
+        812,
+        618
+      ],
+      "sharpness": {
+        "subjectBefore": 0.02724282070994377,
+        "subjectAfter": 0.026915866881608963,
+        "subjectRetention": 0.9879985324641707,
+        "backgroundBefore": 0.03843359276652336,
+        "backgroundAfter": 0.008559550158679485,
+        "backgroundBlurFactor": 0.2227101226439354
+      }
+    }
+  ]
+}

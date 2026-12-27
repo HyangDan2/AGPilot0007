@@ -15,7 +15,9 @@ import {
   AppWindow,
   ExternalLink,
 } from 'lucide-react';
-import { useEditorStore } from '../stores/editorStore';
+import { decodeEditorImage, useEditorStore } from '../stores/editorStore';
+import { isWorkspaceVideo, VIDEO_FILE_ACCEPT } from '../engine/image/workspace';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 import { decodeImageFile } from '../engine/image/decoder';
 import { getAssetUrl } from '../utils/assets';
 
@@ -46,9 +48,15 @@ export const Header: React.FC<HeaderProps> = ({ onOpenRecipes, onOpenExport }) =
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value='';
+    if (isWorkspaceVideo(file.name)) {
+      useWorkspaceStore.getState().openVideoFile(file);
+      setView('editor');
+      setIsMenuOpen(false);
+      return;
+    }
     try {
-      const decoded = await decodeImageFile(file);
-      setImage(decoded);
+      const { image: decoded, rawSource } = await decodeEditorImage(file);
+      setImage(decoded, rawSource);
       setView('editor');
       setIsMenuOpen(false);
     } catch (err) {
@@ -187,8 +195,9 @@ export const Header: React.FC<HeaderProps> = ({ onOpenRecipes, onOpenExport }) =
         <input
           type="file"
           ref={fileInputRef}
+          data-testid="header-file-input"
           onChange={handleFileUpload}
-          accept="image/jpeg,image/png,image/webp"
+          accept={`image/jpeg,image/png,image/webp,.cr2,.cr3,.nef,.arw,.raf,.orf,.dng,.rw2,.pef,.srw,.x3f,${VIDEO_FILE_ACCEPT}`}
           className="hidden"
         />
 
@@ -356,6 +365,13 @@ export const Header: React.FC<HeaderProps> = ({ onOpenRecipes, onOpenExport }) =
                 </div>
                 <ExternalLink className="w-3.5 h-3.5 text-[color:var(--ui-text-slate500)] group-hover:text-[color:var(--ui-text-ff824f)] flex-shrink-0" />
               </a>
+
+              {/* Which build this device is running: a cached older shell is
+                  visible here during UAT instead of guessing from the UI. */}
+              <div className="mt-1 flex items-center justify-between border-t border-[color:var(--ui-border-202735)] px-3 pb-1 pt-2 text-[10px] font-mono text-[color:var(--ui-text-slate500)]">
+                <span>Film Studio</span>
+                <span data-testid="build-id" title="Running build">{__BUILD_ID__}</span>
+              </div>
             </div>
           )}
         </div>

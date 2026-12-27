@@ -1,0 +1,206 @@
+{
+  "qa-hair-01": {
+    "category": "hair",
+    "desktop": {
+      "clickToReadyMs": 2968,
+      "timing": "2.56 s infer · 0.07 s refine · 94 MB",
+      "stats": {
+        "size": 1310720,
+        "softPct": 9.825897216796875,
+        "opaquePct": 61.509552001953125,
+        "clearPct": 28.664550781249996
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2933,
+      "timing": "2.54 s infer · 0.08 s refine · 94 MB"
+    }
+  },
+  "qa-hair-02": {
+    "category": "hair",
+    "desktop": {
+      "clickToReadyMs": 2900,
+      "timing": "2.41 s infer · 0.07 s refine · 94 MB",
+      "stats": {
+        "size": 1310720,
+        "softPct": 10.044097900390625,
+        "opaquePct": 57.86872863769531,
+        "clearPct": 32.08717346191406
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2975,
+      "timing": "2.46 s infer · 0.08 s refine · 94 MB"
+    }
+  },
+  "qa-hair-03": {
+    "category": "hair",
+    "desktop": {
+      "clickToReadyMs": 2900,
+      "timing": "2.43 s infer · 0.06 s refine · 94 MB",
+      "stats": {
+        "size": 1310720,
+        "softPct": 5.2002716064453125,
+        "opaquePct": 40.023956298828125,
+        "clearPct": 54.77577209472656
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2911,
+      "timing": "2.37 s infer · 0.06 s refine · 94 MB"
+    }
+  },
+  "qa-hair-04": {
+    "category": "hair",
+    "desktop": {
+      "clickToReadyMs": 2914,
+      "timing": "2.57 s infer · 0.06 s refine · 94 MB",
+      "stats": {
+        "size": 1310720,
+        "softPct": 3.7044525146484375,
+        "opaquePct": 48.944244384765625,
+        "clearPct": 47.35130310058594
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2915,
+      "timing": "2.40 s infer · 0.06 s refine · 94 MB"
+    }
+  },
+  "qa-fur-01": {
+    "category": "fur",
+    "desktop": {
+      "clickToReadyMs": 2884,
+      "timing": "2.49 s infer · 0.05 s refine · 94 MB",
+      "stats": {
+        "size": 1048576,
+        "softPct": 6.577301025390625,
+        "opaquePct": 59.32464599609375,
+        "clearPct": 34.098052978515625
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2919,
+      "timing": "2.41 s infer · 0.04 s refine · 94 MB"
+    }
+  },
+  "qa-fur-02": {
+    "category": "fur",
+    "desktop": {
+      "clickToReadyMs": 2905,
+      "timing": "2.45 s infer · 0.04 s refine · 94 MB",
+      "stats": {
+        "size": 1048576,
+        "softPct": 4.6840667724609375,
+        "opaquePct": 45.12653350830078,
+        "clearPct": 50.18939971923828
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2930,
+      "timing": "2.43 s infer · 0.04 s refine · 94 MB"
+    }
+  },
+  "qa-fur-03": {
+    "category": "fur",
+    "desktop": {
+      "clickToReadyMs": 2897,
+      "timing": "2.49 s infer · 0.04 s refine · 94 MB",
+      "stats": {
+        "size": 1048576,
+        "softPct": 5.591297149658203,
+        "opaquePct": 62.66660690307617,
+        "clearPct": 31.742095947265625
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2908,
+      "timing": "2.45 s infer · 0.04 s refine · 94 MB"
+    }
+  },
+  "qa-fur-04": {
+    "category": "fur",
+    "desktop": {
+      "clickToReadyMs": 2893,
+      "timing": "2.53 s infer · 0.04 s refine · 94 MB",
+      "stats": {
+        "size": 1048576,
+        "softPct": 3.651714324951172,
+        "opaquePct": 32.74059295654297,
+        "clearPct": 63.60769271850586
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2916,
+      "timing": "2.42 s infer · 0.04 s refine · 94 MB"
+    }
+  },
+  "qa-obj-01": {
+    "category": "object",
+    "desktop": {
+      "clickToReadyMs": 2902,
+      "timing": "2.55 s infer · 0.03 s refine · 94 MB",
+      "stats": {
+        "size": 786432,
+        "softPct": 10.298538208007812,
+        "opaquePct": 11.430613199869793,
+        "clearPct": 78.2708485921224
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2921,
+      "timing": "2.49 s infer · 0.03 s refine · 94 MB"
+    }
+  },
+  "qa-obj-02": {
+    "category": "object",
+    "desktop": {
+      "clickToReadyMs": 2878,
+      "timing": "2.55 s infer · 0.03 s refine · 94 MB",
+      "stats": {
+        "size": 786432,
+        "softPct": 0,
+        "opaquePct": 0,
+        "clearPct": 100
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2910,
+      "timing": "2.32 s infer · 0.03 s refine · 94 MB"
+    }
+  },
+  "qa-obj-03": {
+    "category": "object",
+    "desktop": {
+      "clickToReadyMs": 2908,
+      "timing": "2.44 s infer · 0.03 s refine · 94 MB",
+      "stats": {
+        "size": 786432,
+        "softPct": 8.702596028645832,
+        "opaquePct": 6.649525960286458,
+        "clearPct": 84.64787801106772
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2397,
+      "timing": "2.21 s infer · 0.03 s refine · 94 MB"
+    }
+  },
+  "qa-obj-04": {
+    "category": "object",
+    "desktop": {
+      "clickToReadyMs": 2885,
+      "timing": "2.54 s infer · 0.03 s refine · 94 MB",
+      "stats": {
+        "size": 786432,
+        "softPct": 6.111272176106771,
+        "opaquePct": 9.031168619791668,
+        "clearPct": 84.85755920410156
+      }
+    },
+    "mobile": {
+      "clickToReadyMs": 2922,
+      "timing": "2.42 s infer · 0.03 s refine · 94 MB"
+    }
+  }
+}

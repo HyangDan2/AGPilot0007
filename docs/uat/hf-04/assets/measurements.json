@@ -1,0 +1,576 @@
+{
+  "cases": {
+    "case-a-portrait-subject": {
+      "structure": {
+        "layers": [
+          {
+            "name": "Subject 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "adjustment": {
+              "exposure": 1
+            },
+            "sources": [
+              {
+                "type": "subject",
+                "mode": "add"
+              }
+            ]
+          }
+        ],
+        "history": {
+          "index": 1,
+          "length": 2
+        }
+      },
+      "export": {
+        "size": [
+          854,
+          1280
+        ],
+        "bytes": 1874463,
+        "layers": [
+          {
+            "id": "layer-mx9p6beg-1",
+            "coverage": 0.4445505823675487,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": 1
+            }
+          }
+        ]
+      },
+      "delta": {
+        "size": [
+          854,
+          1280
+        ],
+        "insideMean": 53.40041548294426,
+        "insideMax": 125.33333333333333,
+        "insidePixels": 483293,
+        "outsideMean": 0.07288083253767515,
+        "outsideMax": 34.333333333333336,
+        "outsidePixels": 493303
+      },
+      "perLayer": [
+        {
+          "id": "layer-mx9p6beg-1",
+          "adjustment": {
+            "exposure": 1
+          },
+          "coverage": 0.4445505823675487,
+          "delta": {
+            "size": [
+              854,
+              1280
+            ],
+            "insideMean": 53.40041548294426,
+            "insideMax": 125.33333333333333,
+            "insidePixels": 483293,
+            "outsideMean": 0.07288083253767515,
+            "outsideMax": 34.333333333333336,
+            "outsidePixels": 493303
+          }
+        }
+      ]
+    },
+    "case-b-landscape-color": {
+      "structure": {
+        "layers": [
+          {
+            "name": "Color range 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "adjustment": {
+              "exposure": -0.3,
+              "saturation": -55
+            },
+            "sources": [
+              {
+                "type": "color",
+                "mode": "add",
+                "samples": 1,
+                "space": "hsv",
+                "tolerance": 0.18
+              }
+            ]
+          },
+          {
+            "name": "Color range 2",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "adjustment": {
+              "saturation": 45
+            },
+            "sources": [
+              {
+                "type": "color",
+                "mode": "add",
+                "samples": 1,
+                "space": "hsv",
+                "tolerance": 0.22
+              }
+            ]
+          }
+        ],
+        "history": {
+          "index": 1,
+          "length": 2
+        }
+      },
+      "export": {
+        "size": [
+          1800,
+          1200
+        ],
+        "bytes": 5050340,
+        "layers": [
+          {
+            "id": "layer-mx9p1klx-1",
+            "coverage": 0.17296134415105288,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": -0.3,
+              "saturation": -55
+            }
+          },
+          {
+            "id": "layer-mx9p1v6y-2",
+            "coverage": 0.08503788928274812,
+            "opacity": 1,
+            "adjustment": {
+              "saturation": 45
+            }
+          }
+        ]
+      },
+      "delta": {
+        "size": [
+          1800,
+          1200
+        ],
+        "insideMean": 27.190976705474277,
+        "insideMax": 46.333333333333336,
+        "insidePixels": 556855,
+        "outsideMean": 0.0606421069687902,
+        "outsideMax": 32,
+        "outsidePixels": 1477054
+      },
+      "perLayer": [
+        {
+          "id": "layer-mx9p1klx-1",
+          "adjustment": {
+            "exposure": -0.3,
+            "saturation": -55
+          },
+          "coverage": 0.17296134415105288,
+          "delta": {
+            "size": [
+              1800,
+              1200
+            ],
+            "insideMean": 39.37316247567153,
+            "insideMax": 46.333333333333336,
+            "insidePixels": 374893,
+            "outsideMean": 0.027869709405539962,
+            "outsideMax": 32,
+            "outsidePixels": 1767618
+          }
+        },
+        {
+          "id": "layer-mx9p1v6y-2",
+          "adjustment": {
+            "saturation": 45
+          },
+          "coverage": 0.08503788928274812,
+          "delta": {
+            "size": [
+              1800,
+              1200
+            ],
+            "insideMean": 2.0866701106091354,
+            "insideMax": 9,
+            "insidePixels": 181962,
+            "outsideMean": 0.023085394026150632,
+            "outsideMax": 7.666666666666667,
+            "outsidePixels": 1869436
+          }
+        }
+      ]
+    },
+    "case-c-desert-sand": {
+      "structure": {
+        "layers": [
+          {
+            "name": "Color range 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "adjustment": {
+              "contrast": 28,
+              "temperature": 26
+            },
+            "sources": [
+              {
+                "type": "color",
+                "mode": "add",
+                "samples": 1,
+                "space": "hsv",
+                "tolerance": 0.24
+              },
+              {
+                "type": "brush",
+                "mode": "subtract",
+                "strokes": 1
+              },
+              {
+                "type": "brush",
+                "mode": "add",
+                "strokes": 1
+              }
+            ]
+          }
+        ],
+        "history": {
+          "index": 1,
+          "length": 2
+        }
+      },
+      "export": {
+        "size": [
+          1800,
+          1192
+        ],
+        "bytes": 4093574,
+        "layers": [
+          {
+            "id": "layer-mx9oudoz-1",
+            "coverage": 0.39359417759250387,
+            "opacity": 1,
+            "adjustment": {
+              "contrast": 28,
+              "temperature": 26
+            }
+          }
+        ]
+      },
+      "delta": {
+        "size": [
+          1800,
+          1192
+        ],
+        "insideMean": 14.421858733600875,
+        "insideMax": 26.333333333333332,
+        "insidePixels": 866113,
+        "outsideMean": 0.09300796954729239,
+        "outsideMax": 14.333333333333334,
+        "outsidePixels": 1136451
+      },
+      "perLayer": [
+        {
+          "id": "layer-mx9oudoz-1",
+          "adjustment": {
+            "contrast": 28,
+            "temperature": 26
+          },
+          "coverage": 0.39359417759250387,
+          "delta": {
+            "size": [
+              1800,
+              1192
+            ],
+            "insideMean": 14.421858733600875,
+            "insideMax": 26.333333333333332,
+            "insidePixels": 866113,
+            "outsideMean": 0.09300796954729239,
+            "outsideMax": 14.333333333333334,
+            "outsidePixels": 1136451
+          }
+        }
+      ]
+    },
+    "case-d-luminance-multi": {
+      "structure": {
+        "layers": [
+          {
+            "name": "Luminance 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "adjustment": {
+              "exposure": 0.35,
+              "shadows": 55
+            },
+            "sources": [
+              {
+                "type": "luminance",
+                "mode": "add",
+                "min": 0,
+                "max": 0.35,
+                "softness": 0.5
+              }
+            ]
+          },
+          {
+            "name": "Luminance 2",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "adjustment": {
+              "exposure": -0.3,
+              "highlights": -60
+            },
+            "sources": [
+              {
+                "type": "luminance",
+                "mode": "add",
+                "min": 0.65,
+                "max": 1,
+                "softness": 0.5
+              }
+            ]
+          }
+        ],
+        "history": {
+          "index": 1,
+          "length": 2
+        }
+      },
+      "afterUndo": {
+        "layers": [],
+        "history": {
+          "index": 0,
+          "length": 2
+        }
+      },
+      "export": {
+        "size": [
+          1800,
+          1072
+        ],
+        "bytes": 3544487,
+        "layers": [
+          {
+            "id": "layer-mx9p2os6-1",
+            "coverage": 0.4006128996706145,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": 0.35,
+              "shadows": 55
+            }
+          },
+          {
+            "id": "layer-mx9p2wd9-2",
+            "coverage": 0.1401449296430689,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": -0.3,
+              "highlights": -60
+            }
+          }
+        ]
+      },
+      "delta": {
+        "size": [
+          1800,
+          1072
+        ],
+        "insideMean": 34.180107650614396,
+        "insideMax": 92.66666666666667,
+        "insidePixels": 1064617,
+        "outsideMean": 0.3700244855358255,
+        "outsideMax": 30,
+        "outsidePixels": 385806
+      },
+      "perLayer": [
+        {
+          "id": "layer-mx9p2os6-1",
+          "adjustment": {
+            "exposure": 0.35,
+            "shadows": 55
+          },
+          "coverage": 0.4006128996706145,
+          "delta": {
+            "size": [
+              1800,
+              1072
+            ],
+            "insideMean": 25.708906503642126,
+            "insideMax": 43,
+            "insidePixels": 796302,
+            "outsideMean": 0.07170319605688463,
+            "outsideMax": 30,
+            "outsidePixels": 849818
+          }
+        },
+        {
+          "id": "layer-mx9p2wd9-2",
+          "adjustment": {
+            "exposure": -0.3,
+            "highlights": -60
+          },
+          "coverage": 0.1401449296430689,
+          "delta": {
+            "size": [
+              1800,
+              1072
+            ],
+            "insideMean": 59.32101696389164,
+            "insideMax": 92.66666666666667,
+            "insidePixels": 268315,
+            "outsideMean": 0.05821622447781852,
+            "outsideMax": 18.333333333333332,
+            "outsidePixels": 1465588
+          }
+        }
+      ]
+    },
+    "case-e-combined": {
+      "structure": {
+        "layers": [
+          {
+            "name": "Subject 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "adjustment": {
+              "exposure": 0.8
+            },
+            "sources": [
+              {
+                "type": "subject",
+                "mode": "add"
+              }
+            ]
+          }
+        ],
+        "history": {
+          "index": 3,
+          "length": 4
+        }
+      },
+      "export": {
+        "size": [
+          1705,
+          1129
+        ],
+        "bytes": 1563569,
+        "layers": [
+          {
+            "id": "layer-mx9p77px-1",
+            "coverage": 0.11496988501292905,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": 0.8
+            }
+          }
+        ],
+        "stageGroups": 1,
+        "lens": true
+      },
+      "delta": {
+        "size": [
+          1705,
+          1129
+        ],
+        "insideMean": 58.34186950898456,
+        "insideMax": 97.66666666666667,
+        "insidePixels": 231173,
+        "outsideMean": 0.04191995398714724,
+        "outsideMax": 35.666666666666664,
+        "outsidePixels": 1662144
+      },
+      "perLayer": [
+        {
+          "id": "layer-mx9p77px-1",
+          "adjustment": {
+            "exposure": 0.8
+          },
+          "coverage": 0.11496988501292905,
+          "delta": {
+            "size": [
+              1705,
+              1129
+            ],
+            "insideMean": 58.34186950898456,
+            "insideMax": 97.66666666666667,
+            "insidePixels": 231173,
+            "outsideMean": 0.04191995398714724,
+            "outsideMax": 35.666666666666664,
+            "outsidePixels": 1662144
+          }
+        }
+      ],
+      "parity": {
+        "preview": [
+          1024,
+          678
+        ],
+        "export": [
+          1705,
+          1129
+        ],
+        "mean": 0.6022918010987495,
+        "max": 119
+      },
+      "deltaBeforeLens": {
+        "size": [
+          1705,
+          1129
+        ],
+        "insideMean": 62.82797587377034,
+        "insideMax": 97.66666666666667,
+        "insidePixels": 231173,
+        "outsideMean": 0.017214914391693155,
+        "outsideMax": 35.666666666666664,
+        "outsidePixels": 1662144
+      },
+      "stageGroupsBeforeLens": 1,
+      "lensOnVsOffSameMask": {
+        "preview": [
+          1705,
+          1129
+        ],
+        "export": [
+          1705,
+          1129
+        ],
+        "mean": 14.3603065715289,
+        "max": 173
+      }
+    },
+    "case-f-mobile": {
+      "targets": [
+        {
+          "id": "mask-layer-apply",
+          "width": 51,
+          "height": 44
+        },
+        {
+          "id": "mask-layer-cancel",
+          "width": 75,
+          "height": 44
+        },
+        {
+          "id": "mask-layer-reset",
+          "width": 69,
+          "height": 44
+        },
+        {
+          "id": "mask-layer-details-toggle",
+          "width": 69,
+          "height": 44
+        },
+        {
+          "id": "mask-create-brush",
+          "width": 70,
+          "height": 45
+        }
+      ]
+    }
+  },
+  "errors": []
+}

@@ -1,0 +1,55 @@
+{
+  "generatedAt": "2026-12-07T04:51:36.754Z",
+  "cases": {
+    "hf05-1-mode-switch": {
+      "matteWaitMs": 8994,
+      "depthWaitMs": 8366,
+      "subject": {
+        "model": "u2netp-320-fp32-compat",
+        "provider": "wasm",
+        "inferMs": 1460.4000000003725
+      },
+      "depth": {
+        "model": "depth-anything-v2-small-q4f16",
+        "grid": 392,
+        "inferMs": 2856
+      },
+      "subjectVsDepth": {
+        "size": [
+          504,
+          756
+        ],
+        "meanDelta": 12.99,
+        "maxDelta": 239.33,
+        "changedPixels": 310573,
+        "changedRatio": 0.8151
+      },
+      "subjectVsSubjectAgain": {
+        "size": [
+          504,
+          756
+        ],
+        "meanDelta": 0,
+        "maxDelta": 0,
+        "changedPixels": 0,
+        "changedRatio": 0
+      },
+      "depthFocusSlider": {
+        "size": [
+          504,
+          756
+        ],
+        "meanDelta": 0,
+        "maxDelta": 0,
+        "changedPixels": 0,
+        "changedRatio": 0
+      },
+      "afterReturn": {
+        "mode": "subject",
+        "matteSession": false,
+        "depthSession": false
+      }
+    }
+  },
+  "errors": []
+}

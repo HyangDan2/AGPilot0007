@@ -77,3 +77,55 @@ No non-permissive or viral licenses are present in `package.json`.
 ## 5. Distribution Approval
 
 The technical architecture and color generation pipelines have been reviewed against commercial redistribution requirements. The 9 HD2Lab film profiles and the WebGL2 rendering engine are **APPROVED** for public release under permissive terms.
+
+---
+
+## 6. Model Asset Audit — Semantic Segmentation (WO-HF-04.3)
+
+| Asset | Remote | Revision / File | Declared License | Outcome |
+|---|---|---|---|---|
+| **PP-MobileSeg-Base ADE20K (ONNX)** | `https://huggingface.co/srom5/pp-mobileseg-base-ade20k-onnx` | `pp-mobileseg-base.onnx` (24,139,151 B, SHA-256 `7ce5e6dd5ca4496bab5b995dc14b6c5218d48f75c0abbb5c90093473614c033f`) | Apache-2.0 (export card); upstream `PaddlePaddle/PaddleSeg` release/2.10 weights, Apache-2.0 | **APPROVED** — shipped in `public/models/`, verified by size + SHA-256 before the session is created; excluded from PWA precache |
+| SegFormer-B0/B2 ADE20K (ONNX) | `https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512` (export of `nvidia/segformer-b0-finetuned-ade-512-512`) | evaluated only, not committed | NVIDIA Source Code License for SegFormer — §3.3 limits the Work "only … for use non-commercially" | **REJECTED** — non-commercial restriction blocks product shipping |
+| ADE20K class-name table | `https://github.com/CSAILVision/sceneparsing` (`objectInfo150.txt`) | class indices only | BSD-3-Clause (devkit/annotations); dataset images are non-commercial and are **not** used | **APPROVED (reference)** — only numeric indices are reproduced in source |
+
+- Runtime for the model remains the already-audited `onnxruntime-web@1.31.1` (MIT) vendored under `public/ort/1.31.1/`.
+- The model performs inference locally in a module worker; no image or mask is transmitted. No OpenCV.js or GPL/LGPL component was added.
+
+---
+
+## 6. Final release check — 2026-12-07 (WO-HF-05)
+
+This section re-verifies the audit against the actual tree at the WO-HF-05 release candidate (branch `feature/hf-04-hybrid-local-masking`). It supersedes the package table in §4 where they differ.
+
+### 6.1 Runtime npm dependencies (read from `node_modules/*/package.json`)
+
+| Package | Version | License | Gate |
+| --- | --- | --- | --- |
+| react / react-dom | 19.3.1 | MIT | APPROVED |
+| zustand | 5.1.0 | MIT | APPROVED |
+| exifr | 7.1.3 | MIT | APPROVED (local EXIF parse only) |
+| idb-keyval | 6.3.0 | Apache-2.0 | APPROVED |
+| lucide-react | 0.475.0 | ISC | APPROVED |
+| flashraw | 0.5.0 | MIT OR Apache-2.0 | APPROVED (MIT option; RAW decode in-browser) |
+| mediabunny | 1.66.4 | MPL-2.0 | APPROVED as unmodified file-level copyleft; no Mediabunny file is patched, notice + source URL in `THIRD_PARTY_NOTICES.md` §Mediabunny |
+| onnxruntime-web | 1.31.1 | MIT | APPROVED (vendored `public/ort/1.31.1/`, LICENSE included) |
+
+No GPL, AGPL or LGPL package is present in the runtime bundle. `clsx`/`tailwind-merge` listed in §4 are not dependencies of this package.json; the table above is authoritative.
+
+### 6.2 On-device model weights (served same-origin, not sent to a server)
+
+| File | Bytes | SHA-256 (verified on disk) | License |
+| --- | --- | --- | --- |
+| `public/models/birefnet-lite-512-fp16.onnx` | 98,451,949 | `cdcc278ab17011c8507c83f368935527a7cde826dec4dff7f3dc6e18474f4a81` | MIT |
+| `public/models/depth-anything-v2-small-q4f16.onnx` | 19,126,267 | `eca72971aea64216d767c70c534160de53b5435b588d362bac6dbd5a73f9bf1e` | Apache-2.0 |
+| `public/models/pp-mobileseg-base-ade20k.onnx` | 24,139,151 | `7ce5e6dd5ca4496bab5b995dc14b6c5218d48f75c0abbb5c90093473614c033f` | Apache-2.0 |
+| `public/models/u2netp.onnx` | 4,574,861 | `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8` | Apache-2.0 |
+
+All four are fetched lazily, verified by size + SHA-256 in the browser, cached in Cache Storage, and excluded from the PWA precache. None is trained or redistributed under a non-commercial clause; the SegFormer-B0 reject (NVIDIA non-commercial §3.3) from `semanticModel.ts` stays rejected.
+
+### 6.3 Distribution conditions
+
+- Static GitHub Pages build; no upload endpoint and no analytics of image data. Model inference runs in module workers on the user's device.
+- WO-HF-05 adds no dependency, no model and no network transfer; it changes worker lifecycle, residency bookkeeping, the depth-texture upload key and the export readiness gate only.
+- `THIRD_PARTY_NOTICES.md` ships in the build as `THIRD_PARTY_NOTICES.txt` (`vite.config.ts`) and is cached by the PWA.
+- **Release gate: APPROVED for the public static build**, with the PO UAT items in `docs/uat/hf-05-release-stabilization.md` §4 still open (real-device GPU/memory behaviour, WebGPU path, quality-tier weights).

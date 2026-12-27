@@ -1,0 +1,1191 @@
+{
+  "generatedAt": "2026-12-05T04:05:03.868Z",
+  "cases": {
+    "uat-6-recipe": {
+      "saved": {
+        "recipe": {
+          "id": "rcp-1796443272872-lhqu",
+          "schema": 12,
+          "layers": 1
+        },
+        "layerCount": 1
+      },
+      "clearedLayers": 0,
+      "applied": {
+        "layers": 1
+      },
+      "status": "ready",
+      "restored": {
+        "imageKey": null,
+        "imageName": "case3-portrait-foreground.jpg",
+        "imageSize": [
+          854,
+          1280
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9vxl7r-1",
+            "name": "Subject 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": 0.7
+            },
+            "revision": 1,
+            "adjustmentRevision": 2,
+            "sources": [
+              "subject"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "ready",
+          "photoKey": "blob:http://127.0.0.1:5194/b22cbc25-3ab2-427b-8783-b4b7338b8a64",
+          "photoKeyMatches": true,
+          "hasAlpha": true,
+          "version": 3,
+          "model": "u2netp-320-fp32-compat",
+          "sessionReused": true,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 3,
+          "grid": [
+            384,
+            576
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9vxl7r-1",
+              "coverage": 0.4445505823675487,
+              "matteMissing": false,
+              "alphaSize": [
+                384,
+                576
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.4445505823675487,
+              "adjustment": {
+                "exposure": 0.7
+              }
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 5,
+          "canvasBuilds": 3,
+          "textureUploads": 3,
+          "textureReleases": 1,
+          "planBuilds": 3,
+          "runtimeCacheHits": 47
+        },
+        "history": {
+          "length": 4,
+          "index": 3
+        },
+        "editing": true
+      }
+    },
+    "uat-1-photo-isolation": {
+      "pending": {
+        "imageKey": "hf041-photos/a-portrait.jpg",
+        "imageName": "a-portrait.jpg",
+        "imageSize": [
+          854,
+          1280
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9w2cal-1",
+            "name": "Subject 1",
+            "enabled": true,
+            "inverted": true,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {},
+            "revision": 2,
+            "adjustmentRevision": 1,
+            "sources": [
+              "subject"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "running",
+          "photoKey": "hf041-photos/a-portrait.jpg",
+          "photoKeyMatches": true,
+          "hasAlpha": false,
+          "version": 0,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 0,
+          "grid": [
+            384,
+            576
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9w2cal-1",
+              "coverage": 0,
+              "matteMissing": true,
+              "alphaSize": [
+                384,
+                576
+              ],
+              "alphaMax": 0,
+              "alphaMean": 0,
+              "adjustment": {}
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 2,
+          "canvasBuilds": 0,
+          "textureUploads": 0,
+          "textureReleases": 0,
+          "planBuilds": 0,
+          "runtimeCacheHits": 23
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        },
+        "editing": true
+      },
+      "onB": {
+        "imageKey": "hf041-photos/b-landscape.jpg",
+        "imageName": "b-landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "layers": [],
+        "matte": {
+          "status": "idle",
+          "photoKey": "hf041-photos/b-landscape.jpg",
+          "photoKeyMatches": true,
+          "hasAlpha": false,
+          "version": 0,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 0,
+          "grid": [
+            576,
+            384
+          ],
+          "layers": []
+        },
+        "metrics": {
+          "alphaCompiles": 2,
+          "canvasBuilds": 0,
+          "textureUploads": 0,
+          "textureReleases": 0,
+          "planBuilds": 0,
+          "runtimeCacheHits": 28
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        },
+        "editing": false
+      },
+      "backA": {
+        "imageKey": "hf041-photos/a-portrait.jpg",
+        "imageName": "a-portrait.jpg",
+        "imageSize": [
+          854,
+          1280
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9w2cal-1",
+            "name": "Subject 1",
+            "enabled": true,
+            "inverted": true,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {},
+            "revision": 2,
+            "adjustmentRevision": 1,
+            "sources": [
+              "subject"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "ready",
+          "photoKey": "hf041-photos/a-portrait.jpg",
+          "photoKeyMatches": true,
+          "hasAlpha": true,
+          "version": 2,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 2,
+          "grid": [
+            384,
+            576
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9w2cal-1",
+              "coverage": 0.5554494176445857,
+              "matteMissing": false,
+              "alphaSize": [
+                384,
+                576
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.5554494176445857,
+              "adjustment": {}
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 4,
+          "canvasBuilds": 0,
+          "textureUploads": 0,
+          "textureReleases": 0,
+          "planBuilds": 0,
+          "runtimeCacheHits": 38
+        },
+        "history": {
+          "length": 2,
+          "index": 1
+        },
+        "editing": false,
+        "early": {
+          "imageKey": "hf041-photos/a-portrait.jpg",
+          "imageName": "a-portrait.jpg",
+          "imageSize": [
+            854,
+            1280
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9w2cal-1",
+              "name": "Subject 1",
+              "enabled": true,
+              "inverted": true,
+              "feather": 0,
+              "opacity": 1,
+              "adjustment": {},
+              "revision": 2,
+              "adjustmentRevision": 1,
+              "sources": [
+                "subject"
+              ]
+            }
+          ],
+          "matte": {
+            "status": "ready",
+            "photoKey": "hf041-photos/a-portrait.jpg",
+            "photoKeyMatches": true,
+            "hasAlpha": true,
+            "version": 2,
+            "model": null,
+            "sessionReused": null,
+            "error": null
+          },
+          "compiled": {
+            "alphaIdentity": "{\"v\":1,\"enabled\"",
+            "projectionKey": "identity",
+            "projectionRevision": 0,
+            "matteVersion": 2,
+            "grid": [
+              384,
+              576
+            ],
+            "layers": [
+              {
+                "id": "layer-mx9w2cal-1",
+                "coverage": 0.5554494176445857,
+                "matteMissing": false,
+                "alphaSize": [
+                  384,
+                  576
+                ],
+                "alphaMax": 1,
+                "alphaMean": 0.5554494176445857,
+                "adjustment": {}
+              }
+            ]
+          },
+          "metrics": {
+            "alphaCompiles": 4,
+            "canvasBuilds": 0,
+            "textureUploads": 0,
+            "textureReleases": 0,
+            "planBuilds": 0,
+            "runtimeCacheHits": 37
+          },
+          "history": {
+            "length": 2,
+            "index": 1
+          },
+          "editing": false
+        }
+      }
+    },
+    "uat-2-upright": {
+      "before": {
+        "imageKey": null,
+        "imageName": "landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9vtfc1-1",
+            "name": "Color range 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {
+              "saturation": -55
+            },
+            "revision": 3,
+            "adjustmentRevision": 2,
+            "sources": [
+              "color"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "idle",
+          "photoKey": "blob:http://127.0.0.1:5194/c73d1bfe-b55b-4571-8ba0-1f44956f28ac",
+          "photoKeyMatches": true,
+          "hasAlpha": false,
+          "version": 0,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 0,
+          "grid": [
+            576,
+            384
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9vtfc1-1",
+              "coverage": 0.17296134415105288,
+              "matteMissing": false,
+              "alphaSize": [
+                576,
+                384
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.17296134415105288,
+              "adjustment": {
+                "saturation": -55
+              }
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 3,
+          "canvasBuilds": 1,
+          "textureUploads": 1,
+          "textureReleases": 0,
+          "planBuilds": 1,
+          "runtimeCacheHits": 32
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        },
+        "editing": true
+      },
+      "after": {
+        "imageKey": null,
+        "imageName": "landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9vtfc1-1",
+            "name": "Color range 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {
+              "saturation": -55
+            },
+            "revision": 3,
+            "adjustmentRevision": 2,
+            "sources": [
+              "color"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "idle",
+          "photoKey": "blob:http://127.0.0.1:5194/c73d1bfe-b55b-4571-8ba0-1f44956f28ac",
+          "photoKeyMatches": true,
+          "hasAlpha": false,
+          "version": 0,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "{\"version\":1,\"aspect\":1.",
+          "projectionRevision": 1,
+          "matteVersion": 0,
+          "grid": [
+            576,
+            384
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9vtfc1-1",
+              "coverage": 0.18684305056444528,
+              "matteMissing": false,
+              "alphaSize": [
+                576,
+                384
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.18684305056444528,
+              "adjustment": {
+                "saturation": -55
+              }
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 4,
+          "canvasBuilds": 2,
+          "textureUploads": 2,
+          "textureReleases": 0,
+          "planBuilds": 2,
+          "runtimeCacheHits": 37
+        },
+        "history": {
+          "length": 3,
+          "index": 2
+        },
+        "editing": false
+      },
+      "export": {
+        "size": [
+          1705,
+          1137
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9vtfc1-1",
+            "coverage": 0.18684305056444528,
+            "matteMissing": false,
+            "adjustment": {
+              "saturation": -55
+            }
+          }
+        ],
+        "grid": {
+          "width": 576,
+          "height": 384
+        }
+      },
+      "delta": {
+        "size": [
+          1705,
+          1137
+        ],
+        "insideMean": 10.827173680638467,
+        "insidePixels": 363251,
+        "outsideMean": 0.007302179503529603,
+        "outsidePixels": 1560493
+      }
+    },
+    "uat-3-slider-fast-path": {
+      "before": {
+        "imageKey": null,
+        "imageName": "desert.jpg",
+        "imageSize": [
+          1800,
+          1192
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9w3345-1",
+            "name": "Luminance 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": 0.4,
+              "shadows": 45
+            },
+            "revision": 2,
+            "adjustmentRevision": 3,
+            "sources": [
+              "luminance"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "idle",
+          "photoKey": "blob:http://127.0.0.1:5194/0047130b-889c-40db-9947-077b133f50e0",
+          "photoKeyMatches": true,
+          "hasAlpha": false,
+          "version": 0,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 0,
+          "grid": [
+            580,
+            384
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9w3345-1",
+              "coverage": 0.20170853882234233,
+              "matteMissing": false,
+              "alphaSize": [
+                580,
+                384
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.20170853882234233,
+              "adjustment": {
+                "exposure": 0.4,
+                "shadows": 45
+              }
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 2,
+          "canvasBuilds": 1,
+          "textureUploads": 1,
+          "textureReleases": 0,
+          "planBuilds": 2,
+          "runtimeCacheHits": 33
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        },
+        "editing": true
+      },
+      "after": {
+        "imageKey": null,
+        "imageName": "desert.jpg",
+        "imageSize": [
+          1800,
+          1192
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9w3345-1",
+            "name": "Luminance 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": 0.4,
+              "shadows": 45
+            },
+            "revision": 2,
+            "adjustmentRevision": 30,
+            "sources": [
+              "luminance"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "idle",
+          "photoKey": "blob:http://127.0.0.1:5194/0047130b-889c-40db-9947-077b133f50e0",
+          "photoKeyMatches": true,
+          "hasAlpha": false,
+          "version": 0,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 0,
+          "grid": [
+            580,
+            384
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9w3345-1",
+              "coverage": 0.20170853882234233,
+              "matteMissing": false,
+              "alphaSize": [
+                580,
+                384
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.20170853882234233,
+              "adjustment": {
+                "exposure": 0.4,
+                "shadows": 45
+              }
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 0,
+          "canvasBuilds": 0,
+          "textureUploads": 0,
+          "textureReleases": 0,
+          "planBuilds": 27,
+          "runtimeCacheHits": 190
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        },
+        "editing": true
+      },
+      "deltaMetrics": {
+        "alphaCompiles": 0,
+        "canvasBuilds": 0,
+        "textureUploads": 0,
+        "textureReleases": 0,
+        "planBuilds": 27,
+        "runtimeCacheHits": 190
+      }
+    },
+    "uat-4-export-multi-mask": {
+      "state": {
+        "imageKey": null,
+        "imageName": "contrast.jpg",
+        "imageSize": [
+          1800,
+          1072
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9vvrhp-1",
+            "name": "Luminance 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": 0.35,
+              "shadows": 55
+            },
+            "revision": 2,
+            "adjustmentRevision": 3,
+            "sources": [
+              "luminance"
+            ]
+          },
+          {
+            "id": "layer-mx9vvuxs-2",
+            "name": "Luminance 2",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": -0.3,
+              "highlights": -60
+            },
+            "revision": 2,
+            "adjustmentRevision": 3,
+            "sources": [
+              "luminance"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "idle",
+          "photoKey": "blob:http://127.0.0.1:5194/2bcac57f-8a8f-47c4-b5fe-4145b9128b7a",
+          "photoKeyMatches": true,
+          "hasAlpha": false,
+          "version": 0,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 0,
+          "grid": [
+            645,
+            384
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9vvrhp-1",
+              "coverage": 0.4006128996706145,
+              "matteMissing": false,
+              "alphaSize": [
+                645,
+                384
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.4006128996706145,
+              "adjustment": {
+                "exposure": 0.35,
+                "shadows": 55
+              }
+            },
+            {
+              "id": "layer-mx9vvuxs-2",
+              "coverage": 0.1401449296430689,
+              "matteMissing": false,
+              "alphaSize": [
+                645,
+                384
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.1401449296430689,
+              "adjustment": {
+                "exposure": -0.3,
+                "highlights": -60
+              }
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 6,
+          "canvasBuilds": 2,
+          "textureUploads": 2,
+          "textureReleases": 0,
+          "planBuilds": 4,
+          "runtimeCacheHits": 59
+        },
+        "history": {
+          "length": 2,
+          "index": 1
+        },
+        "editing": false
+      },
+      "export": {
+        "size": [
+          1800,
+          1072
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9vvrhp-1",
+            "coverage": 0.4006128996706145,
+            "matteMissing": false,
+            "adjustment": {
+              "exposure": 0.35,
+              "shadows": 55
+            }
+          },
+          {
+            "id": "layer-mx9vvuxs-2",
+            "coverage": 0.1401449296430689,
+            "matteMissing": false,
+            "adjustment": {
+              "exposure": -0.3,
+              "highlights": -60
+            }
+          }
+        ],
+        "grid": {
+          "width": 645,
+          "height": 384
+        },
+        "maskTextureBytes": 1981440,
+        "fullSizeMaskBytes": 15436800
+      },
+      "delta": {
+        "size": [
+          1800,
+          1072
+        ],
+        "insideMean": 34.15880045751196,
+        "insidePixels": 1064617,
+        "outsideMean": 0.37993620282379126,
+        "outsidePixels": 385806
+      }
+    },
+    "uat-5-workspace-abc": {
+      "onA": {
+        "imageKey": "hf041-photos/a-portrait.jpg",
+        "imageName": "a-portrait.jpg",
+        "imageSize": [
+          854,
+          1280
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9vwt9i-1",
+            "name": "Subject 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": 0.7
+            },
+            "revision": 1,
+            "adjustmentRevision": 2,
+            "sources": [
+              "subject"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "ready",
+          "photoKey": "hf041-photos/a-portrait.jpg",
+          "photoKeyMatches": true,
+          "hasAlpha": true,
+          "version": 2,
+          "model": "u2netp-320-fp32-compat",
+          "sessionReused": false,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 2,
+          "grid": [
+            384,
+            576
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9vwt9i-1",
+              "coverage": 0.4445505823675487,
+              "matteMissing": false,
+              "alphaSize": [
+                384,
+                576
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.4445505823675487,
+              "adjustment": {
+                "exposure": 0.7
+              }
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 3,
+          "canvasBuilds": 2,
+          "textureUploads": 2,
+          "textureReleases": 0,
+          "planBuilds": 2,
+          "runtimeCacheHits": 36
+        },
+        "history": {
+          "length": 2,
+          "index": 1
+        },
+        "editing": false
+      },
+      "onB": {
+        "imageKey": "hf041-photos/b-landscape.jpg",
+        "imageName": "b-landscape.jpg",
+        "imageSize": [
+          1800,
+          1200
+        ],
+        "layers": [],
+        "matte": {
+          "status": "idle",
+          "photoKey": "hf041-photos/b-landscape.jpg",
+          "photoKeyMatches": true,
+          "hasAlpha": false,
+          "version": 2,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 0,
+          "grid": [
+            576,
+            384
+          ],
+          "layers": []
+        },
+        "metrics": {
+          "alphaCompiles": 3,
+          "canvasBuilds": 2,
+          "textureUploads": 2,
+          "textureReleases": 1,
+          "planBuilds": 2,
+          "runtimeCacheHits": 41
+        },
+        "history": {
+          "length": 1,
+          "index": 0
+        },
+        "editing": false
+      },
+      "restored": {
+        "imageKey": "hf041-photos/a-portrait.jpg",
+        "imageName": "a-portrait.jpg",
+        "imageSize": [
+          854,
+          1280
+        ],
+        "layers": [
+          {
+            "id": "layer-mx9vwt9i-1",
+            "name": "Subject 1",
+            "enabled": true,
+            "inverted": false,
+            "feather": 0,
+            "opacity": 1,
+            "adjustment": {
+              "exposure": 0.7
+            },
+            "revision": 1,
+            "adjustmentRevision": 2,
+            "sources": [
+              "subject"
+            ]
+          }
+        ],
+        "matte": {
+          "status": "ready",
+          "photoKey": "hf041-photos/a-portrait.jpg",
+          "photoKeyMatches": true,
+          "hasAlpha": true,
+          "version": 3,
+          "model": null,
+          "sessionReused": null,
+          "error": null
+        },
+        "compiled": {
+          "alphaIdentity": "{\"v\":1,\"enabled\"",
+          "projectionKey": "identity",
+          "projectionRevision": 0,
+          "matteVersion": 3,
+          "grid": [
+            384,
+            576
+          ],
+          "layers": [
+            {
+              "id": "layer-mx9vwt9i-1",
+              "coverage": 0.4445505823675487,
+              "matteMissing": false,
+              "alphaSize": [
+                384,
+                576
+              ],
+              "alphaMax": 1,
+              "alphaMean": 0.4445505823675487,
+              "adjustment": {
+                "exposure": 0.7
+              }
+            }
+          ]
+        },
+        "metrics": {
+          "alphaCompiles": 5,
+          "canvasBuilds": 4,
+          "textureUploads": 4,
+          "textureReleases": 1,
+          "planBuilds": 4,
+          "runtimeCacheHits": 50
+        },
+        "history": {
+          "length": 2,
+          "index": 1
+        },
+        "editing": false
+      },
+      "historyOnA": {
+        "length": 2,
+        "index": 1
+      },
+      "compiledCoverage": [
+        0.4445505823675487
+      ]
+    },
+    "uat-7-mobile-repeat": {
+      "cycles": [
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 1,
+            "canvasBuilds": 1,
+            "textureUploads": 1,
+            "textureReleases": 1,
+            "planBuilds": 1,
+            "runtimeCacheHits": 29
+          }
+        },
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 2,
+            "canvasBuilds": 2,
+            "textureUploads": 2,
+            "textureReleases": 2,
+            "planBuilds": 2,
+            "runtimeCacheHits": 50
+          }
+        },
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 3,
+            "canvasBuilds": 3,
+            "textureUploads": 3,
+            "textureReleases": 3,
+            "planBuilds": 3,
+            "runtimeCacheHits": 71
+          }
+        },
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 4,
+            "canvasBuilds": 4,
+            "textureUploads": 4,
+            "textureReleases": 4,
+            "planBuilds": 4,
+            "runtimeCacheHits": 92
+          }
+        },
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 5,
+            "canvasBuilds": 5,
+            "textureUploads": 5,
+            "textureReleases": 5,
+            "planBuilds": 5,
+            "runtimeCacheHits": 113
+          }
+        },
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 6,
+            "canvasBuilds": 6,
+            "textureUploads": 6,
+            "textureReleases": 6,
+            "planBuilds": 6,
+            "runtimeCacheHits": 134
+          }
+        },
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 7,
+            "canvasBuilds": 7,
+            "textureUploads": 7,
+            "textureReleases": 7,
+            "planBuilds": 7,
+            "runtimeCacheHits": 155
+          }
+        },
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 8,
+            "canvasBuilds": 8,
+            "textureUploads": 8,
+            "textureReleases": 8,
+            "planBuilds": 8,
+            "runtimeCacheHits": 176
+          }
+        },
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 9,
+            "canvasBuilds": 9,
+            "textureUploads": 9,
+            "textureReleases": 9,
+            "planBuilds": 9,
+            "runtimeCacheHits": 197
+          }
+        },
+        {
+          "created": 1,
+          "afterDelete": 0,
+          "metrics": {
+            "alphaCompiles": 10,
+            "canvasBuilds": 10,
+            "textureUploads": 10,
+            "textureReleases": 10,
+            "planBuilds": 10,
+            "runtimeCacheHits": 218
+          }
+        }
+      ],
+      "heapBytes": [
+        44700000,
+        44700000,
+        44700000,
+        44700000,
+        44700000,
+        44700000,
+        44700000,
+        44700000,
+        44700000,
+        44700000
+      ]
+    }
+  },
+  "errors": []
+}

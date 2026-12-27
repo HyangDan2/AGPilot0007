@@ -1,0 +1,395 @@
+{
+  "generatedAt": "2026-12-07T05:03:02.243Z",
+  "cases": {
+    "hf05-1-mode-switch": {
+      "matteWaitMs": 9462,
+      "depthWaitMs": 9419,
+      "subject": {
+        "model": "u2netp-320-fp32-compat",
+        "provider": "wasm",
+        "inferMs": 1504.6000000005588
+      },
+      "depth": {
+        "model": "depth-anything-v2-small-q4f16",
+        "grid": 392,
+        "inferMs": 3729.9000000003725
+      },
+      "subjectVsDepth": {
+        "size": [
+          504,
+          756
+        ],
+        "meanDelta": 6.92,
+        "maxDelta": 239.67,
+        "changedPixels": 224841,
+        "changedRatio": 0.5901
+      },
+      "subjectVsSubjectAgain": {
+        "size": [
+          504,
+          756
+        ],
+        "meanDelta": 0,
+        "maxDelta": 0,
+        "changedPixels": 0,
+        "changedRatio": 0
+      },
+      "depthFocusSlider": {
+        "size": [
+          504,
+          756
+        ],
+        "meanDelta": 5.31,
+        "maxDelta": 165.33,
+        "changedPixels": 188922,
+        "changedRatio": 0.4958
+      },
+      "afterReturn": {
+        "mode": "subject",
+        "matteSession": false,
+        "depthSession": false
+      }
+    },
+    "hf05-2-brush-live": {
+      "directRefine": {
+        "totalMs": 73,
+        "refineMs": 70,
+        "width": 683,
+        "height": 1024
+      },
+      "brushToRefinedMatteMs": 1418,
+      "brushToPreviewMs": 1489,
+      "undoStrokes": 0,
+      "undoClearedListener": true,
+      "strokeVsBefore": {
+        "size": [
+          504,
+          756
+        ],
+        "meanDelta": 5.63,
+        "maxDelta": 194.67,
+        "changedPixels": 59034,
+        "changedRatio": 0.1549
+      },
+      "strokeCount": 1,
+      "matteVersionBefore": 1,
+      "matteVersionAfter": 2,
+      "newInference": false,
+      "refineMs": 115,
+      "undoVsBefore": {
+        "size": [
+          504,
+          756
+        ],
+        "meanDelta": 0.55,
+        "maxDelta": 194.67,
+        "changedPixels": 5595,
+        "changedRatio": 0.0147
+      }
+    },
+    "hf05-3-model-switch": {
+      "matte": {
+        "model": "u2netp-320-fp32-compat",
+        "session": true,
+        "holders": [
+          "matte"
+        ]
+      },
+      "depth": {
+        "model": "depth-anything-v2-small-q4f16",
+        "grid": 392,
+        "session": true,
+        "holders": [
+          "depth"
+        ]
+      },
+      "semantic": {
+        "waitMs": 8503,
+        "session": true,
+        "holders": [
+          "semantic"
+        ],
+        "releases": 0,
+        "terminates": 0
+      },
+      "afterReturn": {
+        "mode": "subject",
+        "holders": [
+          "semantic"
+        ]
+      },
+      "matteRegenerate": {
+        "waitMs": 9627,
+        "holders": [
+          "matte"
+        ],
+        "semantic": {
+          "started": true,
+          "workerAlive": false,
+          "sessionAlive": false,
+          "inFlight": 0,
+          "waiting": 0,
+          "releaseCount": 1,
+          "terminateCount": 1,
+          "lastReleaseMs": 11.8
+        },
+        "matteSession": true
+      },
+      "depthHandover": {
+        "samples": 86,
+        "maxHolders": 1,
+        "transitions": [
+          "8089:depth"
+        ],
+        "multiResident": false
+      },
+      "switchSample": {
+        "samples": 39,
+        "maxHolders": 1,
+        "transitions": [
+          "3:semantic",
+          "69:semantic",
+          "132:semantic",
+          "197:semantic",
+          "262:semantic",
+          "327:semantic",
+          "392:semantic",
+          "456:semantic",
+          "520:semantic",
+          "584:semantic",
+          "649:semantic",
+          "713:semantic",
+          "777:semantic",
+          "842:semantic",
+          "906:semantic",
+          "970:semantic",
+          "1034:semantic",
+          "1100:semantic",
+          "1164:semantic",
+          "1229:semantic",
+          "1292:semantic",
+          "1358:semantic",
+          "1423:semantic",
+          "1488:semantic",
+          "1552:semantic",
+          "1617:semantic",
+          "1681:semantic",
+          "1746:semantic",
+          "1810:semantic",
+          "1875:semantic",
+          "1939:semantic",
+          "2003:semantic",
+          "2067:semantic",
+          "2132:semantic",
+          "2197:semantic",
+          "2262:semantic",
+          "2334:semantic",
+          "2399:semantic",
+          "2463:semantic"
+        ],
+        "multiResident": false
+      }
+    },
+    "hf05-4-mask-churn": {
+      "rounds": [
+        {
+          "round": 1,
+          "kind": "semantic",
+          "waitMs": 3991,
+          "layers": 1,
+          "semantic": {
+            "started": true,
+            "workerAlive": true,
+            "sessionAlive": true,
+            "inFlight": 0,
+            "waiting": 0,
+            "releaseCount": 0,
+            "terminateCount": 0,
+            "lastReleaseMs": 0
+          },
+          "layersAfterDelete": 0
+        },
+        {
+          "round": 2,
+          "kind": "semantic",
+          "waitMs": 3,
+          "layers": 1,
+          "semantic": {
+            "started": true,
+            "workerAlive": true,
+            "sessionAlive": true,
+            "inFlight": 0,
+            "waiting": 0,
+            "releaseCount": 0,
+            "terminateCount": 0,
+            "lastReleaseMs": 0
+          },
+          "layersAfterDelete": 0
+        }
+      ],
+      "object": {
+        "waitMs": 2224,
+        "layers": 1,
+        "metrics": {
+          "alphaCompiles": 8,
+          "textureUploads": 0,
+          "textureReleases": 0,
+          "objectSolves": 2
+        }
+      },
+      "afterDelete": {
+        "layers": 0,
+        "metrics": {
+          "alphaCompiles": 8,
+          "textureUploads": 0,
+          "textureReleases": 0,
+          "objectSolves": 2
+        }
+      },
+      "metrics": {
+        "before": {
+          "alphaCompiles": 0,
+          "textureUploads": 0,
+          "textureReleases": 0,
+          "objectSolves": 0
+        },
+        "after": {
+          "alphaCompiles": 8,
+          "textureUploads": 0,
+          "textureReleases": 0,
+          "objectSolves": 2
+        }
+      },
+      "heap": {
+        "before": {
+          "used": 23718040,
+          "limit": 2222456832
+        },
+        "after": {
+          "used": 44093117,
+          "limit": 2222456832
+        }
+      }
+    },
+    "hf05-5-composite-export": {
+      "geometry": {
+        "rotation": 0,
+        "crop": {
+          "x": 0.020013388425880078,
+          "y": 0.044621425233514256,
+          "width": 0.9518625958378543,
+          "height": 0.9518625958378543
+        }
+      },
+      "export": {
+        "width": 773,
+        "height": 515,
+        "bytes": 30863,
+        "waitedMs": 4451
+      },
+      "previewExport": {
+        "width": 1024,
+        "height": 682,
+        "bytes": 658915
+      },
+      "previewVsExport": {
+        "size": [
+          773,
+          515
+        ],
+        "meanDelta": 0.7,
+        "maxDelta": 122.33
+      },
+      "canvasScreenshotVsExport": {
+        "size": [
+          773,
+          515
+        ],
+        "meanDelta": 12.76,
+        "maxDelta": 224.67,
+        "changedPixels": 371672,
+        "changedRatio": 0.9336
+      }
+    },
+    "hf05-6-building": {
+      "photo": "Wikimedia Commons Hotel Henri (CC BY-SA 4.0) — docs/uat/hf-03/assets/uat-real/case-a-building-vertical/01-original.png",
+      "semanticWaitMs": 9358,
+      "solved": {
+        "coverage": 0.8787520038568617,
+        "semanticKey": "blob:http://127.0.0.1:5199/9777a028-244d-4265-81cc-60ac588377d2::384x576::pp-mobileseg-base-ade20k"
+      },
+      "export": {
+        "width": 504,
+        "height": 756,
+        "bytes": 126616,
+        "waitedMs": 2847,
+        "sawWaitingStage": true
+      },
+      "maskOnOff": {
+        "size": [
+          504,
+          756
+        ],
+        "meanDelta": 15.34,
+        "maxDelta": 67
+      }
+    },
+    "hf05-7-mobile": {
+      "viewport": "390×844 (Pixel 7, DPR 2)",
+      "matte": {
+        "model": "u2netp-320-fp32-compat",
+        "provider": "wasm",
+        "grid": 683
+      },
+      "depth": {
+        "model": "depth-anything-v2-small-q4f16",
+        "grid": 392
+      },
+      "frameGaps": {
+        "samples": 83,
+        "medianMs": 16.69999999999709,
+        "p95Ms": 1399.9000000000015,
+        "maxMs": 1533.300000000003
+      },
+      "heap": {
+        "before": 46802037,
+        "after": 48962316,
+        "deltaMb": 2.1,
+        "afterChurn": 68924611
+      },
+      "touchTargets": {
+        "export-photo": [
+          88,
+          44
+        ],
+        "matte-auto": [
+          79,
+          44
+        ],
+        "lens-blur-mode-subject": [
+          55,
+          44
+        ],
+        "lens-blur-mode-depth": [
+          47,
+          44
+        ],
+        "mask-layers-edit": [
+          80,
+          44
+        ],
+        "lens-paint-mode-erase": [
+          59,
+          44
+        ]
+      },
+      "churn": {
+        "rounds": 3,
+        "ms": 23772,
+        "layers": 0
+      },
+      "horizontalOverflow": null
+    }
+  },
+  "errors": []
+}

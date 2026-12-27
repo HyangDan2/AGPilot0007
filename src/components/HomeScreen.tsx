@@ -11,7 +11,9 @@ import {
   CheckCircle2,
   Layers,
 } from 'lucide-react';
-import { useEditorStore } from '../stores/editorStore';
+import { RAW_FILE_ACCEPT, decodeEditorImage, useEditorStore } from '../stores/editorStore';
+import { isWorkspaceVideo, VIDEO_FILE_ACCEPT } from '../engine/image/workspace';
+import { useWorkspaceStore } from '../stores/workspaceStore';
 import { FILM_LIST, FILM_PROFILES } from '../films/registry';
 import { decodeImageFile } from '../engine/image/decoder';
 import { getAssetUrl } from '../utils/assets';
@@ -34,9 +36,15 @@ export const HomeScreen: React.FC = () => {
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
+    const first = files[0];
+    if (isWorkspaceVideo(first.name)) {
+      useWorkspaceStore.getState().openVideoFile(first);
+      setView('editor');
+      return;
+    }
     try {
-      const decoded = await decodeImageFile(files[0]);
-      setImage(decoded);
+      const { image: decoded, rawSource } = await decodeEditorImage(files[0]);
+      setImage(decoded, rawSource);
     } catch (err) {
       alert(`Error loading image: ${err}`);
     }
@@ -85,8 +93,9 @@ export const HomeScreen: React.FC = () => {
       <input
         type="file"
         ref={fileInputRef}
+        data-testid="home-file-input"
         onChange={(e) => handleFiles(e.target.files)}
-        accept="image/jpeg,image/png,image/webp"
+        accept={`image/jpeg,image/png,image/webp,${RAW_FILE_ACCEPT},${VIDEO_FILE_ACCEPT}`}
         className="hidden"
       />
 
@@ -190,8 +199,8 @@ export const HomeScreen: React.FC = () => {
               </div>
               <h2 className="text-base font-bold text-[color:var(--ui-text-slate100)]">Open Photograph</h2>
               <p className="text-xs text-[color:var(--ui-text-slate400)] leading-relaxed">
-                Choose a high-resolution photo from your device. All decoding and color development
-                execute strictly within browser memory.
+                Choose a high-resolution photo or a video from your device. All decoding and color
+                development execute strictly within browser memory.
               </p>
             </div>
 
@@ -200,7 +209,7 @@ export const HomeScreen: React.FC = () => {
               className="w-full flex items-center justify-center space-x-2 py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs tracking-wider uppercase transition-all shadow-md shadow-amber-950/30 cursor-pointer"
             >
               <Upload className="w-4 h-4" />
-              <span>Select Photo (JPG, PNG, WebP)</span>
+              <span>Select Photo or Video</span>
             </button>
           </div>
 

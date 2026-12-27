@@ -1,0 +1,504 @@
+{
+  "frozen_tip": "9151d7e",
+  "main": "b850f82",
+  "beta": "a948c7ec",
+  "package": "/Users/jaehyukshim/QoderWS/AGPilot0007-q00/.private/hf01-po",
+  "derived": [
+    {
+      "file": "img/alpha/person-hair-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-01-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/person-hair-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-01-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/person-hair-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-01-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/alpha/person-hair-02.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-02-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/person-hair-02.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-02-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/person-hair-02.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-02-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/boundary/person-hair-02-crop-original-300.png",
+      "from": "original person-hair-02",
+      "op": "1:1 crop 300x300 at (32,176) (no re-inference)"
+    },
+    {
+      "file": "img/boundary/person-hair-02-crop-alpha-300.png",
+      "from": "img/alpha/person-hair-02.png",
+      "op": "1:1 crop 300x300 at (32,176); 2x nearest display thumb"
+    },
+    {
+      "file": "img/alpha/person-hair-03.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-03-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/person-hair-03.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-03-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/person-hair-03.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-03-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/boundary/person-hair-03-crop-original-300.png",
+      "from": "original person-hair-03",
+      "op": "1:1 crop 300x300 at (620,120) (no re-inference)"
+    },
+    {
+      "file": "img/boundary/person-hair-03-crop-alpha-300.png",
+      "from": "img/alpha/person-hair-03.png",
+      "op": "1:1 crop 300x300 at (620,120); 2x nearest display thumb"
+    },
+    {
+      "file": "img/alpha/person-hair-04.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-04-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/person-hair-04.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-04-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/person-hair-04.png",
+      "from": "docs/phase1/qa-evidence/hf01/person-hair-04-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/alpha/fur-animal-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-01-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/fur-animal-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-01-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/fur-animal-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-01-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/manual/fur-animal-01-before-white.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/fur-animal-01-correct-before-cutout.png",
+      "op": "flatten over WHITE (no re-inference)"
+    },
+    {
+      "file": "img/manual/fur-animal-01-before-black.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/fur-animal-01-correct-before-cutout.png",
+      "op": "flatten over BLACK (no re-inference)"
+    },
+    {
+      "file": "img/manual/fur-animal-01-after-white.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/fur-animal-01-correct-after-cutout.png",
+      "op": "flatten over WHITE (no re-inference)"
+    },
+    {
+      "file": "img/manual/fur-animal-01-after-black.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/fur-animal-01-correct-after-cutout.png",
+      "op": "flatten over BLACK (no re-inference)"
+    },
+    {
+      "file": "img/alpha/fur-animal-02.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-02-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/fur-animal-02.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-02-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/fur-animal-02.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-02-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/alpha/fur-animal-03.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-03-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/fur-animal-03.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-03-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/fur-animal-03.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-03-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/alpha/fur-animal-04.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-04-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/fur-animal-04.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-04-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/fur-animal-04.png",
+      "from": "docs/phase1/qa-evidence/hf01/fur-animal-04-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/alpha/object-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-01-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/object-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-01-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/object-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-01-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/alpha/object-02.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-02-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/object-02.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-02-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/object-02.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-02-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/manual/object-02-before-white.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/object-02-correct-before-cutout.png",
+      "op": "flatten over WHITE (no re-inference)"
+    },
+    {
+      "file": "img/manual/object-02-before-black.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/object-02-correct-before-cutout.png",
+      "op": "flatten over BLACK (no re-inference)"
+    },
+    {
+      "file": "img/manual/object-02-after-white.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/object-02-correct-after-cutout.png",
+      "op": "flatten over WHITE (no re-inference)"
+    },
+    {
+      "file": "img/manual/object-02-after-black.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/object-02-correct-after-cutout.png",
+      "op": "flatten over BLACK (no re-inference)"
+    },
+    {
+      "file": "img/alpha/object-03.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-03-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/object-03.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-03-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/object-03.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-03-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/alpha/object-04.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-04-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/object-04.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-04-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/object-04.png",
+      "from": "docs/phase1/qa-evidence/hf01/object-04-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/manual/object-04-before-white.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/object-04-correct-before-cutout.png",
+      "op": "flatten over WHITE (no re-inference)"
+    },
+    {
+      "file": "img/manual/object-04-before-black.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/object-04-correct-before-cutout.png",
+      "op": "flatten over BLACK (no re-inference)"
+    },
+    {
+      "file": "img/manual/object-04-after-white.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/object-04-correct-after-cutout.png",
+      "op": "flatten over WHITE (no re-inference)"
+    },
+    {
+      "file": "img/manual/object-04-after-black.png",
+      "from": "docs/phase1/qa-evidence/hf01/manual/object-04-correct-after-cutout.png",
+      "op": "flatten over BLACK (no re-inference)"
+    },
+    {
+      "file": "img/alpha/real-hair-01-working-2048.png",
+      "from": "docs/phase1/qa-evidence/hf01/real-hair-01-cutout.png",
+      "op": "RGBA resize to width 2048 (Lanczos), extract alpha"
+    },
+    {
+      "file": "img/alpha/real-hair-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/real-hair-01-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/real-hair-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/real-hair-01-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/real-hair-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/real-hair-01-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    },
+    {
+      "file": "img/alpha/real-fur-01-working-2048.png",
+      "from": "docs/phase1/qa-evidence/hf01/real-fur-01-cutout.png",
+      "op": "RGBA resize to width 2048 (Lanczos), extract alpha"
+    },
+    {
+      "file": "img/alpha/real-fur-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/real-fur-01-cutout.png",
+      "op": "extract alpha channel (straight alpha as delivered)"
+    },
+    {
+      "file": "img/white/real-fur-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/real-fur-01-cutout.png",
+      "op": "flatten over #FFFFFF (no re-inference)"
+    },
+    {
+      "file": "img/black/real-fur-01.png",
+      "from": "docs/phase1/qa-evidence/hf01/real-fur-01-cutout.png",
+      "op": "flatten over #000000 (no re-inference)"
+    }
+  ],
+  "cases": [
+    {
+      "n": 1,
+      "case": "person-hair-01",
+      "label": "인물 · 바람에 날리는 금발",
+      "verdict": "ok",
+      "softPct": 9.8,
+      "infer": "2.56 s",
+      "refine": "0.07 s",
+      "note": "잔머리 스트랜드 보존; 초록 프린지 관찰",
+      "original": "img/original/person-hair-01.png",
+      "cutout_sha256": "db3c42a70cad1abf2ed675f08c419ebdda3fe3dbdd07e321b52346e97cf1c9a5",
+      "manual": null
+    },
+    {
+      "n": 2,
+      "case": "person-hair-02",
+      "label": "인물 · 아프로/수염",
+      "verdict": "fix",
+      "softPct": 10.0,
+      "infer": "2.41 s",
+      "refine": "0.07 s",
+      "note": "아프로 뒤 회색 배경 잔상(≤2px halo 초과), 초록 프린지 — 교정 필요",
+      "original": "img/original/person-hair-02.png",
+      "cutout_sha256": "8dd6889cfd5cc909b35d443a496f7d9cf053a75ed8287444a311a2ccfbf7897c",
+      "manual": null
+    },
+    {
+      "n": 3,
+      "case": "person-hair-03",
+      "label": "인물 · 긴 흑발",
+      "verdict": "fix",
+      "softPct": 5.2,
+      "infer": "2.43 s",
+      "refine": "0.06 s",
+      "note": "흰 배경 베일 잔상(≤2px halo 초과) — 교정 필요",
+      "original": "img/original/person-hair-03.png",
+      "cutout_sha256": "a2e6ff8eaac0fd4e52e43345090b276fbf5c3ffd45d854f226998eaec001e922",
+      "manual": null
+    },
+    {
+      "n": 4,
+      "case": "person-hair-04",
+      "label": "인물 · 앞머리",
+      "verdict": "ok",
+      "softPct": 3.7,
+      "infer": "2.57 s",
+      "refine": "0.06 s",
+      "note": "초록 프린지 관찰",
+      "original": "img/original/person-hair-04.png",
+      "cutout_sha256": "d455bfdaf6ee7c12652cc8618a365cf03c7113878e382b8bdec7153aa7bca355",
+      "manual": null
+    },
+    {
+      "n": 5,
+      "case": "fur-animal-01",
+      "label": "고양이 · 긴 털",
+      "verdict": "fix",
+      "softPct": 6.6,
+      "infer": "2.49 s",
+      "refine": "0.05 s",
+      "note": "흰 배경 천 조각이 유령으로 남음 — Eraser 2획으로 사용 가능",
+      "original": "img/original/fur-animal-01.png",
+      "cutout_sha256": "c99234b3fdc5cc4f98e81505821c49b3baadc447897a4a2e8e523ebeace05f91",
+      "manual": {
+        "kind": "erase",
+        "strokes": "Eraser 2획",
+        "stats": "soft 6.58%→5.57%, alphaSum 168,761,648→165,527,833"
+      }
+    },
+    {
+      "n": 6,
+      "case": "fur-animal-02",
+      "label": "개 · 곱슬 털",
+      "verdict": "ok",
+      "softPct": 4.7,
+      "infer": "2.45 s",
+      "refine": "0.04 s",
+      "note": "주황/적색 프린지 관찰",
+      "original": "img/original/fur-animal-02.png",
+      "cutout_sha256": "987a8d15a3a8b7d73d92bad05bd0a34fe35fb412e53195b81e38bae29301527a",
+      "manual": null
+    },
+    {
+      "n": 7,
+      "case": "fur-animal-03",
+      "label": "개 · 흰 털",
+      "verdict": "ok",
+      "softPct": 5.6,
+      "infer": "2.49 s",
+      "refine": "0.04 s",
+      "note": "가장 깨끗한 케이스",
+      "original": "img/original/fur-animal-03.png",
+      "cutout_sha256": "c71f0e40132bfad4647ba9fe83e57db71c3bd14b3a3c5f926203fdbda427171b",
+      "manual": null
+    },
+    {
+      "n": 8,
+      "case": "fur-animal-04",
+      "label": "토끼",
+      "verdict": "ok",
+      "softPct": 3.7,
+      "infer": "2.53 s",
+      "refine": "0.04 s",
+      "note": "가장 깨끗한 케이스",
+      "original": "img/original/fur-animal-04.png",
+      "cutout_sha256": "ea696747603425e0f5b1d69e6fc692632048a3a7f5ba88ca0e7c3db61e417ee4",
+      "manual": null
+    },
+    {
+      "n": 9,
+      "case": "object-01",
+      "label": "자전거 · 스포크/프레임",
+      "verdict": "ok",
+      "softPct": 10.3,
+      "infer": "2.55 s",
+      "refine": "0.03 s",
+      "note": "가장 깨끗한 케이스",
+      "original": "img/original/object-01.png",
+      "cutout_sha256": "742cecd620c95c6020c6ee6eb51609a5201fc7ea64f76af99f45f194821cca40",
+      "manual": null
+    },
+    {
+      "n": 10,
+      "case": "object-02",
+      "label": "화분 식물 · 잎 윤곽",
+      "verdict": "fail",
+      "softPct": 0.0,
+      "infer": "2.55 s",
+      "refine": "0.03 s",
+      "note": "자동 알파 전체 0(빈 결과) — 모델 실패. Focus 11획 수동 페인트 폴백",
+      "original": "img/original/object-02.png",
+      "cutout_sha256": "efff0f097911b8fcc248b25b2dab5a287e8d51d400cf4a42a36d56d84411433a",
+      "manual": {
+        "kind": "paint",
+        "strokes": "Focus 11획 (수동 페인트)",
+        "stats": "alphaSum 0→34,806,718, soft 0%→25.73%"
+      }
+    },
+    {
+      "n": 11,
+      "case": "object-03",
+      "label": "마른 꽃 · 가는 줄기",
+      "verdict": "ok",
+      "softPct": 8.7,
+      "infer": "2.44 s",
+      "refine": "0.03 s",
+      "note": "상단 배경 부유물 관찰",
+      "original": "img/original/object-03.png",
+      "cutout_sha256": "72924a63f49adf90719c10c61974497d20ab2ba0d2bd2940ace9a12362a4d2f3",
+      "manual": null
+    },
+    {
+      "n": 12,
+      "case": "object-04",
+      "label": "의자 · 가는 다리",
+      "verdict": "fix",
+      "softPct": 6.1,
+      "infer": "2.54 s",
+      "refine": "0.03 s",
+      "note": "뒤쪽 다리 하단 유실 — Focus 1획으로 사용 가능",
+      "original": "img/original/object-04.png",
+      "cutout_sha256": "cb8694cf1f35e393521b13c8420d910dc9390ae28b1f85971681226d407f4a3d",
+      "manual": {
+        "kind": "add",
+        "strokes": "Focus 1획",
+        "stats": "soft 6.11%→6.20%, alphaSum 26,174,624→26,274,318"
+      }
+    },
+    {
+      "n": 13,
+      "case": "real-hair-01",
+      "label": "실사 · 긴 흑발 (CC0, 20.5 MP)",
+      "verdict": "ok",
+      "softPct": 2.7,
+      "infer": "2.45–3.22 s",
+      "refine": "0.13–0.16 s",
+      "note": "400%에서 가는 흑발 스트랜드 보존, 프린지 미관찰",
+      "original": "img/original/real-hair-01.jpg",
+      "cutout_sha256": "b3d8b0f0ebbff6f6e8166e5fb7d0eeed844981a8af533606bb76f8472b842fb9",
+      "manual": null
+    },
+    {
+      "n": 14,
+      "case": "real-fur-01",
+      "label": "실사 · 백색 털 고양이 (CC0, 17.9 MP)",
+      "verdict": "ok",
+      "softPct": 6.8,
+      "infer": "2.59 s",
+      "refine": "0.12 s",
+      "note": "400%에서 수염·털 끝 보존, 프린지 미관찰",
+      "original": "img/original/real-fur-01.jpg",
+      "cutout_sha256": "cf55c22a9f62d5c231010410459e9d657bcb3b370427601e80b5182889a51bed",
+      "manual": null
+    }
+  ]
+}

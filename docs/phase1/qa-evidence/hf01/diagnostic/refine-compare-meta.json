@@ -1,0 +1,42 @@
+{
+  "real-hair-01": {
+    "crop": {
+      "x": 300,
+      "y": 540,
+      "size": 480
+    },
+    "working": {
+      "width": 2048,
+      "height": 1441
+    },
+    "refineMs": 100.4,
+    "midPixels": {
+      "bilinear": 4443,
+      "refined": 4332
+    },
+    "gradientSum": {
+      "bilinear": 124064,
+      "refined": 333882
+    }
+  },
+  "real-fur-01": {
+    "crop": {
+      "x": 1340,
+      "y": 616,
+      "size": 480
+    },
+    "working": {
+      "width": 2048,
+      "height": 1365
+    },
+    "refineMs": 103.8,
+    "midPixels": {
+      "bilinear": 10954,
+      "refined": 10065
+    },
+    "gradientSum": {
+      "bilinear": 228938,
+      "refined": 396966
+    }
+  }
+}

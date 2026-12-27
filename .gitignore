@@ -17,6 +17,9 @@ dist-ssr
 # Research clones (do not commit upstream mirrors to app repository)
 research/
 
+# HF-01.2 test weights (114.5 MB): fetched locally, never committed
+public/models/birefnet-lite-1024-fp16.onnx
+
 # Local confidential research, evaluation plans, reports and evidence
 /.private/
 

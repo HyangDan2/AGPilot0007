@@ -1,0 +1,70 @@
+{
+  "case1_person_chair": {
+    "dav2s-q4f16": {
+      "person": 0.281,
+      "nearby_object": 0.716,
+      "background": 0.04
+    },
+    "dav2s-fp32": {
+      "person": 0.309,
+      "nearby_object": 0.724,
+      "background": 0.056
+    },
+    "midas-small": {
+      "person": 0.414,
+      "nearby_object": 0.756,
+      "background": 0.06
+    }
+  },
+  "case2_person_hand_object": {
+    "dav2s-q4f16": {
+      "person": 0.174,
+      "nearby_object": 0.358,
+      "background": 0.019
+    },
+    "dav2s-fp32": {
+      "person": 0.278,
+      "nearby_object": 0.448,
+      "background": 0.157
+    },
+    "midas-small": {
+      "person": 0.345,
+      "nearby_object": 0.556,
+      "background": 0.302
+    }
+  },
+  "case3_portrait_foreground": {
+    "dav2s-q4f16": {
+      "person": 0.096,
+      "nearby_object": 0.376,
+      "background": 0.001
+    },
+    "dav2s-fp32": {
+      "person": 0.128,
+      "nearby_object": 0.35,
+      "background": 0.004
+    },
+    "midas-small": {
+      "person": 0.375,
+      "nearby_object": 0.537,
+      "background": 0.011
+    }
+  },
+  "case4_multi_distance": {
+    "dav2s-q4f16": {
+      "person": 0.135,
+      "nearby_object": 0.839,
+      "background": 0.081
+    },
+    "dav2s-fp32": {
+      "person": 0.179,
+      "nearby_object": 0.835,
+      "background": 0.112
+    },
+    "midas-small": {
+      "person": 0.135,
+      "nearby_object": 0.849,
+      "background": 0.088
+    }
+  }
+}

@@ -157,3 +157,107 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - Light/Dark 테마는 PC·태블릿 상단 Sun/Moon 버튼, 작은 화면 More 메뉴에서 전환한다. 기본은 Dark이며 hd2lab_film_studio_theme 키로 선택을 기억한다. 같은 origin의 운영/베타는 테마 선호를 공유하고 레시피 DB는 기존처럼 분리한다. 저장소 사용이 불가능하면 현재 세션에서 동작한다.
 - UI 표면/글자/테두리는 CSS 변수로 테마를 바꾸며 사진·RGB 색상 칩·셰이더·LUT·출력에는 filter나 색상 변환을 적용하지 않는다. 히스토그램은 W/R/G/B 대비를 위해 중립 암부 배경을 유지한다. 초기 HTML과 앱 진입점에서 저장 테마를 적용해 재진입 시 깜박임을 줄인다. 테마는 레시피/Undo 이력에 포함하지 않는다.
 - 관련 검사: tests/uiStore.test.ts, tests/e2e/theme-sidebars.spec.ts와 전체 회귀. PC 홈/편집 Open 일치, 레일 복구·스크롤 보존, 하단 X 부재·복구, 라이트 홈/조정/Color Lab/커브, 사진 픽셀 불변·재로드 테마 보존, 모바일 넘침을 확인한다. 베타·main 배포와 각 공개 URL 및 이전 캐시 업데이트를 별개로 확인한다. 이번 사용자 지시는 beta 검증 후 main 병합·운영 배포까지 승인한 범위다.
+
+## Guided Upright (WO-HF-03)
+
+- 진입점은 `PhaseTools`의 `Geometry` 하나이며 내부에는 Guided Upright만 있습니다(`FEATURE_VISIBILITY.guidedUpright`). legacy `geometry`·`localMasks`는 계속 `false`입니다.
+- 기준선은 `source` NIS로 저장하고, 교정 행렬은 기존 `OpticalTransform`(사영 3×3)으로, Crop은 `GeometryTransform.crop`으로 들어갑니다. 프리뷰·전체 Export·타일 Export가 같은 행렬을 읽습니다.
+- 마테·깊이 필드는 `src/engine/geometry/frameProjection.ts`로 교정 프레임에 투영해 씁니다. 이 투영을 빼면 Geometry 교정 시 블러 경계가 피사체에서 벗어납니다.
+- 레시피 스키마 11이 기준선(`guidedUpright`)을 저장합니다. 스키마 상한 검사를 고칠 때 `CURRENT_SCHEMA_VERSION`/`RECIPE_SCHEMA_MAX` 하드코딩 대신 두 상수를 비교하세요.
+- 검증: `npx vitest run tests/guided-upright.test.ts tests/guided-upright-store.test.tsx`, `HF03_OUT=docs/uat/hf-03/assets npx vitest run tools/qa/hf03-upright-gallery.test.ts`, UI 캡처 `node tools/qa/hf03-ui-capture.mjs --base http://localhost:5188 --out docs/uat/hf-03/assets/ui` (개발 서버를 먼저 띄우고 `LD_LIBRARY_PATH`에 `.pwlibs` 경로가 필요합니다).
+- 주의: 오버레이 SVG는 viewBox가 1×1이라 `strokeWidth`·`r`을 픽셀 단위로 주면 화면 전체를 덮습니다. `vectorEffect="non-scaling-stroke"` 또는 유저 단위(0.00x)를 쓰세요.
+
+## Guided Upright — WO-HF-03.1 교정 규칙
+
+- 해는 입력 순서에 의존하면 안 됩니다. `canonicalGuides()`가 각 선을 축 방향으로 정렬하고 두 선을 위치로 정렬하며, 목표점의 시작점은 사용자가 그린 시작점과 같은 쪽에 대응시킵니다(`along` 부호). 이 정규화를 건드릴 때는 `tests/guided-upright-direction.test.ts`의 8가지 순서 조합을 반드시 함께 돌리세요.
+- 4점 사영이 병적이면(가까운 평행선) 가드가 `excessive-warp`로 거부하지 않고 두 선이 합의하는 평균 기울기의 **회전**으로 대체합니다. 프레임을 가로지르는 수렴선(간판·건물)은 4점 사영이 그대로 쓰입니다.
+- 편집은 트랜잭션입니다: `beginGuidedUprightSession` → draft 변경(`setGuidedUpright`/`applyGuidedUpright`는 세션 중 이력을 쓰지 않음) → `commitGuidedUprightSession`(1개 엔트리) 또는 `cancelGuidedUprightSession`(이력 배열·인덱스까지 복원). 세션 중 `undo`/`redo`는 차단됩니다.
+- 모바일은 `guidedUpright.active`이면 `MobileControls`가 전용 편집 바(`mobile-upright-editor`)로 바뀌고 조정 시트를 닫습니다. 기준선 핸들은 viewBox 원이 아니라 픽셀 DOM이며 터치에서 히트 반경 30 px입니다. 상세 수치는 기본 접힘입니다.
+- 검증: `npx vitest run tests/guided-upright.test.ts tests/guided-upright-store.test.tsx tests/guided-upright-direction.test.ts`, 실사진 UAT `node tools/qa/hf03-1-uat-capture.mjs --photos <사진폴더> --out docs/uat/hf-03/assets/uat-real`, 모바일 측정 `node tools/qa/hf03-1-mobile-check.mjs --photo <사진>`.
+- 실사진 UAT에서 Lens Blur를 쓰려면 `public/models/birefnet-lite-512-fp16.onnx`(SHA-256 고정)와 `public/ort/1.31.1/` 런타임이 필요합니다. 둘 다 저장소에 커밋하지 않습니다. WebGPU 어댑터가 없는 환경에서는 브라우저 UA를 폰으로 두면 앱의 CPU(WASM) 마테 경로가 돕니다.
+
+## Hybrid Local Masking (WO-HF-04, Phase 1)
+
+- 진입점은 `PhaseTools`의 `Local masks` 하나입니다(`FEATURE_VISIBILITY.localMasksV2`). legacy `localMasks`는 계속 `false`이고, 기존 CP3 로컬 스테이지(GLSL·uniform·텍스처 예산)는 그대로 재사용합니다.
+- 계약은 `src/engine/contracts/maskLayers.ts`(레이어 = 소스 묶음 + 보정값 + revision), 래스터는 `src/engine/local/maskLayerRaster.ts`(순수 함수), 플랜은 `maskLayerPlan.ts`, 사진 연결은 `maskLayerRuntime.ts`입니다. 알파는 저장하지 않고 소스에서 다시 계산합니다.
+- 마스크는 `source` NIS 기준이고 짧은 변 384 px 그리드에서 계산합니다. 화소 기반 마스크(Color/Luminance)는 **원본 화소**, Subject/Background는 `frameProjection`으로 투영한 자동 마테를 읽습니다. 이 좌표 규칙을 바꾸면 UAT-E(워프+블러 정합)가 깨집니다.
+- 상태는 `editorStore.maskLayers`가 소유하고 `begin/commit/cancelMaskLayerSession`으로 트랜잭션을 겁니다. 레시피 스키마 12(`maskLayers`)에 소스만 저장합니다. 스키마 상한 검사는 `RECIPE_SCHEMA_MAX`/`CURRENT_SCHEMA_VERSION` 상수를 비교하세요.
+- `RenderTarget.ensure`는 스크래치 유닛(최고 유닛)에서 텍스처를 만들고 호출자의 활성 유닛을 복원합니다. 이 규칙을 깨면 Lens Blur가 켜질 때 로컬 마스크가 사라집니다(`tests/render-target-binding.test.ts`).
+- 마스크가 활성이면 Export는 타일 경로를 쓰지 않습니다(프레임 전역 효과). 프레임이 GPU 한도를 넘어 타일이 필요하면 렌더 표면을 잡기 전에 이유와 함께 거부합니다. 기존 `localAdjustments`와 같은 규칙입니다.
+- **WO-HF-04.1 (FIX-01~05)**: 레이어 revision은 3종입니다 — `revision`(Alpha·선택 영역), `adjustmentRevision`(색·밝기·불투명도), projection revision(`frameProjection().key`에서 파생). 슬라이더는 `adjustmentRevision`만 올려 Alpha 컴파일·Canvas·텍스처 업로드를 일으키지 않습니다. 캔버스/텍스처 신원은 `layerAlphaKey`(내용 기반) + Photo ID + Projection Key + Matte Version이며, revision 카운터 재사용(Undo 후 다른 편집)으로 다른 커버리지를 공유하지 않습니다.
+- 마스크 텍스처는 384 px Grid Canvas를 **그대로** 업로드하고 프레임 UV + LINEAR로 샘플링합니다. 출력 해상도로 확대한 RGBA Canvas를 만들지 마세요(메모리 한도). 텍스처/Canvas는 레이어 삭제·사진 전환·렌더러 파괴 시 `textureReleases`로 해제됩니다.
+- Subject/Background Source가 있는데 마테가 없으면(추론 중·실패·다른 사진) 레이어는 `matteMissing`으로 알파 0이며 Invert도 적용하지 않습니다. `autoSubjectMatte`의 요청 세대와 `photoKey` 검사를 지우면 늦게 도착한 마테가 다른 사진에 칠해집니다.
+- 검증: `npx vitest run tests/mask-layers.test.ts tests/mask-layer-store.test.ts tests/mask-layer-hf041.test.ts tests/local-mask-raster.test.ts tests/render-target-binding.test.ts tests/workspace-mask-restore.test.ts`, 실사진 UAT `node tools/qa/hf04-uat.mjs --out docs/uat/hf-04/assets --only a,b` …, 04.1 대상 UAT `node tools/qa/hf041-uat.mjs --only 1` … `--only 7`(결과는 `docs/uat/hf-04/assets/hf041/measurements.json`에 병합). 개발 서버는 스크립트가 직접 띄우고, Chromium 실행에는 `LD_LIBRARY_PATH=/workspace/.libs`가 필요합니다.
+- 자동 마테가 필요한 케이스는 폰 프로파일(Pixel 7)로 돌립니다. 하드웨어 WebGPU가 없는 환경에서 데스크톱 UA로 512 그래프를 빌드하면 페이지가 죽습니다(P0.1 노트). 04.1 UAT는 폰 UA + 1440 px 뷰포트(`hybrid`)로 워크스페이스 스트립과 데스크톱 마스크 패널을 함께 사용합니다.
+
+
+## WO-HF-01.1 Subject matte 클린업과 크롭 재추론 (2026-11-29)
+
+- 자동 매트 알파는 모델 512 그리드에서 **억제 전용** 클린업(`src/engine/optical/matteCleanup.ts`)을 거친 뒤 작업 해상도로 업샘플된다. 백드롭 정규화 컨볼루션(반경 24)·색 거리·구조 그라디언트·모델 불확실성 게이트를 모두 만족하는 픽셀만 낮추고, 0.04 이하는 소프트 플로어로 0에 붙인다. 알파를 올리는 경로는 없으므로 수동 스트로크를 깎지 않는다.
+- 자동 결과 피복이 0.4% 미만이면 워커가 **피사체 크롭으로 재추론**한다(`MATTE_RETRY_CROPS`: 중앙 0.60 → 모서리 4장, 최대 5회, 프레임 그리드 max 병합). 정상 경로의 추론 횟수는 1회 그대로이고, 실패 경로에서만 추가 추론이 발생한다. 결과 메시지의 `retryCrops`가 패널에 `crop retry ×N`으로 표시된다.
+- 수동 교정 재보정(`refine` 메시지)은 클린업을 다시 적용하지 않는다. 합성 알파에는 이미 클린업된 베이스와 사용자 스트로크가 들어 있어, 재적용하면 브러시 결과가 깎이기 때문이다.
+- 업샘플 구현(`matteRefine.ts`)은 9151d7e와 같다. 대체 업샘플(Guided filter)·색선 기반 알파·전역 바이리랄 샤프닝은 `docs/qa/hf01_1/README.md` §9에서 실측 비교 후 기각했다. 다시 시도하려면 같은 지표(soft edge·경계 전이·피복)를 전 케이스에서 비교해야 한다.
+- 검사: `npx vitest run tests/matte-cleanup.test.ts tests/matte-refine.test.ts tests/subject-matte.test.ts tests/matte-client.test.ts`.
+
+## WO-HF-01.3 Alpha × PSF 통합과 UAT 하네스 (2026-11-30)
+
+- 레거시 Geometry·Local Masks UI는 `PhaseTools`에서, 캔버스 오버레이는 `Viewport`의 `LEGACY_*_UI` 상수에서 숨긴다. 엔진·계약·레시피 필드는 그대로이므로 되살릴 때는 상수와 섹션만 복원한다.
+- Lens Blur는 **서브젝트 매트가 있을 때만** 동작한다(`planLensBlur(state, size, capability, alpha)`). 매트도 레거시 depth 가이드도 없으면 `null`이므로 radial 자동 폴백을 다시 넣지 않는다.
+- 합성은 `배경판(정규화 컨볼루션) → PSF 게더 → 알파 합성` 순서다. `LENS_PLATE_FRAGMENT`(시드 1회 + 정제 3회, 하프 해상도)와 `LENS_BLUR_FRAGMENT`의 `u_q02_lens_alpha_mode` 경로를 함께 고쳐야 한다. 타일 내보내기는 `LensBlurPlan.alphaRect`(프레임 UV)로 크롭과 매트를 맞춘다.
+- P0.1 이후 모바일 반복 추론은 세션 재사용과 `u2netp-320` 경량 경로로 보호한다.
+
+## 누끼 모델 드롭다운 · 최적화 · PWA 리로드 보류 (2026-12-01)
+
+- **편집 중 PWA 자동 리로드 보류**: `src/pwa.ts`는 `shouldDeferReload`를 지원하며 `src/main.tsx`가 `currentView === 'editor' || image !== null`일 때 자동 `location.reload()`를 보류한다. 보류된 업데이트는 `App.tsx`의 비침습 배너(`sw-update-banner`)에서 수동 적용하거나 홈 화면 복귀 시 자동 반영한다.
+- **환경 기반 모델 게이팅 & 명시적 로드**: `LensBlurPanel`의 자동 Prewarm을 PC/모바일 모두에서 제거했다. `evaluateMatteModels()`(`src/engine/optical/matteRuntimePolicy.ts`)는 번들된 3종(`u2netp-320-fp32-compat` 4 MB, `modnet-512-fp16` 12.4 MB Apache-2.0, `birefnet-lite-512-fp16` 94 MB WebGPU)만 드롭다운(`matte-model-select`)에 노출하며, 모바일 및 WebGPU `shader-f16` 미지원 PC에서는 `birefnet-lite-512-fp16`을 `disabled`로 차단한다. 사용자는 드롭다운 선택 후 `Load` / `Unload` 또는 `Auto subject`로 명시적 로드·해제한다.
+- **추론·후처리 최적화**: `matte.worker.ts`의 강제 검은 이미지 warm-up 추론을 제거하고 `squareRgba(guide, size)` 중복 호출을 1회 재사용으로 통합했다. `matteRefine.ts`는 `colorLut`/`spatial` 커널을 모듈 레벨 캐싱하며, `matteModel.ts`는 검증 헤더가 있는 Cache Storage 히트에서 중복 SHA-256 해싱을 생략한다.
+- **PC/모바일 누끼 UI**: `LensBlurPanel`을 2열 버튼 그리드와 2단 슬라이더로 정비하고 개발자 진단 테이블은 `?debug=1` 전용으로 숨겼다. 모바일에서 브러시(`Add`/`Remove`)를 켜면 하단 시트가 자동 닫히고 `Viewport` 상단에 플로팅 브러시 바(`floating-matte-brush-bar`)가 표시된다. `MatteInspector`는 접이식(`<details>`)로 배치해 이중 스크롤을 방지한다.
+
+- 검사: `npx vitest run tests/alpha-psf.test.ts tests/lens-photo-state.test.ts tests/lens-blur.test.ts tests/lens-tiled.test.ts`.
+- UAT 하네스: `npx vite build` → `node tools/qa/hf013-serve.mjs --root dist --port 4173` → `node tools/qa/hf013-uat.mjs --phase blur|inspect|mobile|ui ...`. 가중치는 `public/models/`(로컬 제외)에 둔다. 게이트웨이 호스트에서 BiRefNet WebGPU는 GPU 프로세스를 죽여 WebGL 프리뷰까지 잃으므로 하네스가 기본으로 그 가중치만 차단하고(`HF013_ALLOW_WEBGPU_MODEL=1`로 해제) 앱의 WASM 폴백으로 검증한다. 근거와 수치는 `docs/qa/hf01_3/README.md`.
+- 갤러리·지표: `python3 tools/qa/hf013-gallery.py --raw <raw> --out docs/qa/hf01_3`.
+
+## Release Stabilization (WO-HF-05, FIX-01~05)
+
+- **단일 상주 모델**: `src/engine/optical/modelResidency.ts`가 `matte`·`depth`·`semantic` 세 소유자를 한 곳에서 관리합니다. `claim(owner)`는 다른 소유자의 세션을 순차로 해제하고, **해제가 실패하면 `ok:false`로 claim을 거부**합니다. 호출자(matClient `prewarm`/`segment`, `autoSubjectMatte`, `DepthRunner.run`/`prewarm`, `semanticSolveClient` 스케줄러)는 `ok`가 아니면 모델을 로드하지 않고 타입 오류로 끝내야 합니다. 세션 해제 ack는 워커가 실제로 세션을 놓은 뒤에만 오고(`released.ok`), residency 해제에서는 워커 스레드까지 종료해 ORT 모듈/아레나를 반납합니다.
+- **세션 해제 경계**: matte/depth 워커는 추론·정련 중에 들어온 `release`를 큐에 두고, 작업이 세션을 떠난 뒤에만 `released`로 응답합니다. 이 ack를 받기 전에는 `ready`/`sessionAlive`가 false가 되지 않습니다(2GB 컨테이너에서 세 모델을 연속 로드할 때 필요한 규칙).
+- **Semantic 워커**: `queue` 체인으로 job을 직렬화하고(`session.run` 동시 호출 금지), 사진+격자 키당 하나만 in-flight, 대기 요청은 latest-wins 1슬롯입니다. 수락된 답이 있으면 대기 요청은 중복 추론 없이 버립니다. cancel/사진 전환은 epoch를 올려 이전 답을 폐기하되, **이미 완성된 class map은 사진별로 캐시에 남깁니다**(`discardSemanticInFlight`; 전체 삭제는 `invalidateAllSemanticCoverage`=명시적 폐기). 해제는 `released` ack 후 30초 내 응답이 없으면 워커를 terminate하고 그 종료를 해제로 보고합니다.
+- **Lens Blur 깊이 텍스처**: 렌더러의 depth 텍스처 업로드 키는 `lensDepthUploadKey`(`width×height|mode|alpha|field`)입니다. Depth 모드는 plan마다 CoC 필드를 업로드하고, Subject 모드는 같은 matte면 슬라이더 드래그에서 재업로드하지 않습니다. 이 키에서 mode를 빼면 Depth Focus 슬라이더가 화면에 반영되지 않습니다(WO-HF-05 A/B: 기준선 Δ0 vs 수정 Δ5.31).
+- **Export 준비 게이트**: `src/engine/local/maskExportGate.ts`가 활성 마스크의 `objectPending`/`semanticPending`/`matteMissing`(matte 로딩 중)을 기다리고, `objectFailed`/`semanticFailed`/matte 없음은 레이어 이름과 이유를 담아 명시적으로 차단합니다. Export 다이얼로그는 `waiting` 단계에서 최대 45초 대기 후 차단 메시지를 보여줍니다. 마스크가 pending/failed인 채로 조용히 빠진 PNG를 내보내지 않습니다.
+- **검증**: `npx vitest run tests/model-residency* tests/semantic-worker-reliability.test.ts tests/lens-depth-cache.test.ts tests/mask-export-gate.test.ts tests/depth-runner.test.ts`, `npx tsc --noEmit`, `npm run build`. 실사진 UAT: `LD_LIBRARY_PATH=/workspace/.libs node tools/qa/hf05-uat.mjs --out docs/uat/hf-05/assets --shots /workspace/downloads/agpilot0007-hf05` (`--only 1,3`). 결과는 `docs/uat/hf-05-release-stabilization.md`.
+- 이 컨테이너는 `RLIMIT_DATA` 2GB라 세 모델을 한 렌더러에서 연속 로드할 때 워커 종료 없이는 탭이 죽습니다. 위 “residency 해제 시 워커 종료”는 그 한도 안에서 시나리오 3을 통과시키는 조건이기도 합니다. 실기기(iOS/Android) GPU·메모리 수치는 `PO UAT`로 분리합니다.
+
+## Optical Sampling (WO-HF-06.1)
+
+- **Prefilter 계약**: `src/engine/optical/lensBlur.ts`의 `psfCellPx`/`psfPrefilterLevel`/`planPrefilterLevel`이
+  탭 cell(`R·√(π/N)`)과 mip level(`log2(cell·0.5)`)을 정합니다. level 0은 prefilter 없음이며 기존 경로와
+  바이트 단위로 동일합니다. `shortSide`는 **출력** 해상도입니다(preview/export/타일 동일 level).
+- **렌더러**: `RenderTarget.ensure(w,h,mipmapped)` + `generateMips()`. mip 생성이 실패하면 `0`을 돌려주고
+  호출자는 `u_q02_lens_prefilter.y=0`(level 0)으로 폴백합니다. lens scene target만 mip을 가지며, prefilter가
+  필요 없는 plan에서는 mip 체인을 만들지 않습니다.
+- **CPU 레퍼런스**: `blurRgbaReference(src, w, h, plan, { guard, prefilter })`. `prefilter:false`가 HF-05
+  기준 동작이고, 기본값이 개선 경로입니다. GLSL `textureLod`와 같은 삼선형 mip 샘플을 씁니다.
+- **검증**: `npx vitest run tests/hf061-prefilter.test.ts tests/lens-blur.test.ts tests/alpha-psf.test.ts tests/hybrid-optics.test.ts tests/lens-tiled.test.ts`.
+- **측정 도구** (`tools/hf061/`, 모두 `vite-node`로 실행):
+  - `isolation.ts` — 단계별 원인 사다리(탭 수/guard/boost/preview) vs 면적 적분 reference
+  - `gallery.ts` — PSF 분포·Impulse·조리개별 Bokeh·배경 확대·Preview/Export Diff 갤러리 생성
+  - `gpu-run.ts` — 실제 GLSL chunk를 WebGL2(SwiftShader)로 렌더해 GPU/CPU parity·프레임 타임 측정
+    (`LD_LIBRARY_PATH=/workspace/work/hf061/chromelibs/usr/lib/x86_64-linux-gnu`)
+  - 결과: `downloads/agpilot0007_hf061/`, 해설: `docs/hf-06/WO-HF-06.1-optical-sampling.md`
+
+## HF-06.1.1 렌즈 블러 검증
+
+- 렌즈 블러가 활성화되면 최종 필름 색상을 선형광 RGBA16F로 기록한다. Subject는 선형광 Plate에서 모으고 Matte로 선명한 장면을 합성한다. Depth는 CoC가 선명도를 결정하며 Matte와 Depth 경계 보호를 유지한다.
+- Scene mip에는 선형 RGB와 이미지 알파를, Plate mip에는 유효도로 가중한 선형 RGB와 유효도를 저장한다. 네이티브 생성 또는 면적 가중 Custom Pass를 사용한다. 둘 다 불가능한 경우 선형 Level 0으로 제한한다.
+- 제품 렌더러 검증은 `PW_PROJECT=chromium npx playwright test tests/e2e/hf0611-product.spec.ts`로 실행한다. 기존 Guided Upright 갤러리가 포함된 전체 단위 검사에는 `HF03_OUT=.private/hf-06-1-1/hf03 npm test`를 사용해 생성물을 격리한다.
+- Vite 개발 서버를 `npm run dev -- --host 127.0.0.1 --port 5191 --strictPort`로 실행한 뒤 `node --experimental-strip-types tools/hf0611/sweep.ts`로 선형광 스윕을 재현한다. 환경 및 비교 측정 명령은 [HF-06.1.1 작업 문서](hf-06/WO-HF-06.1.1-optical-contract-correction.md)를 참고한다.
+- 후속 광학 검증에서는 `HF0611_OUT=.private/hf-06-1-2/...`로 기존 측정과 출력을 분리한다. `HF0611_EXPERIMENTS=1`로 PSF 진단 후보를 평가하고 `HF0611_TRIALS=3`으로 시작 순서를 교대한 GPU 비교를 실행할 수 있다. 외곽 보간 지표는 독립 진단이며 인수 기준은 기존 지표를 유지한다. [후속 교정 보고서](hf-06/WO-HF-06.1.2-optical-quality-closure.md)
+- HF-06.1.3의 면적 적분 레퍼런스와 방향별 계측은 `npx vitest run tests/hf0613-calibration.test.ts`, PSF 후보 래스터는 `npx vite-node tools/hf0613/reconstruct.ts`로 재현한다. 출력 기본 위치는 `.private/hf-06-1-3/optical`이다.
+- Vite에서 최종 작업 트리(5191)와 기준선(5192)을 제공하고 `HF0613_LABEL=B2 HF0613_CODE_SHA=<sha> HF0613_OUT=.private/hf-06-1-3/final-gpu node --experimental-strip-types tools/hf0613/pairedGpu.ts`로 하드웨어를 교대 계측한다. B0 트리에 Product Harness가 없으면 `tools/hf0611/product.html`과 `product.ts`를 임시로 준비한다. B1 대조는 `HF0613_BASE_LABEL=B1`과 `HF0613_BASE_SHA=<frozen-sha>`를 지정한다. `HF0613_REAL_DEPTH_ONLY=1`은 HF‑02의 보존된 실사진 심도에서 별도 진단을 실행한다.
+- `tests/e2e/hf0613-optics.spec.ts`는 WebGL2 RGBA16F level readback과 Matte/Depth 보호를 검증한다. 공식 GPU 표본은 Metal/하드웨어 GPU와 Timer Query를 요구한다. [HF-06.1.3 판정 및 증적](hf-06/WO-HF-06.1.3-aperture-reconstruction.md)
+
+## Phase 2 Integrated Closure
+
+- Depth 모드의 CoC는 상대 심도와 기존 depth brush에서 계산한다. Matte는 자동 초점 및 가림 경계의 입력이다. Subject 모드의 Plate와 합성은 동일한 경로를 유지한다.
+- Preview, 단일 프레임 Export 및 타일 Export가 같은 CoC 곡선을 사용한다. 타일 crop을 전체 프레임 mip 격자에 맞추고 RG32F depth를 GPU 예산에 반영한다. 고해상도 홀수 프레임은 [Phase 2 판정](phase2/final-closure/FINAL_SCORECARD.md)의 제한을 확인한다.
+- `PW_PROJECT=chromium npx playwright test tests/e2e/p2-optical-closure.spec.ts tests/e2e/hf0611-product.spec.ts tests/e2e/hf0613-optics.spec.ts`로 포화 CoC 간 가림, GPU Export 실패, 컨텍스트 복구 및 float mip을 확인한다.

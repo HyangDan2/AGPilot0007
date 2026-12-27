@@ -1,11 +1,18 @@
 import { getMargarinePreset } from '../presets/margarine';
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../stores/editorStore';
+import { useMaskUiStore } from '../stores/maskUiStore';
+import { compileMaskLayersForPhoto } from '../engine/local/maskLayerRuntime';
+import { awaitMaskExportReadiness } from '../engine/local/maskExportGate';
+import { useDepthUiStore } from '../stores/depthUiStore';
 import { prepareExportImage, triggerSafeDownload } from '../engine/export/imageExporter';
+import { frameProjection, projectAlphaToFrame, projectDepthToFrame } from '../engine/geometry/frameProjection';
+import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/develop';
 import { loadCubeLut } from '../engine/color/lutLoader';
 import { FILM_PROFILES } from '../films/registry';
 import { PreparedExport, ExportFormat } from '../types/export';
 import { isFileShareSupported, sharePreparedFile, isIOS, isAndroid } from '../utils/nativeShare';
+import type { ExportControl } from '../engine/contracts';
 import {
   X,
   Download,
@@ -24,9 +31,9 @@ interface ExportModalProps {
 }
 
 export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => {
-  const { image, activeFilmId, activePresetId, adjustments, camera, curves, colorMixer, sharpening } = useEditorStore();
+  const { image, activeFilmId, activePresetId, adjustments, camera, curves, colorMixer, sharpening, geometry, optical, localAdjustments, maskLayers, lensBlur, rawDevelop } = useEditorStore();
 
-  const [stage, setStage] = useState<'config' | 'preparing' | 'ready'>('config');
+  const [stage, setStage] = useState<'config' | 'waiting' | 'preparing' | 'ready'>('config');
   const [format, setFormat] = useState<ExportFormat>('image/jpeg');
   const [quality, setQuality] = useState<number>(0.92);
   const [scalePreset, setScalePreset] = useState<number>(1.0); // 1.0, 0.75, 0.5
@@ -42,6 +49,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
   // Keep a ref to prepared for clean memory revoking on unmount
   const preparedRef = useRef<PreparedExport | null>(null);
   preparedRef.current = prepared;
+  const exportControllerRef = useRef<AbortController | null>(null);
 
   const shareSupported = isFileShareSupported();
   const iosPlatform = isIOS();
@@ -50,6 +58,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
   // Clean up object URLs when modal unmounts
   useEffect(() => {
     return () => {
+      exportControllerRef.current?.abort();
       if (preparedRef.current?.objectUrl) {
         URL.revokeObjectURL(preparedRef.current.objectUrl);
       }
@@ -73,7 +82,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
   }, [isOpen, showFullPreview, stage]);
 
   const handleClose = () => {
-    if (stage === 'preparing') return;
+    if (stage === 'preparing' || stage === 'waiting') return;
     if (prepared?.objectUrl) {
       URL.revokeObjectURL(prepared.objectUrl);
     }
@@ -95,21 +104,113 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
     setStatusFeedback(null);
   };
 
+  /** Compiles the current mask state exactly as the exporter will. */
+  const readMaskState = () => {
+    const editor = useEditorStore.getState();
+    const mask = useMaskUiStore.getState();
+    const current = editor.image;
+    const compiled = current
+      ? compileMaskLayersForPhoto({
+          state: editor.maskLayers,
+          image: current,
+          geometry: editor.geometry,
+          optical: editor.optical,
+          matteAlpha: mask.matteAlpha,
+          matteWidth: mask.matteWidth,
+          matteHeight: mask.matteHeight,
+          matteVersion: mask.matteVersion,
+          mattePhotoKey: mask.mattePhotoKey,
+        }).compiled
+      : null;
+    return { compiled, matteStatus: mask.matteStatus };
+  };
+
   const handlePrepare = async () => {
     if (!image) return;
-    setStage('preparing');
+    const controller = new AbortController();
+    exportControllerRef.current = controller;
     setErrorMessage(null);
     setStatusFeedback(null);
-    setProgress({ value: 10, stage: 'Preparing color pipeline...' });
 
     try {
+      // WO-HF-05 · FIX-04 — never render a mask that is still being solved or
+      // has failed: wait while it is working, and block with the layer names
+      // when it cannot render (the old path silently dropped it from the PNG).
+      setStage('waiting');
+      setProgress({ value: 5, stage: 'Checking mask analysis...' });
+      const readiness = await awaitMaskExportReadiness({
+        read: readMaskState,
+        signal: controller.signal,
+      });
+      if (!readiness.ready) {
+        setStage('config');
+        setErrorMessage(readiness.message);
+        setProgress({ value: 0, stage: '' });
+        return;
+      }
+      setStage('preparing');
+      setProgress({ value: 10, stage: 'Preparing color pipeline...' });
       const profile = FILM_PROFILES[activeFilmId];
       const lut = await loadCubeLut(profile.lutFile);
 
-      const result = await prepareExportImage(
+      const control: ExportControl = {
+        signal: controller.signal,
+        onStage: (exportStage) => {
+          const stageLabel =
+            exportStage === 'render'
+              ? 'Rendering color pipeline...'
+              : exportStage === 'encode'
+                ? 'Encoding output...'
+                : 'Finishing export...';
+          setProgress((prev) => ({ ...prev, stage: stageLabel }));
+        },
+      };
+
+      // Commit any pending RAW re-develop so the resolved original matches the panel.
+      await useEditorStore.getState().flushDevelop();
+      const exportImage = useEditorStore.getState().image ?? image;
+
+      // The matte and depth were produced on the captured photo; once geometry or
+      // the guided warp is active they must be read in the same frame as the
+      // pixels, or the blur boundary drifts off the subject (WO-HF-04 case D).
+      const projection = frameProjection(
+        geometry,
+        optical,
+        image.originalHeight > 0 ? image.originalWidth / image.originalHeight : 1,
+      );
+      const exportAlpha = projectAlphaToFrame(
+        useMaskUiStore.getState().matteAlpha
+          ? {
+              width: useMaskUiStore.getState().matteWidth,
+              height: useMaskUiStore.getState().matteHeight,
+              data: useMaskUiStore.getState().matteAlpha!,
+            }
+          : null,
+        projection,
+      );
+      const exportDepth = projectDepthToFrame(useDepthUiStore.getState().field, projection);
+      // WO-HF-04: the same compiled mask grid the preview shows, so a local
+      // adjustment lands on the same pixels in the export.
+      const exportMaskLayers = compileMaskLayersForPhoto({
+        state: maskLayers,
         image,
+        geometry,
+        optical,
+        matteAlpha: useMaskUiStore.getState().matteAlpha,
+        matteWidth: useMaskUiStore.getState().matteWidth,
+        matteHeight: useMaskUiStore.getState().matteHeight,
+        matteVersion: useMaskUiStore.getState().matteVersion,
+        mattePhotoKey: useMaskUiStore.getState().mattePhotoKey,
+      });
+
+      const result = await prepareExportImage(
+        exportImage,
         lut,
-        adjustments,
+        composeDevelop(
+          { adjustments, camera, filmId: activeFilmId, curves, colorMixer, sharpening, geometry, optical: optical ?? undefined, localAdjustments, maskLayerCompiled: exportMaskLayers.compiled, lensBlur, alphaMatte: exportAlpha, depthField: exportDepth },
+          rawDevelopStateFromInfo(rawDevelop),
+          { developBaked: true },
+        ),
         {
           format,
           quality: format === 'image/jpeg' ? quality : 1.0,
@@ -118,11 +219,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
         (p, currentStage) => {
           setProgress({ value: p, stage: currentStage });
         },
-        camera,
-        activeFilmId,
-        curves,
-        colorMixer,
-        sharpening
+        control
       );
 
       // Clean up previous prepared objectUrl if existing
@@ -133,10 +230,24 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
       setPrepared(result);
       setStage('ready');
     } catch (err: any) {
-      console.error('Preparation failed:', err);
-      setErrorMessage(err.message || 'Photo preparation failed. Please verify GPU memory limits.');
-      setStage('config');
+      if (err?.name === 'AbortError') {
+        setProgress({ value: 0, stage: '' });
+        setStatusFeedback('Export cancelled.');
+        setStage('config');
+      } else {
+        console.error('Preparation failed:', err);
+        setErrorMessage(err.message || 'Photo preparation failed. Please verify GPU memory limits.');
+        setStage('config');
+      }
+    } finally {
+      if (exportControllerRef.current === controller) {
+        exportControllerRef.current = null;
+      }
     }
+  };
+
+  const handleCancelExport = () => {
+    exportControllerRef.current?.abort();
   };
 
   const handleNativeShare = async () => {
@@ -309,6 +420,17 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
               </>
             )}
 
+            {/* STAGE A: waiting for a pending mask (FIX-04) */}
+            {stage === 'waiting' && (
+              <div className="py-8 space-y-3 text-center" data-testid="export-mask-wait">
+                <Loader2 className="mx-auto w-8 h-8 text-[color:var(--ui-text-amber-500)] animate-spin" />
+                <h3 className="text-sm font-semibold text-[color:var(--ui-text-slate100)]">Waiting for mask analysis...</h3>
+                <p className="text-xs text-[color:var(--ui-text-slate400)]">
+                  An active mask is still being analysed. The export starts as soon as it is ready.
+                </p>
+              </div>
+            )}
+
             {/* STAGE A: Preparing Progress */}
             {stage === 'preparing' && (
               <div className="py-8 space-y-4">
@@ -478,11 +600,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
             ) : (
               <button
                 type="button"
-                onClick={handleClose}
-                disabled={stage === 'preparing'}
-                className="px-3.5 py-1.5 rounded-lg text-[color:var(--ui-text-slate300)] hover:text-[color:var(--ui-text-slate100)] hover:bg-[var(--ui-bg-1a202c)] transition-colors text-xs font-medium disabled:opacity-40 cursor-pointer"
+                onClick={stage === 'preparing' || stage === 'waiting' ? handleCancelExport : handleClose}
+                className="px-3.5 py-1.5 rounded-lg text-[color:var(--ui-text-slate300)] hover:text-[color:var(--ui-text-slate100)] hover:bg-[var(--ui-bg-1a202c)] transition-colors text-xs font-medium cursor-pointer"
               >
-                Cancel
+                {stage === 'preparing' || stage === 'waiting' ? 'Cancel Export' : 'Cancel'}
               </button>
             )}
 
