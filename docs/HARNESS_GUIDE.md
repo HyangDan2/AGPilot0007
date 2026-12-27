@@ -261,3 +261,10 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - Depth 모드의 CoC는 상대 심도와 기존 depth brush에서 계산한다. Matte는 자동 초점 및 가림 경계의 입력이다. Subject 모드의 Plate와 합성은 동일한 경로를 유지한다.
 - Preview, 단일 프레임 Export 및 타일 Export가 같은 CoC 곡선을 사용한다. 타일 crop을 전체 프레임 mip 격자에 맞추고 RG32F depth를 GPU 예산에 반영한다. 고해상도 홀수 프레임은 [Phase 2 판정](phase2/final-closure/FINAL_SCORECARD.md)의 제한을 확인한다.
 - `PW_PROJECT=chromium npx playwright test tests/e2e/p2-optical-closure.spec.ts tests/e2e/hf0611-product.spec.ts tests/e2e/hf0613-optics.spec.ts`로 포화 CoC 간 가림, GPU Export 실패, 컨텍스트 복구 및 float mip을 확인한다.
+
+## 2026-12-27 단일 `main` 운영 전환 및 저장소 위생 (Wave 0)
+
+- 최신 `beta`(Phase 1~2 통합 + CVE-2026-140097 Vite `6.4.6` / `127.0.0.1` 패치)를 `main`에 병합하고 `beta` 브랜치와 `/AGPilot0007/beta/` 하위 배포 경로를 철수했다.
+- `.github/workflows/beta.yml`을 제거하고 `.github/workflows/deploy.yml`이 `main`의 `./dist`를 GitHub Pages에 직접 게시한다.
+- `docs/` 내 대용량 QA/UAT 평가 이미지 바이너리를 Git 추적에서 제거했다. 앞으로 모든 평가·비교 이미지는 `.private/`에서만 관리한다.
+
