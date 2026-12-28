@@ -20,6 +20,7 @@ import { ExportModal } from './components/ExportModal';
 import { useEditorStore } from './stores/editorStore';
 import { MargarineModal } from './components/MargarineModal';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { LibraryGridView } from './components/LibraryGridView';
 import { handleStudioKeyDown } from './utils/shortcuts';
 import { Sliders, ChevronUp, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -82,6 +83,7 @@ export const App: React.FC = () => {
           {/* Center: Image Viewport */}
           <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
             <Viewport />
+            <LibraryGridView />
 
             {/* Tablet Floating Adjustment Toggle Button (768px - 1199px) */}
             {image && (

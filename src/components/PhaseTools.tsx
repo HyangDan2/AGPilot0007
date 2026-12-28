@@ -1,4 +1,5 @@
 import { Crop, Layers, Thermometer } from 'lucide-react';
+import { CropTransformPanel } from './geometry/CropTransformPanel';
 import { GuidedUprightPanel } from './geometry/GuidedUprightPanel';
 import { MaskLayerPanel } from './masks/MaskLayerPanel';
 import { DevelopPanel } from './raw/DevelopPanel';
@@ -50,6 +51,7 @@ export function PhaseTools() {
             <Crop className="w-3.5 h-3.5" />
             <span className="flex-1">Geometry</span>
           </div>
+          <CropTransformPanel />
           <GuidedUprightPanel />
         </section>
       )}

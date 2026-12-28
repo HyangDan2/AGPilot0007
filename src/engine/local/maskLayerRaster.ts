@@ -37,9 +37,11 @@ import {
   type MaskLayerColorSample,
   type MaskLayerSource,
   type MaskLayerState,
+  type MaskLinearGradientSource,
   type MaskLuminanceSource,
   type MaskObjectSource,
   type MaskPoint,
+  type MaskRadialGradientSource,
   type MaskSemanticClass,
   type MaskSemanticSource,
   type MaskSourceMode,
@@ -579,6 +581,63 @@ function rasterizeSource(
       const coverage = resolved.coverage;
       for (let index = 0; index < coverage.length; index++) {
         blendInto(result, index, coverage[index], source.mode);
+      }
+      return;
+    }
+    case 'linear-gradient': {
+      const typed = source as MaskLinearGradientSource;
+      const sx = typed.start.x;
+      const sy = typed.start.y;
+      const dx = typed.end.x - sx;
+      const dy = typed.end.y - sy;
+      const lenSq = dx * dx + dy * dy;
+      const count = width * height;
+      if (lenSq <= EPSILON) {
+        for (let index = 0; index < count; index++) {
+          blendInto(result, index, 0, source.mode);
+        }
+        return;
+      }
+      for (let index = 0; index < count; index++) {
+        const px = coords.coords[index * 2];
+        const py = coords.coords[index * 2 + 1];
+        const t = clamp01(((px - sx) * dx + (py - sy) * dy) / lenSq);
+        const coverage = 1 - smoothstep(0, 1, t);
+        blendInto(result, index, coverage, source.mode);
+      }
+      return;
+    }
+    case 'radial-gradient': {
+      const typed = source as MaskRadialGradientSource;
+      const rxLimit = typed.radiusX;
+      const ryLimit = typed.radiusY;
+      const invertInside = typed.invertInside === true;
+      const count = width * height;
+      if (rxLimit <= EPSILON || ryLimit <= EPSILON) {
+        const fallback = invertInside ? 1 : 0;
+        for (let index = 0; index < count; index++) {
+          blendInto(result, index, fallback, source.mode);
+        }
+        return;
+      }
+      const safeAspect = Number.isFinite(ctx.sourceAspect) && ctx.sourceAspect > 0 ? ctx.sourceAspect : 1;
+      const scaleX = safeAspect >= 1 ? safeAspect : 1;
+      const scaleY = safeAspect >= 1 ? 1 : 1 / safeAspect;
+      const cx = typed.center.x;
+      const cy = typed.center.y;
+      const radians = (-typed.rotation * Math.PI) / 180;
+      const cos = Math.cos(radians);
+      const sin = Math.sin(radians);
+      const inner = 1 - clamp01(typed.feather);
+      for (let index = 0; index < count; index++) {
+        const dx = (coords.coords[index * 2] - cx) * scaleX;
+        const dy = (coords.coords[index * 2 + 1] - cy) * scaleY;
+        const rx = dx * cos - dy * sin;
+        const ry = dx * sin + dy * cos;
+        const r = Math.hypot(rx / rxLimit, ry / ryLimit);
+        let coverage = 1 - smoothstep(inner, 1, r);
+        if (invertInside) coverage = 1 - coverage;
+        blendInto(result, index, coverage, source.mode);
       }
       return;
     }

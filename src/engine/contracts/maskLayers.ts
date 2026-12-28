@@ -112,7 +112,9 @@ export type MaskSourceType =
   | 'color'
   | 'luminance'
   | 'brush'
-  | 'semantic';
+  | 'semantic'
+  | 'linear-gradient'
+  | 'radial-gradient';
 export type MaskSourceMode = 'add' | 'subtract' | 'intersect';
 export type MaskColorSpace = 'hsv' | 'lab';
 
@@ -226,6 +228,33 @@ export interface MaskSemanticSource extends MaskSourceBase {
   perClass: MaskSemanticClassSetting[];
 }
 
+/**
+ * Linear gradient mask in source NIS: `start` is full coverage (1.0) and `end`
+ * is zero coverage (0.0), with a smoothstep transition between them.
+ */
+export interface MaskLinearGradientSource extends MaskSourceBase {
+  type: 'linear-gradient';
+  start: MaskPoint;
+  end: MaskPoint;
+  feather?: number;
+}
+
+/**
+ * Radial (elliptical) gradient mask in source NIS. `center` is in 0..1,
+ * `radiusX`/`radiusY` are in (0, 1.5], `rotation` is in degrees [-180, 180],
+ * `feather` is in 0..1 (0 = hard edge, 1 = full smooth gradient from center to
+ * edge), and `invertInside` flips coverage between inside and outside.
+ */
+export interface MaskRadialGradientSource extends MaskSourceBase {
+  type: 'radial-gradient';
+  center: MaskPoint;
+  radiusX: number;
+  radiusY: number;
+  rotation: number;
+  feather: number;
+  invertInside?: boolean;
+}
+
 export type MaskLayerSource =
   | MaskSubjectSource
   | MaskBackgroundSource
@@ -233,7 +262,9 @@ export type MaskLayerSource =
   | MaskColorSource
   | MaskLuminanceSource
   | MaskBrushSource
-  | MaskSemanticSource;
+  | MaskSemanticSource
+  | MaskLinearGradientSource
+  | MaskRadialGradientSource;
 
 /** WO-04 — the local adjustment set, with the global meanings and directions. */
 export const MASK_LAYER_ADJUSTMENT_KEYS = [
@@ -447,6 +478,36 @@ function normalizeSource(value: unknown): MaskLayerSource | null {
         foregroundStrokes: normalizeStrokeList(value.foregroundStrokes),
         backgroundStrokes: normalizeStrokeList(value.backgroundStrokes),
       };
+    case 'linear-gradient': {
+      const start = normalizePoint(value.start) ?? { x: 0.5, y: 0.2 };
+      const end = normalizePoint(value.end) ?? { x: 0.5, y: 0.8 };
+      const normalized: MaskLinearGradientSource = {
+        mode,
+        type: 'linear-gradient',
+        start,
+        end,
+      };
+      if (value.feather !== undefined) {
+        normalized.feather = unit(value.feather, 0);
+      }
+      return normalized;
+    }
+    case 'radial-gradient': {
+      const center = normalizePoint(value.center) ?? { x: 0.5, y: 0.5 };
+      const normalized: MaskRadialGradientSource = {
+        mode,
+        type: 'radial-gradient',
+        center,
+        radiusX: clamp(finite(value.radiusX, 0.35), 0.002, 1.5),
+        radiusY: clamp(finite(value.radiusY, 0.35), 0.002, 1.5),
+        rotation: clamp(finite(value.rotation, 0), -180, 180),
+        feather: unit(value.feather, 0.5),
+      };
+      if (typeof value.invertInside === 'boolean') {
+        normalized.invertInside = value.invertInside;
+      }
+      return normalized;
+    }
     default:
       return null;
   }
@@ -677,6 +738,50 @@ function validateSource(value: unknown): void {
       }
       return;
     }
+    case 'linear-gradient': {
+      if (!isObject(value.start) || !finiteUnit(value.start.x) || !finiteUnit(value.start.y)) {
+        throw new Error('Invalid mask linear gradient start');
+      }
+      if (!isObject(value.end) || !finiteUnit(value.end.x) || !finiteUnit(value.end.y)) {
+        throw new Error('Invalid mask linear gradient end');
+      }
+      if (value.feather !== undefined && !finiteUnit(value.feather)) {
+        throw new Error('Invalid mask linear gradient feather');
+      }
+      return;
+    }
+    case 'radial-gradient': {
+      if (!isObject(value.center) || !finiteUnit(value.center.x) || !finiteUnit(value.center.y)) {
+        throw new Error('Invalid mask radial gradient center');
+      }
+      if (
+        typeof value.radiusX !== 'number' ||
+        !Number.isFinite(value.radiusX) ||
+        value.radiusX <= 0 ||
+        value.radiusX > 1.5 ||
+        typeof value.radiusY !== 'number' ||
+        !Number.isFinite(value.radiusY) ||
+        value.radiusY <= 0 ||
+        value.radiusY > 1.5
+      ) {
+        throw new Error('Invalid mask radial gradient radius');
+      }
+      if (
+        typeof value.rotation !== 'number' ||
+        !Number.isFinite(value.rotation) ||
+        value.rotation < -180 ||
+        value.rotation > 180
+      ) {
+        throw new Error('Invalid mask radial gradient rotation');
+      }
+      if (!finiteUnit(value.feather)) {
+        throw new Error('Invalid mask radial gradient feather');
+      }
+      if (value.invertInside !== undefined && typeof value.invertInside !== 'boolean') {
+        throw new Error('Invalid mask radial gradient invertInside');
+      }
+      return;
+    }
     default:
       throw new Error('Invalid mask source type');
   }
@@ -784,6 +889,10 @@ export function maskLayerSourceLabel(source: MaskLayerSource): string {
       return 'Brush';
     case 'semantic':
       return 'Semantic';
+    case 'linear-gradient':
+      return 'Linear gradient';
+    case 'radial-gradient':
+      return 'Radial gradient';
     default:
       return 'Mask';
   }

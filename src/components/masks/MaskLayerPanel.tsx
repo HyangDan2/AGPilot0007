@@ -28,6 +28,8 @@ import {
   CircleDot,
   Copy,
   Eraser,
+  Sliders,
+  Sparkles,
   Eye,
   Layers,
   Minus,
@@ -85,6 +87,8 @@ const SOURCE_MENU: { type: MaskSourceType; label: string; icon: ReactNode }[] = 
   { type: 'brush', label: 'Brush', icon: <Brush className="h-3.5 w-3.5" /> },
   // HF-04.3 — the seventh generator: what is in the photo, not where you point.
   { type: 'semantic', label: 'Semantic', icon: <Mountain className="h-3.5 w-3.5" /> },
+  { type: 'linear-gradient', label: 'Linear', icon: <Sliders className="h-3.5 w-3.5" /> },
+  { type: 'radial-gradient', label: 'Radial', icon: <Sparkles className="h-3.5 w-3.5" /> },
 ];
 
 const SOURCE_TITLES: Record<MaskSourceType, string> = {
@@ -95,6 +99,8 @@ const SOURCE_TITLES: Record<MaskSourceType, string> = {
   luminance: 'Luminance range',
   brush: 'Brush',
   semantic: 'Semantic',
+  'linear-gradient': 'Linear gradient',
+  'radial-gradient': 'Radial gradient',
 };
 
 /** What STATE B calls itself for a source: the tool name, not an engine noun. */
@@ -106,6 +112,8 @@ const REFINE_TITLES: Record<MaskSourceType, string> = {
   luminance: 'Luminance band',
   brush: 'Paint',
   semantic: 'Scene selection',
+  'linear-gradient': 'Linear gradient',
+  'radial-gradient': 'Radial gradient',
 };
 
 function MaskThumb({ layer, active }: { layer: CompiledMaskLayer | null; active: boolean }) {

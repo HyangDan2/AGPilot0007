@@ -1,5 +1,6 @@
 import {SharpeningControls} from './Sharpening';
 import { HistogramPanel } from './HistogramPanel';
+import { ProDevelopPanel } from './ProDevelopPanel';
 import { ColorMixerButton } from './ColorMixer';
 import { ToneCurveButton } from './ToneCurve';
 import { CameraEffectsButton } from './CameraEffects';
@@ -136,6 +137,7 @@ export const AdjustmentPanel: React.FC<AdjustmentPanelProps> = ({ onClose }) => 
             </section>
           );
         })}
+        <ProDevelopPanel />
       </div>
     </aside>
   );

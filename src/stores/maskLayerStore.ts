@@ -161,6 +161,25 @@ function defaultSource(type: MaskSourceType, mode: MaskSourceMode = 'add'): Mask
         softness: 0.5,
         perClass: [],
       };
+    case 'linear-gradient':
+      return {
+        type: 'linear-gradient',
+        mode,
+        start: { x: 0.5, y: 0.15 },
+        end: { x: 0.5, y: 0.65 },
+        feather: 0.5,
+      };
+    case 'radial-gradient':
+      return {
+        type: 'radial-gradient',
+        mode,
+        center: { x: 0.5, y: 0.5 },
+        radiusX: 0.3,
+        radiusY: 0.3,
+        rotation: 0,
+        feather: 0.5,
+        invertInside: false,
+      };
     default:
       return null;
   }
@@ -288,6 +307,8 @@ const SOURCE_NAMES: Record<MaskSourceType, string> = {
   luminance: 'Luminance',
   brush: 'Brush',
   semantic: 'Semantic',
+  'linear-gradient': 'Linear gradient',
+  'radial-gradient': 'Radial gradient',
 };
 
 const emptyLayer = (type: MaskSourceType, photoKey: string | null, index: number): MaskLayer => {

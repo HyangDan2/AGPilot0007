@@ -268,3 +268,12 @@ Vite 개발 서버도 `.private/` 파일 접근을 거부하고 해당 폴더와
 - `.github/workflows/beta.yml`을 제거하고 `.github/workflows/deploy.yml`이 `main`의 `./dist`를 GitHub Pages에 직접 게시한다.
 - `docs/` 내 대용량 QA/UAT 평가 이미지 바이너리를 Git 추적에서 제거했다. 앞으로 모든 평가·비교 이미지는 `.private/`에서만 관리한다.
 
+## 2026-12-28 Lightroom Pro UI/UX · 고급 엔진 · MCP Ready (Wave 1~5)
+
+- **Pro UI/UX (Wave 1)**: 우측 인스펙터 최상단 도킹 히스토그램(`HistogramPanel` · Shadow/Highlight 클리핑 토글 `J` · WB 스포이트 `W`), 접이식 아코디언 조정 섹션, 좌측 `HistorySnapshotsPanel`(히스토리 점프·스냅샷), 표준 단축키(`src/utils/shortcuts.ts`, `?` 가이드 모달), 좌하단 플로팅 버튼 4종을 하단 `WorkspaceStrip` 인라인 툴바로 통합했다.
+- **Crop/Transform & Gradient Masks (Wave 2)**: `CropTransformPanel`(종횡비 프리셋, 90° 회전, 반전, 수평 다이얼)을 `PhaseTools`의 `Geometry` 섹션에 통합하고, `localMasksV2`에 `linear-gradient` / `radial-gradient` 소스를 추가했다.
+- **Pro Develop & Library/Retouch (Wave 3~4)**: Presence(`Vibrance`, `Texture`, `Clarity`, `Dehaze`), 3-Way Color Grading, Denoise/Defringe, Post-Crop Vignette(`src/types/proDevelop.ts`, `src/engine/color/proDevelop.ts`, `ProDevelopPanel`), `LibraryGridView`(`G` 키 · 별점/플래그/컬러 라벨 필터링), 비파괴 `spotHeal` 엔진(`src/engine/local/spotHeal.ts`)을 추가했다.
+- **MCP Ready (Wave 5)**: `src/mcp/protocol.ts`, `src/mcp/tools.ts`, `src/mcp/bridge.ts`로 JSON-RPC 2.0(`2025-03-26`) 브라우저 브리지(`window.__FILM_STUDIO_MCP__` 및 동일 오리진 `hd2lab-mcp` `postMessage`)를 앱 부팅 시 자동 설치한다. 상세 명세는 [MCP Ready 문서](MCP_READY.md) 참조.
+- **관련 신규 검증**: `tests/histogramPanel.test.ts`, `tests/historySnapshots.test.ts`, `tests/shortcuts.test.ts`, `tests/cropTransformPanel.test.ts`, `tests/maskGradients.test.ts`, `tests/proDevelop.test.ts`, `tests/proDevelopStore.test.ts`, `tests/cullingStore.test.ts`, `tests/spotHeal.test.ts`, `tests/mcpBridge.test.ts`.
+
+

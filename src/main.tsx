@@ -6,9 +6,11 @@ import App from './App';
 import {installServiceWorkerUpdateHandover} from './pwa';
 import {startObjectSolveWorker} from './engine/local/objectSelectionClient';
 import {installSemanticSessionRelease,startSemanticSolveWorker} from './engine/local/semanticSolveClient';
+import {installWindowMcpBridge} from './mcp/bridge';
 import './index.css';
 
 applyTheme(useUIStore.getState().theme);
+installWindowMcpBridge();
 installServiceWorkerUpdateHandover({
   shouldDeferReload: () => {
     const state = useEditorStore.getState();
