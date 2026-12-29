@@ -82,13 +82,13 @@ export default defineConfig(({ mode }) => {
             'models/**',
           ],
           navigateFallback: 'index.html',
-          // Beta windows that still run a pre-hotfix shell are navigated once
-          // when this worker activates, so a deploy reaches an installed PWA
-          // instead of leaving the cached legacy UI on screen.
-          ...(isBeta ? { importScripts: ['sw-beta-handover.js'] } : {}),
+          // Notify open windows when a new SW activates so installed/cached
+          // PWA tabs reload cleanly onto the new build instead of staying on a
+          // stale shell (see src/pwa.ts and tests/pwa-sw-handover.test.ts).
+          importScripts: ['sw-beta-handover.js'],
           ...(isBeta
             ? { cacheId: 'film-studio-beta', navigateFallbackAllowlist: [/^\/AGPilot0007\/beta(?:\/|$)/] }
-            : { navigateFallbackDenylist: [/^\/AGPilot0007\/beta(?:\/|$)/] }),
+            : {}),
         },
       }),
     ],
