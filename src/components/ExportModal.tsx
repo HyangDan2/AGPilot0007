@@ -1,6 +1,7 @@
 import { getMargarinePreset } from '../presets/margarine';
 import React, { useState, useEffect, useRef } from 'react';
 import { useEditorStore } from '../stores/editorStore';
+import { useProDevelopStore } from '../stores/proDevelopStore';
 import { useMaskUiStore } from '../stores/maskUiStore';
 import { compileMaskLayersForPhoto } from '../engine/local/maskLayerRuntime';
 import { awaitMaskExportReadiness } from '../engine/local/maskExportGate';
@@ -203,6 +204,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
         mattePhotoKey: useMaskUiStore.getState().mattePhotoKey,
       });
 
+      const proDevelop = useProDevelopStore.getState().settings;
+
       const result = await prepareExportImage(
         exportImage,
         lut,
@@ -215,6 +218,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ isOpen, onClose }) => 
           format,
           quality: format === 'image/jpeg' ? quality : 1.0,
           scale: scalePreset,
+          proDevelop,
         },
         (p, currentStage) => {
           setProgress({ value: p, stage: currentStage });

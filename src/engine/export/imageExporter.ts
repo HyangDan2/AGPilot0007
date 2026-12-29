@@ -2,7 +2,8 @@ import { DecodedImage, resolveDecodedImageOriginal } from '../image/decoder';
 import { ParsedLut3D } from '../color/lutLoader';
 import { WebGL2FilmRenderer } from '../renderer/webglRenderer';
 import type { RenderSettings } from '../pipeline/renderSettings';
-import { ExportOptions, PreparedExport } from '../../types/export';
+import { ExportOptions as BaseExportOptions, PreparedExport } from '../../types/export';
+import type { ProDevelopSettings } from '../../types/proDevelop';
 import { createAbortError, throwIfExportAborted, type ExportControl } from '../contracts/exportControl';
 import { assertRenderPlanParity, runRenderPipeline } from '../pipeline/renderPipeline';
 import { createWebGLPipelineBackend } from '../renderer/webglPipelineBackend';
@@ -15,7 +16,11 @@ import { isNeutralLensBlur, type LensBlurPlan } from '../contracts/lensBlur';
 import { compiledMaskLayersActive } from '../local/maskLayerRaster';
 import { budgetForDevice, detectDeviceCapabilities, estimateFrameBytes } from '../contracts/resourceBudget';
 
-export type { ExportOptions, PreparedExport };
+export interface ExportOptions extends BaseExportOptions {
+  proDevelop?: ProDevelopSettings;
+}
+
+export type { PreparedExport };
 
 export interface ExportResult {
   blob: Blob;
@@ -46,8 +51,12 @@ export async function prepareExportImage(
   control?: ExportControl
 ): Promise<PreparedExport> {
   throwIfExportAborted(control?.signal);
+  const effectiveSettings: RenderSettings =
+    options.proDevelop !== undefined
+      ? { ...settings, proDevelop: options.proDevelop }
+      : settings;
   const registry = createQ02RenderRegistry();
-  assertRenderPlanParity(settings, registry);
+  assertRenderPlanParity(effectiveSettings, registry);
   onProgress?.(10, 'Initializing export pipeline...');
 
   // RAW keeps a preview canvas in originalElement; the resolver starts the
@@ -146,7 +155,7 @@ export async function prepareExportImage(
     control?.onStage?.('render');
     const tiled = await renderLensTiled({
       image,
-      settings,
+      settings: effectiveSettings,
       maxTextureSize: maxSafeDim,
       budgetBytes: budget.maxGpuBytes,
       signal: control?.signal,
@@ -176,7 +185,7 @@ export async function prepareExportImage(
     control?.onStage?.('render');
     const tiled = await renderTiled({
       image,
-      settings,
+      settings: effectiveSettings,
       maxTextureSize: maxSafeDim,
       budgetBytes: budget.maxGpuBytes,
       overlap: Math.max(8, Math.round(Math.min(output.width, output.height) * 0.004)),
@@ -240,7 +249,7 @@ export async function prepareExportImage(
       { depth: settings.depthField ?? null },
     ).plan;
   }
-  const pipelineSettings = lensStage ? { ...settings, lensStage } : settings;
+  const pipelineSettings = lensStage ? { ...effectiveSettings, lensStage } : effectiveSettings;
 
   try {
     throwIfExportAborted(control?.signal);

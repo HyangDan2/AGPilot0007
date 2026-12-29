@@ -69,6 +69,7 @@ uniform vec3 u_optics;
 uniform int u_optical_samples;
 uniform float u_seed;
 uniform bool u_lens_linear_output;
+uniform vec2 u_clipping;
 
 ${SRGB_TRANSFER_FRAGMENT}
 
@@ -148,6 +149,13 @@ vec3 grade(vec3 srgb) {
     // 9. Saturation
     float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
     color = mix(vec3(lum), color, max(0.0, 1.0 + u_saturation));
+
+    // Pro Develop
+    color = applyVibrance(color, u_pd_vibrance);
+    color = applyDehaze(color, u_pd_dehaze, min(color.r, min(color.g, color.b)));
+    if (u_pd_grading_enabled) {
+        color = applyColorGrading(color, u_pd_grade_shadows, u_pd_grade_midtones, u_pd_grade_highlights, u_pd_grade_blending, u_pd_grade_balance);
+    }
 
     return color;
 }
@@ -240,6 +248,7 @@ void main() {
         float vigFactor = smoothstep(0.85, 0.35, dist);
         color = mix(color * (vigFactor + (1.0 - vigFactor) * (1.0 - u_vignette * 0.8)), color, 1.0 - u_vignette);
     }
+    color = applyPostCropVignette(color, frameUv, u_pd_vignette);
 
     float alpha = rawColor.a;
     if (u_stamp_enabled) {
@@ -248,6 +257,14 @@ void main() {
             vec4 stamp = texture(u_stamp, stampUV);
             color = mix(clamp(color,0.0,1.0),stamp.rgb,stamp.a);
             alpha = stamp.a + alpha * (1.0 - stamp.a);
+        }
+    }
+    if (u_clipping.x > 0.5 || u_clipping.y > 0.5) {
+        vec3 c = clamp(color, 0.0, 1.0);
+        if (u_clipping.y > 0.5 && (c.r >= 0.996 || c.g >= 0.996 || c.b >= 0.996)) {
+            color = vec3(1.0, 0.18, 0.18);
+        } else if (u_clipping.x > 0.5 && (c.r <= 0.004 || c.g <= 0.004 || c.b <= 0.004)) {
+            color = vec3(0.15, 0.45, 1.0);
         }
     }
     fragColor = opticalOutput(vec4(clamp(color, 0.0, 1.0), alpha));

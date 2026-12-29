@@ -1,4 +1,5 @@
 import type { AdjustmentSettings, FilmId } from '../../types/film';
+import type { ProDevelopSettings } from '../../types/proDevelop';
 import type { ToneCurves } from '../../types/curves';
 import type { ColorMixerSettings } from '../../types/colorMixer';
 import type { SharpeningSettings } from '../../types/sharpening';
@@ -24,6 +25,7 @@ export type CompareMode = 'none' | 'original' | 'split';
 export interface RenderSettings {
   filmId?: FilmId;
   adjustments: AdjustmentSettings;
+  proDevelop?: ProDevelopSettings;
   curves?: ToneCurves;
   colorMixer?: ColorMixerSettings;
   sharpening?: SharpeningSettings;
@@ -88,6 +90,7 @@ export interface RenderRequest extends RenderSettings {
   sharpeningDraft?: boolean;
   mixerReference?: boolean;
   mixerVisualize?: string | null;
+  clipping?: { shadows: boolean; highlights: boolean };
   tile?: RenderTileRegion;
 }
 

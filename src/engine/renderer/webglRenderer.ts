@@ -1,4 +1,5 @@
 import {normalizeSharpening} from '../../types/sharpening';
+import { normalizeProDevelop, isNeutralColorGrading } from '../../types/proDevelop';
 import {buildRGBBaseMatrix,hasRGBBaseEdits} from '../color/rgbBase';
 import { MIXER_COLORS, normalizeColorMixer, hasColorMixerEdits } from '../../types/colorMixer';
 import { buildCurveTexture, CURVE_SAMPLES } from '../color/userCurves';
@@ -347,6 +348,16 @@ export class WebGL2FilmRenderer {
       'u_film_strength',
       'u_compare_mode',
       'u_split_pos',
+      'u_clipping',
+      'u_pd_vibrance',
+      'u_pd_dehaze',
+      'u_pd_grading_enabled',
+      'u_pd_grade_shadows',
+      'u_pd_grade_midtones',
+      'u_pd_grade_highlights',
+      'u_pd_grade_blending',
+      'u_pd_grade_balance',
+      'u_pd_vignette',
       'u_rgb_base_enabled','u_rgb_base_matrix','u_shadows_tint','u_mixer_enabled','u_mixer_reference','u_mix_bands[0]','u_point_count','u_point_color[0]','u_point_range[0]','u_point_shift[0]','u_mixer_visualize',
       'u_curves', 'u_curves_enabled', 'u_endpoints', 'u_seed', 'u_stamp', 'u_stamp_enabled', 'u_stamp_rect', 'u_optics', 'u_optical_samples',
       'u_q02_local_masks[0]', 'u_q02_local_group_count', 'u_q02_local_group_opacity[0]', 'u_q02_local_group_blend[0]',
@@ -596,6 +607,59 @@ export class WebGL2FilmRenderer {
     if (this.uniforms.u_compare_mode) gl.uniform1i(this.uniforms.u_compare_mode, compareModeInt);
     if (this.uniforms.u_split_pos) gl.uniform1f(this.uniforms.u_split_pos, options.splitPos);
     if (this.uniforms.u_seed) gl.uniform1f(this.uniforms.u_seed, options.seed ?? 42.0);
+
+    const pd = normalizeProDevelop(options.proDevelop);
+    if (this.uniforms.u_pd_vibrance) gl.uniform1f(this.uniforms.u_pd_vibrance, pd.presence.vibrance / 100);
+    if (this.uniforms.u_pd_dehaze) gl.uniform1f(this.uniforms.u_pd_dehaze, pd.presence.dehaze / 100);
+    if (this.uniforms.u_pd_grading_enabled) {
+      gl.uniform1i(this.uniforms.u_pd_grading_enabled, isNeutralColorGrading(pd.colorGrading) ? 0 : 1);
+    }
+    if (this.uniforms.u_pd_grade_shadows) {
+      gl.uniform3f(
+        this.uniforms.u_pd_grade_shadows,
+        pd.colorGrading.shadows.hue,
+        pd.colorGrading.shadows.saturation / 100,
+        pd.colorGrading.shadows.luminance / 100,
+      );
+    }
+    if (this.uniforms.u_pd_grade_midtones) {
+      gl.uniform3f(
+        this.uniforms.u_pd_grade_midtones,
+        pd.colorGrading.midtones.hue,
+        pd.colorGrading.midtones.saturation / 100,
+        pd.colorGrading.midtones.luminance / 100,
+      );
+    }
+    if (this.uniforms.u_pd_grade_highlights) {
+      gl.uniform3f(
+        this.uniforms.u_pd_grade_highlights,
+        pd.colorGrading.highlights.hue,
+        pd.colorGrading.highlights.saturation / 100,
+        pd.colorGrading.highlights.luminance / 100,
+      );
+    }
+    if (this.uniforms.u_pd_grade_blending) {
+      gl.uniform1f(this.uniforms.u_pd_grade_blending, pd.colorGrading.blending / 100);
+    }
+    if (this.uniforms.u_pd_grade_balance) {
+      gl.uniform1f(this.uniforms.u_pd_grade_balance, pd.colorGrading.balance / 100);
+    }
+    if (this.uniforms.u_pd_vignette) {
+      gl.uniform4f(
+        this.uniforms.u_pd_vignette,
+        pd.postCropVignette.amount / 100,
+        pd.postCropVignette.midpoint / 100,
+        pd.postCropVignette.roundness / 100,
+        pd.postCropVignette.feather / 100,
+      );
+    }
+    if (this.uniforms.u_clipping) {
+      gl.uniform2f(
+        this.uniforms.u_clipping,
+        options.clipping?.shadows ? 1 : 0,
+        options.clipping?.highlights ? 1 : 0,
+      );
+    }
 
     const sharpening=normalizeSharpening(options.sharpening,adj.sharpness);
     if(this.uniforms.u_sharpness)gl.uniform1f(this.uniforms.u_sharpness,sharpening.mode==='legacy'?sharpening.amount/100:0);

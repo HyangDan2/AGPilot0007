@@ -16,6 +16,11 @@ import {
   createPreviewRenderScheduler,
   type PreviewRenderScheduler,
 } from '../engine/pipeline/previewRenderScheduler';
+import type { PreviewRequestFlags } from '../engine/pipeline/renderPipeline';
+import type { RenderSettings } from '../engine/pipeline/renderSettings';
+import { useProDevelopStore } from '../stores/proDevelopStore';
+import { useUIStore } from '../stores/uiStore';
+import { solveWhiteBalanceFromRgb } from '../engine/color/histogram';
 import { clampPreviewSize } from '../engine/platform/deviceProfile';
 import { composeDevelop, rawDevelopStateFromInfo } from '../engine/contracts/develop';
 import { geometryOutputSize } from '../engine/optical/geometry';
@@ -102,6 +107,11 @@ export const Viewport: React.FC = () => {
     setZoomAndPan,
     resetZoomPan,
   } = useEditorStore();
+
+  const proDevelop = useProDevelopStore((s) => s.settings);
+  const clippingShadows = useUIStore((s) => s.clippingShadows);
+  const clippingHighlights = useUIStore((s) => s.clippingHighlights);
+  const wbDropperActive = useUIStore((s) => s.wbDropperActive);
 
   const lensPaintMode = useMaskUiStore((s) => s.lensPaintMode);
   const lensBrushRadius = useMaskUiStore((s) => s.lensBrushRadius);
@@ -204,6 +214,15 @@ export const Viewport: React.FC = () => {
   cameraRef.current = camera;
   const adjustmentsRef = useRef(adjustments);
   adjustmentsRef.current = adjustments;
+  const proDevelopRef = useRef(proDevelop);
+  proDevelopRef.current = proDevelop;
+  const clippingShadowsRef = useRef(clippingShadows);
+  clippingShadowsRef.current = clippingShadows;
+  const clippingHighlightsRef = useRef(clippingHighlights);
+  clippingHighlightsRef.current = clippingHighlights;
+  const wbSampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cursorSampleCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastCursorSampleTimeRef = useRef<number>(0);
   const rawDevelopRef = useRef(rawDevelop);
   rawDevelopRef.current = rawDevelop;
   const compareModeRef = useRef(compareMode);
@@ -212,6 +231,12 @@ export const Viewport: React.FC = () => {
   splitPosRef.current = splitPos;
   const isPressHoldingRef = useRef(isPressHolding);
   isPressHoldingRef.current = isPressHolding;
+
+  useEffect(() => {
+    if (!image) {
+      useUIStore.getState().setCursorRgb(null);
+    }
+  }, [image]);
 
   useEffect(() => {
     startMaskBridge();
@@ -432,17 +457,27 @@ export const Viewport: React.FC = () => {
               optical: opticalRef.current ?? undefined,
               localAdjustments: localRef.current,
               lensBlur: lensRef.current,
+              proDevelop: proDevelopRef.current,
             }, rawDevelopStateFromInfo(rawDevelopRef.current), { developBaked: true }),
             ...(lensStage ? { lensStage } : {}),
             maskLayerCompiled: maskRuntime.compiled,
-          },
+            proDevelop: proDevelopRef.current,
+            clipping: {
+              shadows: clippingShadowsRef.current,
+              highlights: clippingHighlightsRef.current,
+            },
+          } as RenderSettings & { clipping?: { shadows: boolean; highlights: boolean } },
           extras:{
             sharpeningDraft:draftRef.current,sharpeningMask:maskRef.current,sourceWidth:imageRef.current.originalWidth,sourceHeight:imageRef.current.originalHeight,
             mixerVisualize:visualizeRef.current,
             compareMode: effectiveMode,
             splitPos: splitPosRef.current,
             seed: 42.0,
-          },
+            clipping: {
+              shadows: clippingShadowsRef.current,
+              highlights: clippingHighlightsRef.current,
+            },
+          } as PreviewRequestFlags & { clipping?: { shadows: boolean; highlights: boolean } },
         },pipelineBackend);
         window.dispatchEvent(new Event('film-preview-rendered'));
         // The renderer swallows lens-pass failures so the photo still draws;
@@ -588,7 +623,7 @@ export const Viewport: React.FC = () => {
   // Render on adjustments or comparison mode changes without recreating textures
   useEffect(() => {
     requestRender();
-  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, geometry, optical, localAdjustments, maskLayers, lensBlur, compareMode, isPressHolding, splitPos, matteVersion, depthFieldVersion, objectSolveVersion, requestRender]);
+  }, [activeFilmId, camera, sharpening,sharpeningMask,isSharpeningDragging,colorMixer, isColorMixerOpen, mixerVisualize, mixerPointId, curves, isToneCurveOpen, adjustments, proDevelop, clippingShadows, clippingHighlights, geometry, optical, localAdjustments, maskLayers, lensBlur, compareMode, isPressHolding, splitPos, matteVersion, depthFieldVersion, objectSolveVersion, requestRender]);
 
   // Step zoom around center helper
   const zoomByStep = useCallback((factor: number) => {
@@ -711,9 +746,158 @@ export const Viewport: React.FC = () => {
     setSplitPos(Math.min(0.99, Math.max(0.01, pos)));
   };
 
+  const pickWhiteBalanceAt = useCallback((clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) {
+      useUIStore.getState().setWbDropperActive(false);
+      return;
+    }
+
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      useUIStore.getState().setWbDropperActive(false);
+      return;
+    }
+
+    const u = (clientX - rect.left) / rect.width;
+    const v = (clientY - rect.top) / rect.height;
+    const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(u * canvas.width)));
+    const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(v * canvas.height)));
+
+    const sw = Math.min(3, canvas.width);
+    const sh = Math.min(3, canvas.height);
+    const sx = Math.max(0, Math.min(canvas.width - sw, px - 1));
+    const sy = Math.max(0, Math.min(canvas.height - sh, py - 1));
+
+    const hasOpaqueSample = (buf: Uint8ClampedArray | Uint8Array | null): boolean => {
+      if (!buf || buf.length < 4) return false;
+      for (let i = 3; i < buf.length; i += 4) {
+        if (buf[i] !== 0) return true;
+      }
+      return false;
+    };
+
+    let pixelData: Uint8ClampedArray | Uint8Array | null = null;
+    try {
+      const sampleCanvas =
+        wbSampleCanvasRef.current ??
+        (wbSampleCanvasRef.current = document.createElement('canvas'));
+      if (sampleCanvas.width !== sw) sampleCanvas.width = sw;
+      if (sampleCanvas.height !== sh) sampleCanvas.height = sh;
+      const ctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        ctx.clearRect(0, 0, sw, sh);
+        ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+        pixelData = ctx.getImageData(0, 0, sw, sh).data;
+      }
+    } catch {
+      pixelData = null;
+    }
+
+    if (!hasOpaqueSample(pixelData) && rendererRef.current?.isReady()) {
+      try {
+        const glY = Math.max(0, Math.min(canvas.height - sh, canvas.height - sy - sh));
+        pixelData = rendererRef.current.readPixels(sx, glY, sw, sh);
+      } catch {
+        pixelData = null;
+      }
+    }
+
+    if (pixelData && pixelData.length >= 4) {
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      let count = 0;
+      for (let i = 0; i < pixelData.length; i += 4) {
+        if (pixelData[i + 3] === 0) continue;
+        sumR += pixelData[i];
+        sumG += pixelData[i + 1];
+        sumB += pixelData[i + 2];
+        count++;
+      }
+      if (count > 0) {
+        const avgR = sumR / count;
+        const avgG = sumG / count;
+        const avgB = sumB / count;
+        const editor = useEditorStore.getState();
+        const next = solveWhiteBalanceFromRgb(
+          avgR,
+          avgG,
+          avgB,
+          editor.adjustments.temperature,
+          editor.adjustments.tint,
+        );
+        editor.setAdjustment('temperature', next.temperature);
+        editor.setAdjustment('tint', next.tint);
+      }
+    }
+
+    useUIStore.getState().setWbDropperActive(false);
+  }, []);
+
+  const updateCursorRgbAt = useCallback((clientX: number, clientY: number) => {
+    if (!imageRef.current) return;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - lastCursorSampleTimeRef.current < 120) return;
+
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.width <= 0 || canvas.height <= 0) return;
+
+    try {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      if (
+        clientX < rect.left ||
+        clientX >= rect.right ||
+        clientY < rect.top ||
+        clientY >= rect.bottom
+      ) {
+        if (useUIStore.getState().cursorRgb !== null) {
+          useUIStore.getState().setCursorRgb(null);
+        }
+        return;
+      }
+
+      lastCursorSampleTimeRef.current = now;
+      const u = (clientX - rect.left) / rect.width;
+      const v = (clientY - rect.top) / rect.height;
+      const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(u * canvas.width)));
+      const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(v * canvas.height)));
+
+      const sampleCanvas =
+        cursorSampleCanvasRef.current ??
+        (cursorSampleCanvasRef.current = document.createElement('canvas'));
+      if (sampleCanvas.width !== 1) sampleCanvas.width = 1;
+      if (sampleCanvas.height !== 1) sampleCanvas.height = 1;
+      const ctx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.drawImage(canvas, px, py, 1, 1, 0, 0, 1, 1);
+      const data = ctx.getImageData(0, 0, 1, 1).data;
+      if (data.length >= 3) {
+        useUIStore.getState().setCursorRgb({
+          r: data[0],
+          g: data[1],
+          b: data[2],
+        });
+      }
+    } catch {
+      // Ignore readback failures in headless/mock canvas environments
+    }
+  }, []);
+
+  const handlePointerLeave = useCallback(() => {
+    useUIStore.getState().setCursorRgb(null);
+  }, []);
+
   // Pointer & Gesture Handling
   const handlePointerDown = (e: React.PointerEvent) => {
     if (isDraggingSplit) return;
+    if (useUIStore.getState().wbDropperActive) {
+      e.stopPropagation();
+      return;
+    }
 
     if (e.pointerType === 'touch') {
       activeTouchesRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -835,6 +1019,11 @@ export const Viewport: React.FC = () => {
         containerSize.height
       );
       setPan(clamped);
+      return;
+    }
+
+    if (image && e.pointerType !== 'touch') {
+      updateCursorRgbAt(e.clientX, e.clientY);
     }
   };
 
@@ -860,7 +1049,7 @@ export const Viewport: React.FC = () => {
     const rect=canvas.getBoundingClientRect(),u=(clientX-rect.left)/rect.width,v=(clientY-rect.top)/rect.height;
     if(u<0||u>1||v<0||v>1)return null;
     const x=Math.min(canvas.width-1,Math.floor(u*canvas.width)),y=Math.min(canvas.height-1,Math.floor(v*canvas.height));
-    const options={sharpening:state.sharpening,sharpeningMask:state.sharpeningMask,sourceWidth:state.image?.originalWidth,sourceHeight:state.image?.originalHeight,adjustments:composeDevelop({adjustments:state.adjustments},rawDevelopStateFromInfo(state.rawDevelop),{developBaked:true}).adjustments,camera:state.camera,curves:state.curves,colorMixer:state.colorMixer,filmId:state.activeFilmId,compareMode:compareModeRef.current,splitPos:splitPosRef.current,seed:42,mixerVisualize:visualizeRef.current};
+    const options={sharpening:state.sharpening,sharpeningMask:state.sharpeningMask,sourceWidth:state.image?.originalWidth,sourceHeight:state.image?.originalHeight,adjustments:composeDevelop({adjustments:state.adjustments},rawDevelopStateFromInfo(state.rawDevelop),{developBaked:true}).adjustments,proDevelop:proDevelopRef.current,camera:state.camera,curves:state.curves,colorMixer:state.colorMixer,filmId:state.activeFilmId,compareMode:compareModeRef.current,splitPos:splitPosRef.current,seed:42,mixerVisualize:visualizeRef.current};
     try{
       renderer.render({...options,compareMode:'none',mixerReference:true,mixerVisualize:null});
       const sx=Math.max(0,x-1),sy=Math.max(0,canvas.height-1-y-1),w=Math.min(3,canvas.width-sx),h=Math.min(3,canvas.height-sy);
@@ -869,7 +1058,14 @@ export const Viewport: React.FC = () => {
       return count?rgb.map(v=>v/count) as HSL:null;
     }finally{
       const lensStage = compareModeRef.current==='none' ? resolveLensStage(lensRef.current, canvas.width, canvas.height) : null;
-      renderer.render({...options, ...(lensStage ? { lensStage } : {})});
+      renderer.render({
+        ...options,
+        clipping: {
+          shadows: clippingShadowsRef.current,
+          highlights: clippingHighlightsRef.current,
+        },
+        ...(lensStage ? { lensStage } : {}),
+      });
     }
   };
   const applyTarget=(delta:number,commit:boolean,current=false)=>{
@@ -941,9 +1137,12 @@ export const Viewport: React.FC = () => {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
+        onPointerLeave={handlePointerLeave}
         className={`flex-1 min-w-0 min-h-0 relative flex items-center justify-center overflow-hidden ${
           !image
             ? ''
+            : wbDropperActive
+            ? 'cursor-crosshair'
             : zoom > 1.01
             ? isPanning
               ? 'cursor-grabbing'
@@ -951,6 +1150,15 @@ export const Viewport: React.FC = () => {
             : 'cursor-default'
         }`}
       >
+        {wbDropperActive && (
+          <div
+            data-testid="wb-dropper-banner"
+            role="status"
+            className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-1.5rem)] truncate rounded-full border border-amber-500/50 bg-[var(--ui-bg-121722)]/90 backdrop-blur-md px-3 py-1 text-xs font-medium text-[color:var(--ui-text-amber-300)] shadow-lg"
+          >
+            Click a neutral gray area to set White Balance (Esc to cancel)
+          </div>
+        )}
         {image&&<div aria-hidden="true" className="absolute inset-0 touch-none"/>}
         {!image ? (
           <ImageDropzone />
@@ -970,6 +1178,20 @@ export const Viewport: React.FC = () => {
             >
               <canvas
                 ref={handleCanvasRef}
+                onPointerDown={(e) => {
+                  if (useUIStore.getState().wbDropperActive && (e.button === 0 || e.pointerType === 'touch')) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    pickWhiteBalanceAt(e.clientX, e.clientY);
+                  }
+                }}
+                onClick={(e) => {
+                  if (useUIStore.getState().wbDropperActive) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    pickWhiteBalanceAt(e.clientX, e.clientY);
+                  }
+                }}
                 style={{
                   width: `${displaySize.width}px`,
                   height: `${displaySize.height}px`,
