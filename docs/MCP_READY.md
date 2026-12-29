@@ -1,44 +1,58 @@
-# Film Studio — MCP Ready Protocol & Tool Reference
+# Film Studio — MCPilot0001 MCP Ready Reference
 
-Film Studio exposes a 100% client-side, local-first **Model Context Protocol (MCP, JSON-RPC 2.0 · `2025-03-26`)** bridge so external MCP hosts, browser extensions, or automation agents can inspect and drive every editing capability without uploading photos to any server.
+Film Studio implements the **MCPilot0001** Module Contract (`@mcpilot/sdk` `defineModule` / `defineTool` shape) and **MCP Specification `2025-11-25`** (with automatic version gating for `2025-03-26` and earlier), running 100% locally with zero server uploads.
 
 ## 1. Entry Points
 
-1. **Direct Window API (`window.__FILM_STUDIO_MCP__`)**
-   - Installed automatically at boot in `src/main.tsx`.
-   - Exposes `{ server, handleMessage(req), listTools(), callTool(name, args) }`.
-2. **Same-Origin `window.postMessage` Bridge**
+1. **MCPilot0001 Runtime Module (`src/mcp/module.ts`)**
+   ```ts
+   import filmStudioMcpModule from './src/mcp/module';
+   // Directly compatible with MCPilot0001:
+   // const runtime = await McpilotRuntime.create({ config, modules: [filmStudioMcpModule] });
+   ```
+   - `id`: `'film-studio'`, `name`: `'HD2Lab Film Studio'`, `version`: `'2.0.0'`
+   - Tool naming: `{module}_{action}` (`film_studio_*`), validated against `^[a-zA-Z0-9_-]{1,64}$`.
+   - JSON Schema Draft 2020-12 (`$schema: "https://json-schema.org/draft/2020-12/schema"`), root `type: "object"`, `additionalProperties: false`, deep-frozen, ≤ 64 KiB per schema, zero remote `$ref`.
+2. **Direct Browser Window Bridge (`window.__FILM_STUDIO_MCP__`)**
+   - Auto-installed at boot in `src/main.tsx`.
+   - Exposes `{ server, module, handleMessage(req), listTools(), callTool(name, args) }`.
+3. **Same-Origin `window.postMessage` Bridge**
    - Request envelope: `{ channel: 'hd2lab-mcp', payload: JsonRpcRequest }`
    - Response envelope: `{ channel: 'hd2lab-mcp-response', payload: JsonRpcResponse }`
 
-## 2. Supported JSON-RPC 2.0 Methods
+## 2. Protocol & Error Semantics (`MCPilot0001` §5 & §8)
 
-- `initialize` → returns `{ protocolVersion: '2025-03-26', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'hd2lab-film-studio', version: '2.0.0' } }`
-- `ping`
-- `tools/list`
-- `tools/call`
-- `resources/list`
-- `resources/read`
+- **Version Gating**:
+  - `2025-11-25` / `2025-06-18`: exposes `outputSchema` in `tools/list` and `structuredContent` + `content` in `tools/call`.
+  - `2025-03-26` / `2024-11-05` / `2024-10-07`: omits `outputSchema` and returns TextContent JSON.
+- **Errors**:
+  - Unregistered tool → JSON-RPC `-32602` (`Unknown tool: <name>`).
+  - Invalid arguments / domain errors → `result.isError = true` with structured `{ code, message }` JSON text.
 
-## 3. Exposed MCP Tools (`src/mcp/tools.ts`)
+## 3. Exposed MCP Tools (16 Tools)
 
-| Tool | Purpose |
-| --- | --- |
-| `studio_get_state` | Full summary of active photo, film/preset, adjustments, Pro Develop, geometry, curves, Color Lab, sharpening, camera, lens blur, mask layers, history, and UI state |
-| `studio_list_films` | Catalog of all 9 Film Profiles, RETRO 90, and Margarine presets |
-| `studio_set_film` | Switch active film profile (`FS-001`..`FS-010`) |
-| `studio_set_adjustments` | Set global sliders (`exposure`, `contrast`, `highlights`, `shadows`, `whites`, `blacks`, `temperature`, `tint`, `saturation`, `filmStrength`, `grain`, `vignette`) |
-| `studio_set_pro_develop` | Control Presence (`vibrance`, `texture`, `clarity`, `dehaze`), 3-Way Color Grading (`shadows`/`midtones`/`highlights` + `blending`/`balance`), Denoise (`luminance`, `color`, `defringe`), and Post-Crop Vignette |
-| `studio_set_geometry` | Set crop rect, 90° rotation, straighten (`-45°..+45°`), flip H/V, or reset geometry |
-| `studio_set_view` | Control `viewMode` (`develop`/`grid`/`compare`), `compareMode` (`none`/`original`/`split`), `theme`, clipping indicators, and WB eyedropper |
-| `studio_history` | `undo`, `redo`, `jump` (by index), or `reset_all` |
-| `studio_snapshot` | `list`, `create`, `apply`, `delete` per-photo non-destructive snapshots |
-| `studio_export_recipe` | Serialize current non-destructive edit state as a versioned recipe JSON string |
-| `studio_import_recipe` | Strictly validate and apply a recipe JSON string |
-| `studio_list_resources` | List readable MCP resource URIs |
+### Live Studio Tools (12)
+- `film_studio_get_state` (`readOnlyHint`)
+- `film_studio_list_films` (`readOnlyHint`)
+- `film_studio_set_film`
+- `film_studio_set_adjustments`
+- `film_studio_set_pro_develop`
+- `film_studio_set_geometry`
+- `film_studio_set_view`
+- `film_studio_history`
+- `film_studio_snapshot`
+- `film_studio_export_recipe` (`readOnlyHint`)
+- `film_studio_import_recipe`
+- `film_studio_list_resources` (`readOnlyHint`)
+
+### Stateless Pure-Engine Tools (4 — Headless Node / MCPilot0001 Ready)
+- `film_studio_solve_wb` (`readOnlyHint`) — neutral gray White Balance solver
+- `film_studio_compute_crop` (`readOnlyHint`) — aspect-ratio centered crop geometry
+- `film_studio_eval_pro_develop` (`readOnlyHint`) — pure CPU Vibrance / Dehaze / 3-Way Color Grading / Post-Crop Vignette evaluator
+- `film_studio_validate_recipe` (`readOnlyHint`) — strict recipe JSON schema v1–v12 validator
 
 ## 4. Exposed MCP Resources
 
-- `filmstudio://state` — Live studio state JSON
-- `filmstudio://films` — Film profile & preset catalog JSON
-- `filmstudio://recipe` — Current non-destructive recipe JSON
+- `filmstudio://state`
+- `filmstudio://films`
+- `filmstudio://recipe`

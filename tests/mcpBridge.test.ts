@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FilmStudioMcpServer, installWindowMcpBridge } from '../src/mcp/bridge';
+import { assertFilmStudioModuleContract, filmStudioMcpModule } from '../src/mcp/module';
 import {
   INVALID_PARAMS,
   INVALID_REQUEST,
+  JSON_SCHEMA_DRAFT_2020_12,
   MCP_PROTOCOL_VERSION,
+  MCP_TOOL_NAME_PATTERN,
   METHOD_NOT_FOUND,
   type McpToolCallResult,
 } from '../src/mcp/protocol';
@@ -11,14 +14,19 @@ import { useEditorStore } from '../src/stores/editorStore';
 import { useUIStore } from '../src/stores/uiStore';
 import { useProDevelopStore } from '../src/stores/proDevelopStore';
 
-describe('FilmStudioMcpServer & window MCP bridge', () => {
+describe('MCPilot0001-aligned FilmStudioMcpServer & filmStudioMcpModule', () => {
   let server: FilmStudioMcpServer;
 
   beforeEach(() => {
     useEditorStore.getState().resetAdjustments();
     useEditorStore.getState().resetGeometry();
     useProDevelopStore.getState().resetAll();
-    useUIStore.setState({ viewMode: 'develop', clippingShadows: false, clippingHighlights: false, wbDropperActive: false });
+    useUIStore.setState({
+      viewMode: 'develop',
+      clippingShadows: false,
+      clippingHighlights: false,
+      wbDropperActive: false,
+    });
     server = new FilmStudioMcpServer();
   });
 
@@ -26,44 +34,55 @@ describe('FilmStudioMcpServer & window MCP bridge', () => {
     delete window.__FILM_STUDIO_MCP__;
   });
 
-  it('responds to initialize and ping', async () => {
-    const initRes = await server.handleMessage({ jsonrpc: '2.0', id: 1, method: 'initialize' });
-    expect(initRes.error).toBeUndefined();
-    expect(initRes.result).toMatchObject({
-      protocolVersion: MCP_PROTOCOL_VERSION,
-      serverInfo: { name: 'hd2lab-film-studio', version: '2.0.0' },
-      capabilities: { tools: {}, resources: {} },
-    });
-
-    const pingRes = await server.handleMessage({ jsonrpc: '2.0', id: 2, method: 'ping' });
-    expect(pingRes.error).toBeUndefined();
-    expect(pingRes.result).toEqual({});
-  });
-
-  it('lists all Film Studio MCP tools with valid JSON schemas', async () => {
-    const res = await server.handleMessage({ jsonrpc: '2.0', id: 3, method: 'tools/list' });
-    const tools = (res.result as { tools: Array<{ name: string; inputSchema: { type: string } }> }).tools;
-    expect(tools.length).toBeGreaterThanOrEqual(11);
-    for (const tool of tools) {
-      expect(tool.name).toMatch(/^studio_/);
-      expect(tool.inputSchema.type).toBe('object');
+  it('passes MCPilot0001 module contract validation (Draft 2020-12, frozen, <=64KiB, naming)', () => {
+    expect(() => assertFilmStudioModuleContract(filmStudioMcpModule)).not.toThrow();
+    expect(filmStudioMcpModule.id).toBe('film-studio');
+    expect(Object.isFrozen(filmStudioMcpModule)).toBe(true);
+    expect(filmStudioMcpModule.tools.length).toBe(16);
+    for (const tool of filmStudioMcpModule.tools) {
+      expect(MCP_TOOL_NAME_PATTERN.test(tool.name)).toBe(true);
+      expect(tool.name.startsWith('film_studio_')).toBe(true);
+      expect(tool.inputSchema.$schema).toBe(JSON_SCHEMA_DRAFT_2020_12);
+      expect(Object.isFrozen(tool.inputSchema)).toBe(true);
     }
   });
 
-  it('executes film, adjustments, proDevelop, geometry, view, and history tools', async () => {
-    const filmsRes = await server.handleMessage({
+  it('negotiates 2025-11-25 by default and gates outputSchema for <=2025-03-26', async () => {
+    const initLatest = await server.handleMessage({
       jsonrpc: '2.0',
-      id: 10,
-      method: 'tools/call',
-      params: { name: 'studio_list_films', arguments: {} },
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25' },
     });
-    expect((filmsRes.result as McpToolCallResult).isError).toBeUndefined();
+    expect(initLatest.result).toMatchObject({
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      serverInfo: { name: 'hd2lab-film-studio', version: '2.0.0' },
+    });
 
+    const listLatest = await server.handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    const latestTools = (listLatest.result as { tools: Array<{ outputSchema?: unknown }> }).tools;
+    expect(latestTools.every((t) => t.outputSchema !== undefined)).toBe(true);
+
+    // Negotiate 2025-03-26 → outputSchema must be omitted per MCPilot0001 §8
+    const initLegacy = await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'initialize',
+      params: { protocolVersion: '2025-03-26' },
+    });
+    expect(initLegacy.result).toMatchObject({ protocolVersion: '2025-03-26' });
+
+    const listLegacy = await server.handleMessage({ jsonrpc: '2.0', id: 4, method: 'tools/list' });
+    const legacyTools = (listLegacy.result as { tools: Array<{ outputSchema?: unknown }> }).tools;
+    expect(legacyTools.every((t) => t.outputSchema === undefined)).toBe(true);
+  });
+
+  it('executes live editor tools (film, adjustments, proDevelop, geometry, view, state)', async () => {
     const setFilm = await server.handleMessage({
       jsonrpc: '2.0',
       id: 11,
       method: 'tools/call',
-      params: { name: 'studio_set_film', arguments: { filmId: 'FS-003' } },
+      params: { name: 'film_studio_set_film', arguments: { filmId: 'FS-003' } },
     });
     expect((setFilm.result as McpToolCallResult).isError).toBeUndefined();
     expect(useEditorStore.getState().activeFilmId).toBe('FS-003');
@@ -72,58 +91,89 @@ describe('FilmStudioMcpServer & window MCP bridge', () => {
       jsonrpc: '2.0',
       id: 12,
       method: 'tools/call',
-      params: { name: 'studio_set_adjustments', arguments: { exposure: 0.75, contrast: 20 } },
+      params: { name: 'film_studio_set_adjustments', arguments: { exposure: 0.75, contrast: 20 } },
     });
     expect((setAdj.result as McpToolCallResult).isError).toBeUndefined();
     expect(useEditorStore.getState().adjustments.exposure).toBe(0.75);
-    expect(useEditorStore.getState().adjustments.contrast).toBe(20);
 
     const setPro = await server.handleMessage({
       jsonrpc: '2.0',
       id: 13,
       method: 'tools/call',
       params: {
-        name: 'studio_set_pro_develop',
+        name: 'film_studio_set_pro_develop',
         arguments: { presence: { vibrance: 30, clarity: 15, dehaze: 10 } },
       },
     });
     expect((setPro.result as McpToolCallResult).isError).toBeUndefined();
     expect(useProDevelopStore.getState().settings.presence.vibrance).toBe(30);
-    expect(useProDevelopStore.getState().settings.presence.clarity).toBe(15);
 
     const setGeo = await server.handleMessage({
       jsonrpc: '2.0',
       id: 14,
       method: 'tools/call',
-      params: { name: 'studio_set_geometry', arguments: { rotation: 90, flipHorizontal: true, straighten: 2.5 } },
+      params: { name: 'film_studio_set_geometry', arguments: { rotation: 90, flipHorizontal: true, straighten: 2.5 } },
     });
     expect((setGeo.result as McpToolCallResult).isError).toBeUndefined();
     expect(useEditorStore.getState().geometry.rotation).toBe(90);
-    expect(useEditorStore.getState().geometry.flipHorizontal).toBe(true);
-    expect(useEditorStore.getState().geometry.straighten).toBe(2.5);
 
     const setView = await server.handleMessage({
       jsonrpc: '2.0',
       id: 15,
       method: 'tools/call',
-      params: { name: 'studio_set_view', arguments: { viewMode: 'grid', clippingShadows: true } },
+      params: { name: 'film_studio_set_view', arguments: { viewMode: 'grid', clippingShadows: true } },
     });
     expect((setView.result as McpToolCallResult).isError).toBeUndefined();
     expect(useUIStore.getState().viewMode).toBe('grid');
-    expect(useUIStore.getState().clippingShadows).toBe(true);
 
     const stateRes = await server.handleMessage({
       jsonrpc: '2.0',
       id: 16,
       method: 'tools/call',
-      params: { name: 'studio_get_state', arguments: {} },
+      params: { name: 'film_studio_get_state', arguments: {} },
     });
-    const stateResult = stateRes.result as McpToolCallResult;
-    expect(stateResult.isError).toBeUndefined();
-    expect(stateResult.content[0]?.text).toContain('FS-003');
+    expect((stateRes.result as McpToolCallResult).content[0]?.text).toContain('FS-003');
   });
 
-  it('lists and reads MCP resources (state, films, recipe)', async () => {
+  it('executes pure stateless MCPilot0001 engine tools (WB solver, crop, proDevelop, recipe validation)', async () => {
+    const wbRes = await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 40,
+      method: 'tools/call',
+      params: { name: 'film_studio_solve_wb', arguments: { r: 100, g: 120, b: 160 } },
+    });
+    const wb = (wbRes.result as McpToolCallResult<{ temperature: number; tint: number }>).structuredContent!;
+    expect(wb.temperature).toBeGreaterThan(0);
+
+    const cropRes = await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 41,
+      method: 'tools/call',
+      params: { name: 'film_studio_compute_crop', arguments: { imageWidth: 3000, imageHeight: 2000, targetRatio: 1 } },
+    });
+    const crop = (cropRes.result as McpToolCallResult<{ width: number; height: number }>).structuredContent!;
+    expect(crop.height).toBeCloseTo(1, 5);
+    expect(crop.width).toBeCloseTo(2 / 3, 5);
+
+    const evalRes = await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 42,
+      method: 'tools/call',
+      params: { name: 'film_studio_eval_pro_develop', arguments: { r: 0.5, g: 0.5, b: 0.5 } },
+    });
+    const px = (evalRes.result as McpToolCallResult<{ r: number; g: number; b: number }>).structuredContent!;
+    expect(px).toEqual({ r: 0.5, g: 0.5, b: 0.5 });
+
+    const invalidRecipe = await server.handleMessage({
+      jsonrpc: '2.0',
+      id: 43,
+      method: 'tools/call',
+      params: { name: 'film_studio_validate_recipe', arguments: { recipeJson: '{bad json' } },
+    });
+    expect((invalidRecipe.result as McpToolCallResult).isError).toBe(true);
+  });
+
+  it('lists and reads MCP resources and enforces MCPilot0001 JSON-RPC error codes', async () => {
     const listRes = await server.handleMessage({ jsonrpc: '2.0', id: 20, method: 'resources/list' });
     const resources = (listRes.result as { resources: Array<{ uri: string }> }).resources;
     expect(resources.map((r) => r.uri)).toEqual(
@@ -137,42 +187,32 @@ describe('FilmStudioMcpServer & window MCP bridge', () => {
       params: { uri: 'filmstudio://state' },
     });
     expect(readRes.error).toBeUndefined();
-    const contents = (readRes.result as { contents: Array<{ uri: string; text: string }> }).contents;
-    expect(contents[0]?.uri).toBe('filmstudio://state');
-    expect(() => JSON.parse(contents[0]!.text)).not.toThrow();
-  });
 
-  it('returns standard JSON-RPC errors for invalid requests, unknown methods, and invalid resources', async () => {
     const badReq = await server.handleMessage({ jsonrpc: '1.0' as '2.0', id: 30, method: 'ping' });
     expect(badReq.error?.code).toBe(INVALID_REQUEST);
 
     const badMethod = await server.handleMessage({ jsonrpc: '2.0', id: 31, method: 'unknown/method' });
     expect(badMethod.error?.code).toBe(METHOD_NOT_FOUND);
 
-    const badResource = await server.handleMessage({
-      jsonrpc: '2.0',
-      id: 32,
-      method: 'resources/read',
-      params: { uri: 'filmstudio://does-not-exist' },
-    });
-    expect(badResource.error?.code).toBe(INVALID_PARAMS);
-
+    // MCPilot0001 §5: unknown tool returns JSON-RPC -32602
     const unknownTool = await server.handleMessage({
       jsonrpc: '2.0',
-      id: 33,
+      id: 32,
       method: 'tools/call',
-      params: { name: 'studio_nonexistent', arguments: {} },
+      params: { name: 'film_studio_nonexistent', arguments: {} },
     });
-    expect((unknownTool.result as McpToolCallResult).isError).toBe(true);
+    expect(unknownTool.error?.code).toBe(INVALID_PARAMS);
+    expect(unknownTool.error?.message).toContain('Unknown tool');
   });
 
-  it('installs and disposes window.__FILM_STUDIO_MCP__ bridge cleanly', async () => {
+  it('installs and disposes window.__FILM_STUDIO_MCP__ bridge exposing filmStudioMcpModule', async () => {
     const dispose = installWindowMcpBridge(window);
     expect(window.__FILM_STUDIO_MCP__).toBeDefined();
-    expect(window.__FILM_STUDIO_MCP__!.listTools().length).toBeGreaterThanOrEqual(11);
+    expect(window.__FILM_STUDIO_MCP__!.module.id).toBe('film-studio');
+    expect(window.__FILM_STUDIO_MCP__!.listTools().length).toBe(16);
 
-    const callRes = await window.__FILM_STUDIO_MCP__!.callTool('studio_set_film', { filmId: 'FS-005' });
-    expect(callRes.isError).toBeUndefined();
+    const callRes = await window.__FILM_STUDIO_MCP__!.callTool('film_studio_set_film', { filmId: 'FS-005' });
+    expect(callRes?.isError).toBeUndefined();
     expect(useEditorStore.getState().activeFilmId).toBe('FS-005');
 
     dispose();

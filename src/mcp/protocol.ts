@@ -1,4 +1,22 @@
-export const MCP_PROTOCOL_VERSION = '2025-03-26' as const;
+/**
+ * MCPilot0001-aligned Model Context Protocol (MCP) types & constants.
+ * Primary target: MCP Specification `2025-11-25` (with version gating down to `2025-03-26`).
+ */
+
+export const MCP_PROTOCOL_VERSION = '2025-11-25' as const;
+export const MCP_SUPPORTED_VERSIONS = [
+  '2025-11-25',
+  '2025-06-18',
+  '2025-03-26',
+  '2024-11-05',
+  '2024-10-07',
+] as const;
+
+export type McpProtocolVersion = (typeof MCP_SUPPORTED_VERSIONS)[number];
+
+export const JSON_SCHEMA_DRAFT_2020_12 = 'https://json-schema.org/draft/2020-12/schema' as const;
+export const MCP_TOOL_NAME_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+export const MCP_MAX_SCHEMA_BYTES = 65_536;
 
 export const PARSE_ERROR = -32700 as const;
 export const INVALID_REQUEST = -32600 as const;
@@ -40,16 +58,28 @@ export interface JsonRpcResponse {
 }
 
 export interface McpJsonSchema {
+  $schema?: typeof JSON_SCHEMA_DRAFT_2020_12;
   type: 'object';
   properties: Record<string, Record<string, unknown>>;
   required?: string[];
   additionalProperties?: boolean;
 }
 
+export interface McpToolAnnotations {
+  title?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  idempotentHint?: boolean;
+  openWorldHint?: boolean;
+}
+
 export interface McpToolDefinition {
   name: string;
+  title?: string;
   description: string;
   inputSchema: McpJsonSchema;
+  outputSchema?: McpJsonSchema;
+  annotations?: McpToolAnnotations;
 }
 
 export interface McpResourceDefinition {
@@ -72,10 +102,45 @@ export interface McpTextContent {
 
 export type McpToolContent = McpTextContent;
 
-export interface McpToolCallResult {
+export interface McpToolCallResult<Output = unknown> {
   content: McpToolContent[];
   isError?: boolean;
-  structuredContent?: unknown;
+  structuredContent?: Output;
+}
+
+/** Matches MCPilot0001 `@mcpilot/sdk` `ExecutionContext` contract. */
+export interface McpExecutionContext {
+  requestId: string;
+  jsonRpcId: JsonRpcId;
+  sessionId?: string;
+  transport: 'stdio' | 'http' | 'browser';
+  protocolVersion: string;
+  clientInfo?: { name: string; version: string };
+  moduleId: string;
+  toolName: string;
+  signal: AbortSignal;
+  deadlineEpochMs: number;
+  state: Map<string, unknown>;
+  session: Map<string, unknown>;
+}
+
+/** Matches MCPilot0001 `@mcpilot/sdk` `defineTool` output contract. */
+export interface McpModuleTool<Input = Record<string, unknown>, Output = unknown>
+  extends McpToolDefinition {
+  timeoutMs?: number;
+  handler: (
+    input: Input,
+    ctx: McpExecutionContext,
+  ) => McpToolCallResult<Output> | Promise<McpToolCallResult<Output>>;
+}
+
+/** Matches MCPilot0001 `@mcpilot/sdk` `defineModule` output contract. */
+export interface McpModuleDefinition {
+  id: string;
+  name: string;
+  version: string;
+  description?: string;
+  tools: readonly McpModuleTool[];
 }
 
 export interface McpServerInfo {
@@ -89,12 +154,12 @@ export const FILM_STUDIO_SERVER_INFO: McpServerInfo = {
 };
 
 export interface McpServerCapabilities {
-  tools: Record<string, never>;
+  tools: { listChanged?: boolean };
   resources: Record<string, never>;
 }
 
 export interface McpInitializeResult {
-  protocolVersion: typeof MCP_PROTOCOL_VERSION;
+  protocolVersion: McpProtocolVersion;
   capabilities: McpServerCapabilities;
   serverInfo: McpServerInfo;
 }
@@ -110,4 +175,13 @@ export interface McpPostMessageRequestEnvelope {
 export interface McpPostMessageResponseEnvelope {
   channel: typeof MCP_POSTMESSAGE_RESPONSE_CHANNEL;
   payload: JsonRpcResponse;
+}
+
+/**
+ * Per MCPilot0001 `05-mcp-protocol-reference.md` §8:
+ * `2025-11-25` and `2025-06-18` expose `outputSchema` and `structuredContent`;
+ * `2025-03-26` and earlier omit `outputSchema` in discovery while keeping internal validation.
+ */
+export function supportsOutputSchema(version: string): boolean {
+  return version === '2025-11-25' || version === '2025-06-18';
 }
