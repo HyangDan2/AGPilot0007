@@ -44,6 +44,8 @@ interface UIState{
   setWbDropperActive:(active:boolean)=>void;
   shortcutsOpen:boolean;
   setShortcutsOpen:(open:boolean)=>void;
+  cropOverlayOpen:boolean;
+  setCropOverlayOpen:(open:boolean)=>void;
   cursorRgb:CursorRgb|null;
   setCursorRgb:(rgb:CursorRgb|null)=>void;
 }
@@ -70,6 +72,8 @@ export const useUIStore=create<UIState>((set,get)=>({
   setWbDropperActive:wbDropperActive=>set({wbDropperActive}),
   shortcutsOpen:false,
   setShortcutsOpen:shortcutsOpen=>set({shortcutsOpen}),
+  cropOverlayOpen:false,
+  setCropOverlayOpen:cropOverlayOpen=>set({cropOverlayOpen}),
   cursorRgb:null,
   setCursorRgb:cursorRgb=>set({cursorRgb}),
 }));

@@ -1,4 +1,5 @@
 import { useEditorStore } from '../stores/editorStore';
+import { useSpotHealStore } from '../stores/spotHealStore';
 import { useUIStore } from '../stores/uiStore';
 
 export type ShortcutCategory = 'Navigation' | 'View' | 'Tools' | 'Edit';
@@ -66,6 +67,18 @@ export const STUDIO_SHORTCUTS: readonly ShortcutSpec[] = [
     description: 'Toggle White Balance Eyedropper',
   },
   {
+    key: 'R',
+    label: 'R',
+    category: 'Tools',
+    description: 'Toggle interactive 3×3 Crop overlay',
+  },
+  {
+    key: 'Q',
+    label: 'Q',
+    category: 'Tools',
+    description: 'Toggle Spot Heal / Clone brush',
+  },
+  {
     key: 'Escape',
     label: 'Esc',
     category: 'Tools',
@@ -119,17 +132,30 @@ export function handleStudioKeyDown(e: KeyboardEvent): boolean {
     return true;
   }
 
-  // `Escape` closes the shortcuts modal first, or deactivates the WB eyedropper in editor view.
+  // `Escape` closes the shortcuts modal first, then active editor tools in order.
   if (!hasModifier && e.key === 'Escape') {
     if (ui.shortcutsOpen) {
       ui.setShortcutsOpen(false);
       e.preventDefault();
       return true;
     }
-    if (editor.currentView === 'editor' && ui.wbDropperActive) {
-      ui.setWbDropperActive(false);
-      e.preventDefault();
-      return true;
+    if (editor.currentView === 'editor') {
+      if (ui.cropOverlayOpen) {
+        ui.setCropOverlayOpen(false);
+        e.preventDefault();
+        return true;
+      }
+      const spotHeal = useSpotHealStore.getState();
+      if (spotHeal.editing) {
+        spotHeal.setEditing(false);
+        e.preventDefault();
+        return true;
+      }
+      if (ui.wbDropperActive) {
+        ui.setWbDropperActive(false);
+        e.preventDefault();
+        return true;
+      }
     }
     return false;
   }
@@ -176,6 +202,16 @@ export function handleStudioKeyDown(e: KeyboardEvent): boolean {
       ui.setWbDropperActive(!ui.wbDropperActive);
       e.preventDefault();
       return true;
+    case 'r':
+      ui.setCropOverlayOpen(!ui.cropOverlayOpen);
+      e.preventDefault();
+      return true;
+    case 'q': {
+      const spotHeal = useSpotHealStore.getState();
+      spotHeal.setEditing(!spotHeal.editing);
+      e.preventDefault();
+      return true;
+    }
     case 'g':
       ui.setViewMode(ui.viewMode === 'grid' ? 'develop' : 'grid');
       e.preventDefault();

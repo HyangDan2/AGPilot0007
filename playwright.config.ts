@@ -6,10 +6,17 @@ const baseURL = `http://localhost:${e2ePort}`;
 const reuseExistingServer = process.env.PW_REUSE_SERVER === '1';
 const outputDir = process.env.PW_OUTPUT_DIR || '.private/e2e-artifacts';
 
+const systemChromeLaunch = process.env.PW_EXECUTABLE_PATH
+  ? {
+      executablePath: process.env.PW_EXECUTABLE_PATH,
+      args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'],
+    }
+  : undefined;
+
 const allProjects = [
   {
     name: 'chromium',
-    use: { ...devices['Desktop Chrome'] },
+    use: { ...devices['Desktop Chrome'], ...(systemChromeLaunch ? { launchOptions: systemChromeLaunch } : {}) },
   },
   {
     name: 'webkit',

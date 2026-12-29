@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FilmStudioMcpServer, installWindowMcpBridge } from '../src/mcp/bridge';
 import { assertFilmStudioModuleContract, filmStudioMcpModule } from '../src/mcp/module';
 import {
+  FILM_STUDIO_MCP_DISPLAY_NAME,
   INVALID_PARAMS,
   INVALID_REQUEST,
   JSON_SCHEMA_DRAFT_2020_12,
@@ -10,6 +11,11 @@ import {
   METHOD_NOT_FOUND,
   type McpToolCallResult,
 } from '../src/mcp/protocol';
+import {
+  FILM_STUDIO_MCP_MANIFEST,
+  createFilmStudioMcpServer,
+  getFilmStudioMcpModule,
+} from '../src/mcp/serverEntry';
 import { useEditorStore } from '../src/stores/editorStore';
 import { useUIStore } from '../src/stores/uiStore';
 import { useProDevelopStore } from '../src/stores/proDevelopStore';
@@ -56,7 +62,7 @@ describe('MCPilot0001-aligned FilmStudioMcpServer & filmStudioMcpModule', () => 
     });
     expect(initLatest.result).toMatchObject({
       protocolVersion: MCP_PROTOCOL_VERSION,
-      serverInfo: { name: 'hd2lab-film-studio', version: '2.0.0' },
+      serverInfo: { name: FILM_STUDIO_MCP_DISPLAY_NAME, version: '2.0.0' },
     });
 
     const listLatest = await server.handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
@@ -217,5 +223,54 @@ describe('MCPilot0001-aligned FilmStudioMcpServer & filmStudioMcpModule', () => 
 
     dispose();
     expect(window.__FILM_STUDIO_MCP__).toBeUndefined();
+  });
+
+  it('exposes standalone Film Studio MCP manifest, server factory, and MCPilot0001 module getter', async () => {
+    expect(Object.isFrozen(FILM_STUDIO_MCP_MANIFEST)).toBe(true);
+    expect(FILM_STUDIO_MCP_MANIFEST).toEqual({
+      id: 'film-studio',
+      name: 'Film Studio MCP',
+      version: '2.0.0',
+      protocolVersion: '2025-11-25',
+      transportReady: ['browser', 'stdio', 'http'],
+      toolCount: filmStudioMcpModule.tools.length,
+      statelessTools: [
+        'film_studio_solve_wb',
+        'film_studio_compute_crop',
+        'film_studio_eval_pro_develop',
+        'film_studio_validate_recipe',
+      ],
+      resourceUris: ['filmstudio://state', 'filmstudio://films', 'filmstudio://recipe'],
+    });
+
+    const mod = getFilmStudioMcpModule();
+    expect(mod).toBe(filmStudioMcpModule);
+    expect(() => assertFilmStudioModuleContract(mod)).not.toThrow();
+
+    const moduleToolNames = new Set(mod.tools.map((t) => t.name));
+    for (const statelessName of FILM_STUDIO_MCP_MANIFEST.statelessTools) {
+      expect(moduleToolNames.has(statelessName)).toBe(true);
+    }
+
+    const standalone = createFilmStudioMcpServer();
+    expect(standalone).toBeInstanceOf(FilmStudioMcpServer);
+    const initRes = await standalone.handleMessage({
+      jsonrpc: '2.0',
+      id: 100,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25' },
+    });
+    expect(initRes.result).toMatchObject({
+      protocolVersion: '2025-11-25',
+      serverInfo: { name: 'Film Studio MCP', version: '2.0.0' },
+    });
+
+    const resourcesRes = await standalone.handleMessage({
+      jsonrpc: '2.0',
+      id: 101,
+      method: 'resources/list',
+    });
+    const uris = (resourcesRes.result as { resources: Array<{ uri: string }> }).resources.map((r) => r.uri);
+    expect(uris).toEqual(expect.arrayContaining([...FILM_STUDIO_MCP_MANIFEST.resourceUris]));
   });
 });

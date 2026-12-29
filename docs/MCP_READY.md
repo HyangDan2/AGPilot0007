@@ -1,10 +1,34 @@
-# Film Studio — MCPilot0001 MCP Ready Reference
+# Film Studio MCP — MCPilot0001 Ready Reference
 
-Film Studio implements the **MCPilot0001** Module Contract (`@mcpilot/sdk` `defineModule` / `defineTool` shape) and **MCP Specification `2025-11-25`** (with automatic version gating for `2025-03-26` and earlier), running 100% locally with zero server uploads.
+**Film Studio MCP** (`serverInfo: { name: 'Film Studio MCP', version: '2.0.0' }`) implements the **MCPilot0001** Module Contract (`@mcpilot/sdk` `defineModule` / `defineTool` shape) and **MCP Specification `2025-11-25`** (with automatic version gating for `2025-03-26` and earlier), running 100% locally with zero server uploads.
 
 ## 1. Entry Points
 
-1. **MCPilot0001 Runtime Module (`src/mcp/module.ts`)**
+1. **Standalone Server-Ready Entry (`src/mcp/serverEntry.ts`)**
+   ```ts
+   import {
+     FILM_STUDIO_MCP_MANIFEST,
+     createFilmStudioMcpServer,
+     getFilmStudioMcpModule,
+   } from './src/mcp/serverEntry';
+
+   // Option A: Load directly into an MCPilot0001 runtime (browser / stdio / http)
+   // const runtime = await McpilotRuntime.create({ config, modules: [getFilmStudioMcpModule()] });
+
+   // Option B: Instantiate standalone JSON-RPC 2.0 server ("Film Studio MCP")
+   const server = createFilmStudioMcpServer();
+   ```
+   - `FILM_STUDIO_MCP_MANIFEST`:
+     - `id`: `'film-studio'`
+     - `name`: `'Film Studio MCP'`
+     - `version`: `'2.0.0'`
+     - `protocolVersion`: `'2025-11-25'`
+     - `transportReady`: `['browser', 'stdio', 'http']`
+     - `toolCount`: `16` (12 live studio tools + 4 stateless pure-engine tools)
+     - `statelessTools`: `['film_studio_solve_wb', 'film_studio_compute_crop', 'film_studio_eval_pro_develop', 'film_studio_validate_recipe']`
+     - `resourceUris`: `['filmstudio://state', 'filmstudio://films', 'filmstudio://recipe']`
+   - Both `createFilmStudioMcpServer()` and `getFilmStudioMcpModule()` enforce `assertFilmStudioModuleContract()` before returning.
+2. **MCPilot0001 Runtime Module (`src/mcp/module.ts`)**
    ```ts
    import filmStudioMcpModule from './src/mcp/module';
    // Directly compatible with MCPilot0001:
@@ -13,14 +37,16 @@ Film Studio implements the **MCPilot0001** Module Contract (`@mcpilot/sdk` `defi
    - `id`: `'film-studio'`, `name`: `'HD2Lab Film Studio'`, `version`: `'2.0.0'`
    - Tool naming: `{module}_{action}` (`film_studio_*`), validated against `^[a-zA-Z0-9_-]{1,64}$`.
    - JSON Schema Draft 2020-12 (`$schema: "https://json-schema.org/draft/2020-12/schema"`), root `type: "object"`, `additionalProperties: false`, deep-frozen, ≤ 64 KiB per schema, zero remote `$ref`.
-2. **Direct Browser Window Bridge (`window.__FILM_STUDIO_MCP__`)**
+3. **Direct Browser Window Bridge (`window.__FILM_STUDIO_MCP__`)**
    - Auto-installed at boot in `src/main.tsx`.
    - Exposes `{ server, module, handleMessage(req), listTools(), callTool(name, args) }`.
-3. **Same-Origin `window.postMessage` Bridge**
+4. **Same-Origin `window.postMessage` Bridge**
    - Request envelope: `{ channel: 'hd2lab-mcp', payload: JsonRpcRequest }`
    - Response envelope: `{ channel: 'hd2lab-mcp-response', payload: JsonRpcResponse }`
 
 ## 2. Protocol & Error Semantics (`MCPilot0001` §5 & §8)
+
+- **Server Identity**: `initialize` returns `serverInfo: { name: 'Film Studio MCP', version: '2.0.0' }` (`FILM_STUDIO_MCP_DISPLAY_NAME`).
 
 - **Version Gating**:
   - `2025-11-25` / `2025-06-18`: exposes `outputSchema` in `tools/list` and `structuredContent` + `content` in `tools/call`.

@@ -27,10 +27,12 @@ import { geometryOutputSize } from '../engine/optical/geometry';
 import { LensBlurOverlay } from './optical/LensBlurOverlay';
 import { LensBlurOverlayPanel } from './optical/LensBlurOverlayPanel';
 import { GuidedUprightOverlay } from './geometry/GuidedUprightOverlay';
+import { CropOverlay } from './geometry/CropOverlay';
 import { isFeatureVisible } from '../config/featureVisibility';
 import { useMaskUiStore } from '../stores/maskUiStore';
 import { useMaskLayerUiStore, startMaskLayerBridge } from '../stores/maskLayerStore';
 import { MaskLayerOverlay } from './masks/MaskLayerOverlay';
+import { SpotHealOverlay } from './masks/SpotHealOverlay';
 import { createQ02RenderRegistry } from '../engine/optical/modules';
 import { planLensStage } from '../engine/optical/lensPlan';
 import { useDepthUiStore } from '../stores/depthUiStore';
@@ -112,6 +114,8 @@ export const Viewport: React.FC = () => {
   const clippingShadows = useUIStore((s) => s.clippingShadows);
   const clippingHighlights = useUIStore((s) => s.clippingHighlights);
   const wbDropperActive = useUIStore((s) => s.wbDropperActive);
+  const cropOverlayOpen = useUIStore((s) => s.cropOverlayOpen);
+  const setCropOverlayOpen = useUIStore((s) => s.setCropOverlayOpen);
 
   const lensPaintMode = useMaskUiStore((s) => s.lensPaintMode);
   const lensBrushRadius = useMaskUiStore((s) => s.lensBrushRadius);
@@ -1205,6 +1209,11 @@ export const Viewport: React.FC = () => {
               )}
               {/* WO-HF-04: mask preview + brush/eyedropper live on the photo. */}
               {image && isFeatureVisible('localMasksV2') && <MaskLayerOverlay />}
+              <CropOverlay
+                active={cropOverlayOpen && !!image}
+                onDone={() => setCropOverlayOpen(false)}
+              />
+              <SpotHealOverlay />
               {/* Local Masks overlay has no renderer: the panel and its canvas
                   entry point were deleted (not CSS-hidden) and
                   FEATURE_VISIBILITY keeps it off on PC and mobile. */}

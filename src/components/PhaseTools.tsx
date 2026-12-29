@@ -1,9 +1,10 @@
-import { Crop, Layers, Thermometer } from 'lucide-react';
+import { Crop, Eraser, Layers, Thermometer } from 'lucide-react';
 import { CropTransformPanel } from './geometry/CropTransformPanel';
 import { GuidedUprightPanel } from './geometry/GuidedUprightPanel';
 import { MaskLayerPanel } from './masks/MaskLayerPanel';
 import { DevelopPanel } from './raw/DevelopPanel';
 import { useEditorStore } from '../stores/editorStore';
+import { useSpotHealStore } from '../stores/spotHealStore';
 import { isFeatureVisible } from '../config/featureVisibility';
 
 const sectionHeader =
@@ -34,6 +35,8 @@ const sectionHeader =
  */
 export function PhaseTools() {
   const { image, rawDevelop, develop, setDevelop } = useEditorStore();
+  const healEditing = useSpotHealStore((s) => s.editing);
+  const spotCount = useSpotHealStore((s) => s.state.spots.length);
 
   const asShot = rawDevelop?.report?.asShotTemperatureK != null
     ? { temperatureK: rawDevelop.report.asShotTemperatureK, tint: 0 }
@@ -64,6 +67,32 @@ export function PhaseTools() {
           <MaskLayerPanel />
         </section>
       )}
+      <section className="space-y-2" data-testid="retouch-section">
+        <div className={sectionHeader}>
+          <Eraser className="w-3.5 h-3.5" />
+          <span className="flex-1">Retouch</span>
+          {spotCount > 0 && (
+            <span className="text-[10px] font-mono text-[color:var(--ui-text-slate400)]">
+              {spotCount}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          data-testid="spot-heal-toggle"
+          aria-pressed={healEditing}
+          onClick={() => useSpotHealStore.getState().setEditing(!healEditing)}
+          title="Toggle Spot Heal / Clone brush (Q)"
+          className={`flex w-full items-center justify-center gap-1.5 rounded border px-2.5 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+            healEditing
+              ? 'border-[color:var(--ui-text-amber-400)] bg-[color:var(--ui-bg-1a1f29)] text-[color:var(--ui-text-amber-300)]'
+              : 'border-[color:var(--ui-border-2b3548)] text-[color:var(--ui-text-slate200)] hover:border-[color:var(--ui-text-amber-400)]'
+          }`}
+        >
+          <Eraser className="h-3.5 w-3.5" />
+          <span>Spot Heal (Q)</span>
+        </button>
+      </section>
       {rawDevelop && develop && isFeatureVisible('rawDevelop') && (
         <section className="space-y-2" data-testid="develop-section">
           <div className={sectionHeader}>

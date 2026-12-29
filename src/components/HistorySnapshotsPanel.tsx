@@ -160,7 +160,7 @@ export const HistorySnapshotsPanel: React.FC<HistorySnapshotsPanelProps> = ({
 
           {/* History Tab */}
           {activeTab === 'history' && (
-            <div className="max-h-44 overflow-y-auto p-1.5 space-y-0.5">
+            <div className="max-h-44 p-1.5 space-y-0.5" style={{ overflowY: 'auto' }}>
               {history.map((entry, idx) => {
                 const label = describeHistoryEntry(entry, idx > 0 ? history[idx - 1] : undefined);
                 const isCurrent = idx === historyIndex;
@@ -228,7 +228,7 @@ export const HistorySnapshotsPanel: React.FC<HistorySnapshotsPanelProps> = ({
                 </button>
               </form>
 
-              <div className="max-h-36 overflow-y-auto space-y-1">
+              <div className="max-h-36 space-y-1" style={{ overflowY: 'auto' }}>
                 {!photoKey ? (
                   <p className="text-[10px] text-[color:var(--ui-text-slate500)] text-center py-3">
                     Open a photo to save edit snapshots.

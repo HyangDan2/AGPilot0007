@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ArrowLeftRight,
+  Crop,
   FlipHorizontal2,
   FlipVertical2,
   RotateCcw,
@@ -14,6 +15,7 @@ import {
   type RotationQuarter,
 } from '../../engine/contracts/geometry';
 import { useEditorStore } from '../../stores/editorStore';
+import { useUIStore } from '../../stores/uiStore';
 import { ResetValueButton } from '../ResetValueButton';
 
 export interface AspectRatioPreset {
@@ -79,6 +81,7 @@ export function CropTransformPanel() {
   const geometry = useEditorStore((s) => s.geometry);
   const setGeometry = useEditorStore((s) => s.setGeometry);
   const resetGeometry = useEditorStore((s) => s.resetGeometry);
+  const cropOverlayOpen = useUIStore((s) => s.cropOverlayOpen);
 
   const [activePresetId, setActivePresetId] = useState<string>('original');
   const [swapped, setSwapped] = useState(false);
@@ -161,16 +164,29 @@ export function CropTransformPanel() {
         <span className="font-semibold text-[color:var(--ui-text-slate100)]">
           Crop &amp; Transform
         </span>
-        <button
-          type="button"
-          data-testid="transform-reset"
-          disabled={isIdentity}
-          onClick={handleResetAll}
-          className={`${buttonClass} flex items-center gap-1`}
-        >
-          <RotateCcw className="h-3 w-3" />
-          Reset
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            data-testid="crop-overlay-toggle"
+            aria-pressed={cropOverlayOpen}
+            onClick={() => useUIStore.getState().setCropOverlayOpen(!cropOverlayOpen)}
+            title="Toggle interactive 3×3 Crop overlay (R)"
+            className={`${buttonClass} flex items-center gap-1 ${cropOverlayOpen ? activeButtonClass : ''}`}
+          >
+            <Crop className="h-3 w-3" />
+            Drag crop (R)
+          </button>
+          <button
+            type="button"
+            data-testid="transform-reset"
+            disabled={isIdentity}
+            onClick={handleResetAll}
+            className={`${buttonClass} flex items-center gap-1`}
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reset
+          </button>
+        </div>
       </div>
 
       {/* Aspect ratio presets + swap orientation */}

@@ -350,7 +350,10 @@ export class WebGL2FilmRenderer {
       'u_split_pos',
       'u_clipping',
       'u_pd_vibrance',
+      'u_pd_texture',
+      'u_pd_clarity',
       'u_pd_dehaze',
+      'u_pd_denoise',
       'u_pd_grading_enabled',
       'u_pd_grade_shadows',
       'u_pd_grade_midtones',
@@ -610,7 +613,17 @@ export class WebGL2FilmRenderer {
 
     const pd = normalizeProDevelop(options.proDevelop);
     if (this.uniforms.u_pd_vibrance) gl.uniform1f(this.uniforms.u_pd_vibrance, pd.presence.vibrance / 100);
+    if (this.uniforms.u_pd_texture) gl.uniform1f(this.uniforms.u_pd_texture, pd.presence.texture / 100);
+    if (this.uniforms.u_pd_clarity) gl.uniform1f(this.uniforms.u_pd_clarity, pd.presence.clarity / 100);
     if (this.uniforms.u_pd_dehaze) gl.uniform1f(this.uniforms.u_pd_dehaze, pd.presence.dehaze / 100);
+    if (this.uniforms.u_pd_denoise) {
+      gl.uniform3f(
+        this.uniforms.u_pd_denoise,
+        pd.denoise.luminance / 100,
+        pd.denoise.color / 100,
+        pd.denoise.defringe / 100,
+      );
+    }
     if (this.uniforms.u_pd_grading_enabled) {
       gl.uniform1i(this.uniforms.u_pd_grading_enabled, isNeutralColorGrading(pd.colorGrading) ? 0 : 1);
     }

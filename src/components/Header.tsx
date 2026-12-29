@@ -27,13 +27,20 @@ interface HeaderProps {
 }
 
 export const Header: React.FC<HeaderProps> = ({ onOpenRecipes, onOpenExport }) => {
-  const {isOpenDialog,setOpenDialog:setIsOpenDialog}=useUIStore();
+  const {
+    isOpenDialog,
+    setOpenDialog: setIsOpenDialog,
+    viewMode,
+    setViewMode,
+    setShortcutsOpen,
+  } = useUIStore();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
 
   const {
+    currentView,
     image,
     setImage,
     undo,
@@ -149,6 +156,53 @@ export const Header: React.FC<HeaderProps> = ({ onOpenRecipes, onOpenExport }) =
 
       {/* Right Actions */}
       <div className="flex items-center space-x-1.5 sm:space-x-2">
+        {currentView === 'editor' && image && (
+          <div className="hidden md:flex items-center space-x-1.5">
+            <div
+              role="group"
+              aria-label="Workspace view mode"
+              className="flex items-center rounded-lg bg-[var(--ui-bg-161a22)] border border-[color:var(--ui-border-273040)] p-0.5"
+            >
+              <button
+                type="button"
+                data-testid="header-mode-develop"
+                aria-pressed={viewMode !== 'grid'}
+                onClick={() => setViewMode('develop')}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  viewMode !== 'grid'
+                    ? 'bg-amber-600 text-white shadow-sm'
+                    : 'text-[color:var(--ui-text-slate300)] hover:text-[color:var(--ui-text-slate100)]'
+                }`}
+              >
+                Develop
+              </button>
+              <button
+                type="button"
+                data-testid="header-mode-grid"
+                aria-pressed={viewMode === 'grid'}
+                onClick={() => setViewMode('grid')}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                  viewMode === 'grid'
+                    ? 'bg-amber-600 text-white shadow-sm'
+                    : 'text-[color:var(--ui-text-slate300)] hover:text-[color:var(--ui-text-slate100)]'
+                }`}
+              >
+                Grid
+              </button>
+            </div>
+            <button
+              type="button"
+              data-testid="header-shortcuts-btn"
+              title="Keyboard Shortcuts (?)"
+              aria-label="Keyboard Shortcuts"
+              onClick={() => setShortcutsOpen(true)}
+              className="h-7 w-7 flex items-center justify-center rounded-lg text-xs font-semibold text-[color:var(--ui-text-slate300)] hover:text-[color:var(--ui-text-slate100)] bg-[var(--ui-bg-161a22)] hover:bg-[var(--ui-bg-202734)] border border-[color:var(--ui-border-273040)] transition-colors cursor-pointer"
+            >
+              ?
+            </button>
+            <div className="w-[1px] h-5 bg-[var(--ui-bg-252b37)] mx-0.5" />
+          </div>
+        )}
         {/* Desktop History & Reset */}
         <div className="hidden md:flex items-center space-x-1">
           <button

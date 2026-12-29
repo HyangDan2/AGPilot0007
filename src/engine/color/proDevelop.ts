@@ -1,6 +1,7 @@
 import {
   ColorGradingSettings,
   ColorWheelSettings,
+  DenoiseSettings,
   PostCropVignetteSettings,
   isNeutralColorGrading,
 } from '../../types/proDevelop';
@@ -215,13 +216,147 @@ export function applyPostCropVignetteCpu(
 }
 
 /**
+ * Texture & Clarity: multi-band local contrast adjustment around the local neighborhood mean.
+ * - `texture` (-100..100): fine surface detail emphasis/softening with edge rolloff.
+ * - `clarity` (-100..100): midtone local contrast with shadow/highlight halo guard.
+ * Bit-exact identity when both texture === 0 and clarity === 0.
+ */
+export function applyTextureClarityCpu(
+  r: number,
+  g: number,
+  b: number,
+  localMeanR: number,
+  localMeanG: number,
+  localMeanB: number,
+  texture: number,
+  clarity: number,
+): RGB {
+  if (texture === 0 && clarity === 0) return [r, g, b];
+
+  const t = clamp(texture, -100, 100) / 100;
+  const c = clamp(clarity, -100, 100) / 100;
+
+  const dR = r - localMeanR;
+  const dG = g - localMeanG;
+  const dB = b - localMeanB;
+
+  const lum = clamp01(REC709_R * r + REC709_G * g + REC709_B * b);
+  const meanLum = clamp01(
+    REC709_R * localMeanR + REC709_G * localMeanG + REC709_B * localMeanB,
+  );
+  const dLum = lum - meanLum;
+
+  // Texture: fine detail weight rolls off on large step edges
+  const fineWeight = 1.0 / (1.0 + 18.0 * dLum * dLum);
+  const texGain = t >= 0 ? t * 0.65 * fineWeight : t * 0.45;
+
+  // Clarity: midtone envelope with shadow/highlight & edge halo guard
+  const midWeight = 0.15 + 0.85 * clamp01(4.0 * meanLum * (1.0 - meanLum));
+  const haloGuard = c >= 0 ? 1.0 - 0.55 * smoothstep(0.08, 0.35, Math.abs(dLum)) : 1.0;
+  const clarGain = c >= 0 ? c * 0.75 * midWeight * haloGuard : c * 0.50 * midWeight;
+
+  const texDeltaR = texGain * (0.5 * dLum + 0.5 * dR);
+  const texDeltaG = texGain * (0.5 * dLum + 0.5 * dG);
+  const texDeltaB = texGain * (0.5 * dLum + 0.5 * dB);
+
+  const clarDeltaR = clarGain * (0.75 * dLum + 0.25 * dR);
+  const clarDeltaG = clarGain * (0.75 * dLum + 0.25 * dG);
+  const clarDeltaB = clarGain * (0.75 * dLum + 0.25 * dB);
+
+  return [
+    clamp01(r + texDeltaR + clarDeltaR),
+    clamp01(g + texDeltaG + clarDeltaG),
+    clamp01(b + texDeltaB + clarDeltaB),
+  ];
+}
+
+/**
+ * Denoise & Defringe:
+ * - `color` (0..100): luminance-preserving chroma smoothing toward local blur mean.
+ * - `luminance` (0..100): edge-weighted luma smoothing preserving structural edges.
+ * - `defringe` (0..100): purple/magenta & green chromatic aberration fringe desaturation.
+ * Bit-exact identity when all three parameters are 0.
+ */
+export function applyDenoiseDefringeCpu(
+  r: number,
+  g: number,
+  b: number,
+  blurR: number,
+  blurG: number,
+  blurB: number,
+  denoise: DenoiseSettings,
+): RGB {
+  if (denoise.luminance === 0 && denoise.color === 0 && denoise.defringe === 0) {
+    return [r, g, b];
+  }
+
+  const lumAmt = clamp(denoise.luminance, 0, 100) / 100;
+  const colAmt = clamp(denoise.color, 0, 100) / 100;
+  const defringeAmt = clamp(denoise.defringe, 0, 100) / 100;
+
+  let curR = r;
+  let curG = g;
+  let curB = b;
+
+  const origLum = REC709_R * r + REC709_G * g + REC709_B * b;
+  const blurLum = REC709_R * blurR + REC709_G * blurG + REC709_B * blurB;
+  const lumDiff = Math.abs(origLum - blurLum);
+
+  // 1. Luminance-preserving chroma smoothing
+  if (colAmt > 0) {
+    const colWeight = colAmt * (1.0 - 0.3 * smoothstep(0.08, 0.4, lumDiff));
+    const origCr = curR - origLum;
+    const origCg = curG - origLum;
+    const origCb = curB - origLum;
+    const blurCr = blurR - blurLum;
+    const blurCg = blurG - blurLum;
+    const blurCb = blurB - blurLum;
+
+    curR = clamp01(origLum + origCr + (blurCr - origCr) * colWeight);
+    curG = clamp01(origLum + origCg + (blurCg - origCg) * colWeight);
+    curB = clamp01(origLum + origCb + (blurCb - origCb) * colWeight);
+  }
+
+  // 2. Edge-weighted luminance smoothing
+  if (lumAmt > 0) {
+    const curLum = REC709_R * curR + REC709_G * curG + REC709_B * curB;
+    const edgeProtect = Math.exp(-(lumDiff * lumDiff) / (2.0 * 0.1 * 0.1));
+    const lWeight = lumAmt * 0.85 * edgeProtect;
+    const lumShift = (blurLum - curLum) * lWeight;
+    curR = clamp01(curR + lumShift);
+    curG = clamp01(curG + lumShift);
+    curB = clamp01(curB + lumShift);
+  }
+
+  // 3. Purple/green CA fringe desaturation
+  if (defringeAmt > 0) {
+    const purpleExcess = Math.max(0, Math.min(curR, curB) - curG);
+    const greenExcess = Math.max(0, curG - Math.max(curR, curB));
+    const fringeExcess = Math.max(purpleExcess, greenExcess);
+    const fringeMask = smoothstep(0.02, 0.22, fringeExcess);
+    const edgeBoost = 0.7 + 0.3 * smoothstep(0.01, 0.15, lumDiff);
+    const desat = clamp01(defringeAmt * 0.92 * fringeMask * edgeBoost);
+    const finalLum = REC709_R * curR + REC709_G * curG + REC709_B * curB;
+
+    curR = clamp01(curR + (finalLum - curR) * desat);
+    curG = clamp01(curG + (finalLum - curG) * desat);
+    curB = clamp01(curB + (finalLum - curB) * desat);
+  }
+
+  return [curR, curG, curB];
+}
+
+/**
  * GLSL ES 3.00 helper chunk mirroring the CPU reference functions above.
  * Ready to be registered in `src/engine/pipeline/shaderChunks.ts`.
  */
 export const PRO_DEVELOP_SHADER = /* glsl */ `
 // Pro Develop uniforms
 uniform float u_pd_vibrance;        // -1.0 .. 1.0
+uniform float u_pd_texture;         // -1.0 .. 1.0
+uniform float u_pd_clarity;         // -1.0 .. 1.0
 uniform float u_pd_dehaze;          // -1.0 .. 1.0
+uniform vec3 u_pd_denoise;          // (luminance 0..1, color 0..1, defringe 0..1)
 uniform bool u_pd_grading_enabled;
 uniform vec3 u_pd_grade_shadows;    // (hueDeg 0..360, sat 0..1, lum -1..1)
 uniform vec3 u_pd_grade_midtones;   // (hueDeg 0..360, sat 0..1, lum -1..1)
@@ -352,5 +487,86 @@ vec3 applyPostCropVignette(vec3 rgb, vec2 uv, vec4 vignette) {
 
   float lift = amount * mask;
   return clamp(rgb + (vec3(1.0) - rgb) * lift, 0.0, 1.0);
+}
+
+vec3 applyProDevelopSpatial(
+  vec3 color,
+  vec3 localMean,
+  float textureAmt,
+  float clarityAmt,
+  vec3 denoiseParams
+) {
+  if (
+    textureAmt == 0.0 &&
+    clarityAmt == 0.0 &&
+    denoiseParams.x == 0.0 &&
+    denoiseParams.y == 0.0 &&
+    denoiseParams.z == 0.0
+  ) {
+    return color;
+  }
+
+  vec3 rgb = color;
+
+  // 1. Denoise (luminance, color) & CA Defringe
+  if (denoiseParams.x != 0.0 || denoiseParams.y != 0.0 || denoiseParams.z != 0.0) {
+    float lumAmt = clamp(denoiseParams.x, 0.0, 1.0);
+    float colAmt = clamp(denoiseParams.y, 0.0, 1.0);
+    float defringeAmt = clamp(denoiseParams.z, 0.0, 1.0);
+
+    float origLum = dot(rgb, PD_REC709);
+    float blurLum = dot(localMean, PD_REC709);
+    float lumDiff = abs(origLum - blurLum);
+
+    if (colAmt > 0.0) {
+      vec3 origChroma = rgb - vec3(origLum);
+      vec3 blurChroma = localMean - vec3(blurLum);
+      float colWeight = colAmt * (1.0 - 0.3 * smoothstep(0.08, 0.4, lumDiff));
+      rgb = clamp(vec3(origLum) + mix(origChroma, blurChroma, colWeight), 0.0, 1.0);
+    }
+
+    if (lumAmt > 0.0) {
+      float curLum = dot(rgb, PD_REC709);
+      float edgeProtect = exp(-(lumDiff * lumDiff) / (2.0 * 0.10 * 0.10));
+      float lWeight = lumAmt * 0.85 * edgeProtect;
+      float lumShift = (blurLum - curLum) * lWeight;
+      rgb = clamp(rgb + vec3(lumShift), 0.0, 1.0);
+    }
+
+    if (defringeAmt > 0.0) {
+      float purpleExcess = max(0.0, min(rgb.r, rgb.b) - rgb.g);
+      float greenExcess = max(0.0, rgb.g - max(rgb.r, rgb.b));
+      float fringeExcess = max(purpleExcess, greenExcess);
+      float fringeMask = smoothstep(0.02, 0.22, fringeExcess);
+      float edgeBoost = 0.7 + 0.3 * smoothstep(0.01, 0.15, lumDiff);
+      float desat = clamp(defringeAmt * 0.92 * fringeMask * edgeBoost, 0.0, 1.0);
+      float finalLum = dot(rgb, PD_REC709);
+      rgb = clamp(mix(rgb, vec3(finalLum), desat), 0.0, 1.0);
+    }
+  }
+
+  // 2. Texture & Clarity (multi-band local contrast around localMean)
+  if (textureAmt != 0.0 || clarityAmt != 0.0) {
+    float t = clamp(textureAmt, -1.0, 1.0);
+    float c = clamp(clarityAmt, -1.0, 1.0);
+
+    vec3 detail = rgb - localMean;
+    float lum = clamp(dot(rgb, PD_REC709), 0.0, 1.0);
+    float meanLum = clamp(dot(localMean, PD_REC709), 0.0, 1.0);
+    float dLum = lum - meanLum;
+
+    float fineWeight = 1.0 / (1.0 + 18.0 * dLum * dLum);
+    float texGain = t >= 0.0 ? t * 0.65 * fineWeight : t * 0.45;
+
+    float midWeight = 0.15 + 0.85 * clamp(4.0 * meanLum * (1.0 - meanLum), 0.0, 1.0);
+    float haloGuard = c >= 0.0 ? (1.0 - 0.55 * smoothstep(0.08, 0.35, abs(dLum))) : 1.0;
+    float clarGain = c >= 0.0 ? c * 0.75 * midWeight * haloGuard : c * 0.50 * midWeight;
+
+    vec3 texDelta = texGain * mix(vec3(dLum), detail, 0.5);
+    vec3 clarDelta = clarGain * mix(vec3(dLum), detail, 0.25);
+    rgb = clamp(rgb + texDelta + clarDelta, 0.0, 1.0);
+  }
+
+  return rgb;
 }
 `;

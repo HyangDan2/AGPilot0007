@@ -143,13 +143,15 @@ export interface McpModuleDefinition {
   tools: readonly McpModuleTool[];
 }
 
+export const FILM_STUDIO_MCP_DISPLAY_NAME = 'Film Studio MCP' as const;
+
 export interface McpServerInfo {
-  name: 'hd2lab-film-studio';
+  name: 'Film Studio MCP';
   version: '2.0.0';
 }
 
 export const FILM_STUDIO_SERVER_INFO: McpServerInfo = {
-  name: 'hd2lab-film-studio',
+  name: FILM_STUDIO_MCP_DISPLAY_NAME,
   version: '2.0.0',
 };
 

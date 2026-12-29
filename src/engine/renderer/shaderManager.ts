@@ -199,6 +199,17 @@ void main() {
     // pre-pass already applied it, so stage 2 must not apply it twice.
     if (u_detail_stage==0) { color = q02_local_stage(color, frameUv); }
     if(u_detail_stage==2){color=sharpenColor(color);if(u_detail_mask){fragColor=vec4(color,rawColor.a);return;}}
+    if (abs(u_pd_texture) > 0.001 || abs(u_pd_clarity) > 0.001 || max(u_pd_denoise.x, max(u_pd_denoise.y, u_pd_denoise.z)) > 0.001) {
+        vec2 pdRadius = vec2(2.0) / effectSize;
+        vec2 uv0 = clamp(v_uv + vec2(-pdRadius.x, 0.0), vec2(0.0), vec2(1.0));
+        vec2 uv1 = clamp(v_uv + vec2( pdRadius.x, 0.0), vec2(0.0), vec2(1.0));
+        vec2 uv2 = clamp(v_uv + vec2(0.0, -pdRadius.y), vec2(0.0), vec2(1.0));
+        vec2 uv3 = clamp(v_uv + vec2(0.0,  pdRadius.y), vec2(0.0), vec2(1.0));
+        vec3 localMean = u_detail_stage == 2
+            ? (gradedAt(uv0) + gradedAt(uv1) + gradedAt(uv2) + gradedAt(uv3)) * 0.25
+            : (grade(texture(u_image, uv0).rgb) + grade(texture(u_image, uv1).rgb) + grade(texture(u_image, uv2).rgb) + grade(texture(u_image, uv3).rgb)) * 0.25;
+        color = applyProDevelopSpatial(color, localMean, u_pd_texture, u_pd_clarity, u_pd_denoise);
+    }
     float lum = dot(color, vec3(0.2126, 0.7152, 0.0722));
     if (max(u_optics.x, max(u_optics.y, u_optics.z)) > 0.0) {
         float shortSide = min(effectFrame.x, effectFrame.y);
