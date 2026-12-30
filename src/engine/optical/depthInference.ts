@@ -220,3 +220,132 @@ export function depthFieldStats(field: DepthField): { min: number; max: number; 
   const count = field.data.length || 1;
   return { min: Number.isFinite(min) ? min : 0, max: Number.isFinite(max) ? max : 0, mean: sum / count };
 }
+
+export interface DepthRefineOptions {
+  radius?: number;
+  sigmaSpatial?: number;
+  sigmaRange?: number;
+}
+
+/**
+ * Edge-preserving Joint Bilateral filter over a normalized depth field,
+ * guided by Rec.709 luminance of `guideRgba`.
+ * Smooths noisy depth patches on uniform regions while preserving crisp
+ * boundaries where image luminance has a real edge.
+ */
+export function refineDepthFieldEdgeAware(
+  field: DepthField,
+  guideRgba: Uint8ClampedArray | Uint8Array,
+  guideWidth: number,
+  guideHeight: number,
+  options: DepthRefineOptions = {},
+): DepthField {
+  const width = Math.max(0, Math.floor(field.width));
+  const height = Math.max(0, Math.floor(field.height));
+  const count = width * height;
+  if (width === 0 || height === 0 || field.data.length === 0) {
+    return { width: field.width, height: field.height, data: new Float32Array(field.data.length) };
+  }
+
+  const out = new Float32Array(count);
+  if (field.data.length < count || guideWidth <= 0 || guideHeight <= 0 || guideRgba.length < guideWidth * guideHeight * 4) {
+    for (let i = 0; i < count; i++) {
+      const value = i < field.data.length ? field.data[i] : 0.5;
+      out[i] = Number.isFinite(value) ? clamp01(value) : 0.5;
+    }
+    return { width, height, data: out };
+  }
+
+  const radius = Math.max(0, Math.floor(Number.isFinite(options.radius) ? options.radius! : 2));
+  if (radius === 0) {
+    for (let i = 0; i < count; i++) {
+      const value = field.data[i];
+      out[i] = Number.isFinite(value) ? clamp01(value) : 0.5;
+    }
+    return { width, height, data: out };
+  }
+
+  const sigmaSpatial = Math.max(1e-4, Number.isFinite(options.sigmaSpatial) ? options.sigmaSpatial! : 1.6);
+  const sigmaRange = Math.max(1e-4, Number.isFinite(options.sigmaRange) ? options.sigmaRange! : 0.08);
+
+  const luma = new Float32Array(count);
+  if (guideWidth === width && guideHeight === height) {
+    for (let i = 0; i < count; i++) {
+      const offset = i * 4;
+      luma[i] = (0.2126 * guideRgba[offset] + 0.7152 * guideRgba[offset + 1] + 0.0722 * guideRgba[offset + 2]) / 255;
+    }
+  } else {
+    for (let y = 0; y < height; y++) {
+      const sy = Math.max(0, Math.min(guideHeight - 1, ((y + 0.5) * guideHeight) / height - 0.5));
+      const y0 = Math.floor(sy);
+      const y1 = Math.min(guideHeight - 1, y0 + 1);
+      const fy = sy - y0;
+      for (let x = 0; x < width; x++) {
+        const sx = Math.max(0, Math.min(guideWidth - 1, ((x + 0.5) * guideWidth) / width - 0.5));
+        const x0 = Math.floor(sx);
+        const x1 = Math.min(guideWidth - 1, x0 + 1);
+        const fx = sx - x0;
+        const i00 = (y0 * guideWidth + x0) * 4;
+        const i10 = (y0 * guideWidth + x1) * 4;
+        const i01 = (y1 * guideWidth + x0) * 4;
+        const i11 = (y1 * guideWidth + x1) * 4;
+        const l00 = 0.2126 * guideRgba[i00] + 0.7152 * guideRgba[i00 + 1] + 0.0722 * guideRgba[i00 + 2];
+        const l10 = 0.2126 * guideRgba[i10] + 0.7152 * guideRgba[i10 + 1] + 0.0722 * guideRgba[i10 + 2];
+        const l01 = 0.2126 * guideRgba[i01] + 0.7152 * guideRgba[i01 + 1] + 0.0722 * guideRgba[i01 + 2];
+        const l11 = 0.2126 * guideRgba[i11] + 0.7152 * guideRgba[i11 + 1] + 0.0722 * guideRgba[i11 + 2];
+        const top = l00 * (1 - fx) + l10 * fx;
+        const bottom = l01 * (1 - fx) + l11 * fx;
+        luma[y * width + x] = (top * (1 - fy) + bottom * fy) / 255;
+      }
+    }
+  }
+
+  const kernelSpan = radius * 2 + 1;
+  const spatialWeights = new Float32Array(kernelSpan * kernelSpan);
+  const invTwoSigmaSpatialSq = -0.5 / (sigmaSpatial * sigmaSpatial);
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      spatialWeights[(dy + radius) * kernelSpan + (dx + radius)] = Math.exp(
+        (dx * dx + dy * dy) * invTwoSigmaSpatialSq,
+      );
+    }
+  }
+
+  const invTwoSigmaRangeSq = -0.5 / (sigmaRange * sigmaRange);
+  for (let y = 0; y < height; y++) {
+    const rowOffset = y * width;
+    for (let x = 0; x < width; x++) {
+      const centerIdx = rowOffset + x;
+      const centerLuma = luma[centerIdx];
+      let weightedSum = 0;
+      let weightSum = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= height) continue;
+        const nRow = ny * width;
+        const kRow = (dy + radius) * kernelSpan;
+        for (let dx = -radius; dx <= radius; dx++) {
+          const nx = x + dx;
+          if (nx < 0 || nx >= width) continue;
+          const nIdx = nRow + nx;
+          const value = field.data[nIdx];
+          if (!Number.isFinite(value)) continue;
+          const dl = luma[nIdx] - centerLuma;
+          const rangeArg = dl * dl * invTwoSigmaRangeSq;
+          if (rangeArg < -14) continue;
+          const weight = spatialWeights[kRow + dx + radius] * Math.exp(rangeArg);
+          weightedSum += weight * value;
+          weightSum += weight;
+        }
+      }
+      if (weightSum > 0) {
+        out[centerIdx] = clamp01(weightedSum / weightSum);
+      } else {
+        const centerValue = field.data[centerIdx];
+        out[centerIdx] = Number.isFinite(centerValue) ? clamp01(centerValue) : 0.5;
+      }
+    }
+  }
+
+  return { width, height, data: out };
+}

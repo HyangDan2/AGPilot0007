@@ -54,7 +54,8 @@ ${SRGB_TRANSFER_FRAGMENT}
 void main() {
     vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
     vec4 scene = textureLod(u_q02_lens_scene, uv, 0.0);
-    fragColor = vec4(linearToSrgb(q02_lens_composite(scene.rgb, uv)), scene.a);
+    vec3 srgb = linearToSrgb(q02_lens_composite(scene.rgb, uv));
+    fragColor = q02_lens_stamp(vec4(srgb, scene.a), v_uv);
 }
 `;
 
@@ -66,6 +67,9 @@ const LENS_UNIFORM_NAMES = [
   'u_q02_lens_plate', 'u_q02_lens_alpha', 'u_q02_lens_alpha_rect', 'u_q02_lens_alpha_mode',
   'u_q02_lens_alpha_composite', 'u_q02_lens_plate_mode', 'u_q02_lens_prefilter',
   'u_q02_lens_plate_prefilter', 'u_q02_lens_boundary', 'u_q02_lens_boundary_scale',
+  'u_q02_lens_mode',
+  'u_stamp', 'u_stamp_enabled', 'u_stamp_rect', 'u_frame_size',
+  'u_tile_origin', 'u_tile_size', 'u_tile_enabled',
 ];
 
 const PLATE_UNIFORM_NAMES = [
@@ -735,6 +739,8 @@ export class WebGL2FilmRenderer {
       this.releaseLensResources(gl);
     }
     if (!activeLens) gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    const stampEnabled = stamp.enabled && !!stamp.date;
+    gl.uniform1i(this.uniforms.u_stamp_enabled, !activeLens && stampEnabled ? 1 : 0);
     gl.uniform1i(this.uniforms.u_lens_linear_output, activeLens ? 1 : 0);
     // Any target allocated above may have created a texture on the active unit;
     // bind the mask textures again immediately before the draw that samples them.
@@ -749,7 +755,7 @@ export class WebGL2FilmRenderer {
         if (activeLens.alphaMode && activeLens.plateMode !== false) this.applyBackgroundPlate(gl, activeLens);
         this.sceneMipLevels = this.buildLensMips(this.lensSourceTarget!, this.canvas.width, this.canvas.height,
           this.sceneMipLevels, 'scene');
-        this.applyLensPass(gl, activeLens);
+        this.applyLensPass(gl, activeLens, stampEnabled, tile);
       } catch (error) {
         // Any lens failure (shader, float texture, OOM): drop the stage and
         // redraw the graded frame so the user keeps their photo (P0 item 8).
@@ -1066,7 +1072,12 @@ export class WebGL2FilmRenderer {
   /**
    * Plans are uploaded once per object; repeat frames rebind the same textures.
    */
-  private applyLensPass(gl: WebGL2RenderingContext, plan: LensBlurPlan) {
+  private applyLensPass(
+    gl: WebGL2RenderingContext,
+    plan: LensBlurPlan,
+    stampEnabled = false,
+    tile?: RenderRequest['tile'],
+  ) {
     const scene = this.lensSourceTarget?.colorTexture;
     if (!scene) return;
     const program = this.ensureLensProgram(gl);
@@ -1208,6 +1219,24 @@ export class WebGL2FilmRenderer {
     gl.uniform1i(u.u_q02_lens_guard_relative_depth, plan.relativeDepth ? 1 : 0);
     gl.uniform4f(u.u_q02_lens_guard, plan.guardBand,
       plan.depth && !this.lensDepthUniform ? plan.guardStrength : 0, 0, fullMatte && coversMatte ? 1 : 0);
+    gl.uniform1i(u.u_q02_lens_mode, plan.depthMode === 'depth' ? 2 : plan.alphaMode ? 1 : 0);
+
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.stampTexture ?? scene);
+    gl.uniform1i(u.u_stamp, 6);
+    gl.uniform1i(u.u_stamp_enabled, stampEnabled ? 1 : 0);
+    gl.uniform4fv(u.u_stamp_rect, this.stampRect);
+    if (tile) {
+      gl.uniform2f(u.u_frame_size, tile.frameWidth, tile.frameHeight);
+      gl.uniform2f(u.u_tile_origin, tile.x, tile.y);
+      gl.uniform2f(u.u_tile_size, tile.width, tile.height);
+      gl.uniform1i(u.u_tile_enabled, 1);
+    } else {
+      gl.uniform2f(u.u_frame_size, width, height);
+      gl.uniform2f(u.u_tile_origin, 0, 0);
+      gl.uniform2f(u.u_tile_size, width, height);
+      gl.uniform1i(u.u_tile_enabled, 0);
+    }
 
     gl.bindVertexArray(this.vao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);

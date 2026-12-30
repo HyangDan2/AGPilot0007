@@ -754,6 +754,14 @@ uniform vec3 u_q02_lens_prefilter;
 uniform vec3 u_q02_lens_plate_prefilter;
 uniform sampler2D u_q02_lens_boundary;
 uniform float u_q02_lens_boundary_scale;
+uniform int u_q02_lens_mode;
+uniform sampler2D u_stamp;
+uniform bool u_stamp_enabled;
+uniform vec4 u_stamp_rect;
+uniform vec2 u_frame_size;
+uniform vec2 u_tile_origin;
+uniform vec2 u_tile_size;
+uniform bool u_tile_enabled;
 
 vec2 q02_lens_depth(vec2 uv) {
   if (u_q02_lens_use_depth == 1) return texture(u_q02_lens_depth, uv).rg;
@@ -807,7 +815,15 @@ vec3 q02_lens_blur(vec3 color, vec2 uv) {
   float centerAlpha = u_q02_lens_alpha_mode == 1 ? q02_lens_alpha(uv) : 0.0;
   bool usePlate = u_q02_lens_alpha_mode == 1 && u_q02_lens_plate_mode == 1 &&
     (u_q02_lens_alpha_composite == 1 || centerAlpha < 0.25);
-  float lod = q02_lens_lod(coc, usePlate ? u_q02_lens_plate_prefilter : u_q02_lens_prefilter);
+  vec3 activePrefilter = usePlate ? u_q02_lens_plate_prefilter : u_q02_lens_prefilter;
+  float lod = q02_lens_lod(coc, activePrefilter);
+  if (u_q02_lens_mode == 2 && u_q02_lens_prefilter.y > 0.0) {
+    float cocPx = coc * u_q02_lens_prefilter.z;
+    if (cocPx > 10.0) {
+      float floorLod = min(u_q02_lens_prefilter.y, log2(max(1.0, cocPx * 0.16)));
+      lod = max(lod, min(activePrefilter.y, floorLod));
+    }
+  }
   bool checkBoundary = !usePlate && lod > 0.0 && u_q02_lens_boundary_scale > 0.0;
   bool checkAlpha = u_q02_lens_alpha_mode == 1 && u_q02_lens_alpha_guard > 0.0;
   if ((checkBoundary || checkAlpha) && u_q02_lens_boundary_scale > 0.0) {
@@ -869,6 +885,19 @@ vec3 q02_lens_composite(vec3 scene, vec2 uv) {
     return mix(q02_lens_blur(scene, uv), scene, a);
   }
   return q02_lens_blur(scene, uv);
+}
+
+vec4 q02_lens_stamp(vec4 rgba, vec2 frameCoordUv) {
+  if (u_stamp_enabled) {
+    vec2 framePx = u_tile_enabled ? (u_tile_origin + frameCoordUv * u_tile_size) : (frameCoordUv * u_frame_size);
+    vec2 stampUV = (framePx - u_stamp_rect.xy) / u_stamp_rect.zw;
+    if (all(greaterThanEqual(stampUV, vec2(0.0))) && all(lessThanEqual(stampUV, vec2(1.0)))) {
+      vec4 stamp = texture(u_stamp, stampUV);
+      rgba.rgb = mix(clamp(rgba.rgb, 0.0, 1.0), stamp.rgb, stamp.a);
+      rgba.a = stamp.a + rgba.a * (1.0 - stamp.a);
+    }
+  }
+  return rgba;
 }
 `;
 

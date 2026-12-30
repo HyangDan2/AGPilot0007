@@ -281,7 +281,7 @@ export const Viewport: React.FC = () => {
     const availContainerW = cw > 0 ? cw : (typeof window !== 'undefined' ? window.innerWidth : 800);
     const availContainerH = ch > 0 ? ch : (typeof window !== 'undefined' ? window.innerHeight - 100 : 600);
 
-    const pad = availContainerW < 640 ? 12 : 24;
+    const pad = cw > 0 ? 0 : availContainerW < 768 ? 6 : 16;
     const availW = Math.max(10, availContainerW - pad * 2);
     const availH = Math.max(10, availContainerH - pad * 2);
 
@@ -1142,7 +1142,7 @@ export const Viewport: React.FC = () => {
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerLeave}
-        className={`flex-1 min-w-0 min-h-0 relative flex items-center justify-center overflow-hidden ${
+        className={`flex-1 min-w-0 min-h-0 p-1.5 md:p-4 relative flex items-center justify-center overflow-hidden ${
           !image
             ? ''
             : wbDropperActive
@@ -1327,7 +1327,7 @@ export const Viewport: React.FC = () => {
             <ToneCurveOverlay controlWidth={Math.max(32,Math.min(360,containerSize.width-24))} size={Math.max(32,Math.min(360,containerSize.width-24,containerSize.height-100,displaySize.width,displaySize.height))} />
             <CameraEffects />
             {/* Floating Active Film Tag */}
-            <div className="absolute top-3 right-3 pointer-events-none flex items-center space-x-2 bg-[var(--ui-bg-12161f)]/85 backdrop-blur-md px-3 py-1.5 rounded-full border border-[color:var(--ui-border-242b3b)] shadow-md z-10">
+            <div className="absolute top-3 right-3 pointer-events-none hidden md:flex items-center space-x-2 bg-[var(--ui-bg-12161f)]/85 backdrop-blur-md px-3 py-1.5 rounded-full border border-[color:var(--ui-border-242b3b)] shadow-md z-10">
               <Sparkles className="w-3.5 h-3.5 text-[color:var(--ui-text-amber-400)]" />
               <span className="text-xs font-semibold text-[color:var(--ui-text-slate100)]">{currentFilm.name}</span>
               <span className="text-[10px] text-[color:var(--ui-text-slate400)] font-mono hidden sm:inline">({currentFilm.style})</span>
@@ -1361,24 +1361,24 @@ export const Viewport: React.FC = () => {
 
       {/* Responsive Status Bar */}
       {image && (
-        <footer className="h-10 bg-[var(--ui-bg-0f1217)] border-t border-[color:var(--ui-border-1d222d)] px-3 sm:px-4 flex items-center justify-between z-10 flex-shrink-0 text-xs text-[color:var(--ui-text-slate400)] font-mono">
+        <footer className="h-8 md:h-10 bg-[var(--ui-bg-0f1217)] border-t border-[color:var(--ui-border-1d222d)] px-2 md:px-4 flex items-center justify-between gap-2 z-10 flex-shrink-0 text-[10px] md:text-xs text-[color:var(--ui-text-slate400)] font-mono">
           {/* Left: Image Info */}
-          <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
-            <span className="truncate max-w-[110px] sm:max-w-[200px] text-[color:var(--ui-text-slate300)] font-sans text-xs">
+          <div className="hidden md:flex items-center space-x-3 min-w-0">
+            <span className="truncate max-w-[200px] text-[color:var(--ui-text-slate300)] font-sans text-xs">
               {image.name}
             </span>
-            <span className="text-[color:var(--ui-text-3b4455)] hidden sm:inline">|</span>
-            <span className="hidden sm:inline">
+            <span className="text-[color:var(--ui-text-3b4455)]">|</span>
+            <span>
               {image.originalWidth} × {image.originalHeight} px
             </span>
-            <span className="text-[color:var(--ui-text-amber-500)]/90 text-[10px] hidden md:inline">sRGB</span>
+            <span className="text-[color:var(--ui-text-amber-500)]/90 text-[10px]">sRGB</span>
           </div>
 
           {/* Center: Comparison Controls */}
-          <div className="flex items-center space-x-1 bg-[var(--ui-bg-161a22)] p-0.5 rounded-lg border border-[color:var(--ui-border-222938)]">
+          <div className="flex items-center space-x-0.5 md:space-x-1 bg-[var(--ui-bg-161a22)] p-0.5 rounded-md md:rounded-lg border border-[color:var(--ui-border-222938)]">
             <button
               onClick={() => setCompareMode('none')}
-              className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+              className={`px-1.5 py-0.5 md:px-2 md:py-1 rounded text-[10px] md:text-[11px] font-medium transition-colors ${
                 compareMode === 'none' && !isPressHolding
                   ? 'bg-amber-600 text-white font-semibold'
                   : 'text-[color:var(--ui-text-slate400)] hover:text-[color:var(--ui-text-slate200)]'
@@ -1388,7 +1388,7 @@ export const Viewport: React.FC = () => {
             </button>
             <button
               onClick={() => setCompareMode('split')}
-              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+              className={`flex items-center gap-1 px-1.5 py-0.5 md:px-2 md:py-1 rounded text-[10px] md:text-[11px] font-medium transition-colors ${
                 compareMode === 'split'
                   ? 'bg-amber-600 text-white font-semibold'
                   : 'text-[color:var(--ui-text-slate400)] hover:text-[color:var(--ui-text-slate200)]'
@@ -1401,7 +1401,7 @@ export const Viewport: React.FC = () => {
               onPointerUp={() => setIsPressHolding(false)}
               onPointerLeave={() => setIsPressHolding(false)}
               onPointerCancel={() => setIsPressHolding(false)}
-              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+              className={`flex items-center gap-1 px-1.5 py-0.5 md:px-2 md:py-1 rounded text-[10px] md:text-[11px] font-medium transition-colors ${
                 isPressHolding || compareMode === 'original'
                   ? 'bg-amber-600 text-white font-semibold'
                   : 'text-[color:var(--ui-text-slate400)] hover:text-[color:var(--ui-text-slate200)]'
@@ -1413,17 +1413,17 @@ export const Viewport: React.FC = () => {
           </div>
 
           {/* Right: Zoom Controls */}
-          <div className="flex items-center space-x-1">
+          <div className="flex items-center space-x-0.5 md:space-x-1">
             <button
               onClick={() => zoomByStep(0.8)}
-              className="p-1.5 hover:text-[color:var(--ui-text-slate200)] transition-colors"
+              className="p-1 md:p-1.5 hover:text-[color:var(--ui-text-slate200)] transition-colors"
               title="Zoom Out (-)"
               aria-label="Zoom Out"
             >
               <ZoomOut className="w-3.5 h-3.5" />
             </button>
             <span
-              className="w-12 text-center text-[11px] font-mono cursor-pointer hover:text-[color:var(--ui-text-amber-400)]"
+              className="w-10 md:w-12 text-center text-[10px] md:text-[11px] font-mono tabular-nums cursor-pointer hover:text-[color:var(--ui-text-amber-400)]"
               onClick={resetZoomPan}
               title="Click to reset Fit (100%)"
             >
@@ -1431,7 +1431,7 @@ export const Viewport: React.FC = () => {
             </span>
             <button
               onClick={() => zoomByStep(1.25)}
-              className="p-1.5 hover:text-[color:var(--ui-text-slate200)] transition-colors"
+              className="p-1 md:p-1.5 hover:text-[color:var(--ui-text-slate200)] transition-colors"
               title="Zoom In (+)"
               aria-label="Zoom In"
             >

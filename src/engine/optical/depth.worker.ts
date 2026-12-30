@@ -15,7 +15,12 @@
 import { importOrt, type OrtModuleLike, type OrtSessionLike } from './matteInference';
 import { loadMatteWeights, MatteModelError, type MatteCacheStorageLike } from './matteModel';
 import { depthInputSizeFor, resolveDepthModel, type DepthModelSpec } from './depthModels';
-import { depthOutputSize, normalizeDepthField, prepareDepthInput } from './depthInference';
+import {
+  depthOutputSize,
+  normalizeDepthField,
+  prepareDepthInput,
+  refineDepthFieldEdgeAware,
+} from './depthInference';
 import {
   EMPTY_DEPTH_TIMINGS,
   type DepthStageTimings,
@@ -290,9 +295,10 @@ async function handleRun(
     if (values.length < width * height) {
       throw new Error(`Depth output has ${values.length} values for a ${width}x${height} grid`);
     }
-    const { field } = normalizeDepthField(values, width, height, {
+    const normalized = normalizeDepthField(values, width, height, {
       inverted: state.spec.output === 'inverse-depth',
     });
+    const field = refineDepthFieldEdgeAware(normalized.field, pixels, grid, grid);
     timings.normalizeMs = performance.now() - normalizeStart;
     timings.totalMs = performance.now() - started;
 
